@@ -210,6 +210,16 @@ export class Store {
     if (fresh.length) absorbRoads(net, { roads: fresh, junctions: p.junctions, stripLinks: p.stripLinks });
   }
 
+  /**
+   * Importierte Straßen direkt ins Netz übernehmen (ohne Rückübernahme). Doppelte OSM-Wege
+   * entfallen, Enden docken über OSM-Knoten-IDs an. Gibt die neuen Straßenzug-IDs zurück.
+   */
+  addImported(roads: Road[], junctions: Record<string, import('./model').JunctionSettings> = {}): string[] {
+    const ids = absorbRoads(this.project.net, { roads, junctions });
+    this.netChanged('structure', undefined, ids);
+    return ids;
+  }
+
   undo() {
     const prev = this.undoStack.pop();
     if (!prev) return;
