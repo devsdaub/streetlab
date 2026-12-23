@@ -1,5 +1,6 @@
 import maplibregl, { type GeoJSONSource, type LayerSpecification, type LineLayerSpecification, type StyleSpecification } from 'maplibre-gl';
-import type { FeatureCollection } from 'geojson';
+import type { Feature, FeatureCollection } from 'geojson';
+import { RENDER_CHUNKS } from './render';
 import type { Project } from './model';
 
 export const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -46,11 +47,11 @@ export type Basemap = keyof typeof BASEMAPS | 'none';
 const BASEMAP_IDS = Object.keys(BASEMAPS) as (keyof typeof BASEMAPS)[];
 
 /**
- * Der Entwurf liegt auf mehrere Pakete verteilt (je Straße bzw. Knoten fest zugeordnet).
- * Nach einer Änderung werden nur Pakete neu übergeben, deren Inhalt sich geändert hat —
- * so bleibt auch ein ganzer Stadtteil flüssig bearbeitbar.
+ * Der Entwurf liegt auf mehrere Pakete verteilt (je Zug bzw. Kreuzung räumlich fest zugeordnet).
+ * Nach einer Änderung werden nur die geänderten Einträge per Differenz übergeben — so bleibt auch
+ * ein ganzer Stadtteil flüssig bearbeitbar.
  */
-export const CHUNKS = 12;
+export const CHUNKS = RENDER_CHUNKS;
 const CHUNK_IDS = [...Array.from({ length: CHUNKS }, (_, i) => String(i)), 'active'];
 /** alle Flächen-Ebenen (für Klicks und Hervorhebung) */
 export const SURFACE_LAYERS = CHUNK_IDS.map((c) => `surfaces-${c}`);
@@ -94,32 +95,27 @@ function designLayers(): LayerSpecification[] {
   ];
 }
 
-const hashStr = (k: string) => {
-  let h = 2166136261;
-  for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619);
-  return h >>> 0;
-};
-/** feste Paket-Zuordnung je Straße bzw. Knoten */
-export const chunkOf = (p: any) => hashStr(String(p?.roadId || p?.node || '')) % CHUNKS;
+/** Inhalt der per Differenz geführten Quellen (die Karte behält ihn nur im Worker) */
+const mirror = new Map<string, Map<string | number, Feature>>();
 
-const lastLists = new Map<string, unknown[]>();
-/**
- * Entwurf auf die Pakete verteilen; nur geänderte Pakete werden an die Karte übergeben.
- * Unveränderte Teile kommen aus dem Renderer-Zwischenspeicher als dieselben Objekte zurück.
- */
-export function setChunked(map: maplibregl.Map, kind: 'surfaces' | 'markings' | 'decor', fc: FeatureCollection, exclude?: (p: any) => boolean) {
-  const parts: FeatureCollection['features'][] = Array.from({ length: CHUNKS }, () => []);
-  for (const f of fc.features) {
-    if (exclude?.(f.properties)) continue;
-    parts[chunkOf(f.properties)].push(f);
-  }
-  parts.forEach((list, i) => {
-    const id = `${kind}-${i}`;
-    const prev = lastLists.get(id);
-    if (prev && prev.length === list.length && prev.every((x, j) => x === list[j])) return;
-    lastLists.set(id, list);
-    setData(map, id, { type: 'FeatureCollection', features: list });
-  });
+/** Kartenquelle per Differenz nachführen (Features tragen eindeutige IDs) */
+export function updateSource(map: maplibregl.Map, source: string, add: Feature[], remove: (string | number)[]) {
+  const src = map.getSource(source) as GeoJSONSource | undefined;
+  if (!src || (!add.length && !remove.length)) return;
+  let m = mirror.get(source);
+  if (!m) mirror.set(source, (m = new Map()));
+  const before = m.size;
+  for (const id of remove) m.delete(id);
+  for (const f of add) m.set(f.id!, f);
+  // große Änderung (z. B. erster Aufbau): ganz übergeben ist schneller als die Differenz
+  if (add.length + remove.length > Math.max(2000, before / 2)) src.setData({ type: 'FeatureCollection', features: [...m.values()] });
+  else src.updateData({ add, remove });
+}
+
+/** aktueller Inhalt einer per Differenz geführten Quelle */
+export function sourceData(source: string): FeatureCollection | undefined {
+  const m = mirror.get(source);
+  return m && { type: 'FeatureCollection', features: [...m.values()] };
 }
 
 /** Hervorhebung des gewählten Streifens in allen Paketen */
@@ -372,6 +368,11 @@ export async function exportPng(map: maplibregl.Map, filename: string, scale: nu
   document.body.append(host);
   const style = map.getStyle();
   style.layers = style.layers.filter((l) => !l.id.startsWith('edit-') && !l.id.startsWith('draft') && !skip.has(l.id));
+  // per Differenz geführte Quellen mit ihrem aktuellen Inhalt übergeben
+  for (const [id, src] of Object.entries(style.sources)) {
+    const data = sourceData(id);
+    if (data && src.type === 'geojson') src.data = data;
+  }
 
   const off = new maplibregl.Map({
     container: host,

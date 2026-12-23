@@ -17,7 +17,7 @@ import {
 } from './geometry';
 import { stripColor, stripDecor } from './decor';
 import { speedSign } from './glyphs';
-import { buildJunction, type ArmInput, type JunctionInfo } from './junction';
+import { buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import {
   STRIP_TYPES,
   defaultJunction,
@@ -84,13 +84,18 @@ export interface RoadFeatures {
 const emptyFeatures = (): RoadFeatures => ({ surfaces: [], markings: [], decor: [] });
 
 export interface Built {
-  surfaces: FeatureCollection;
-  markings: FeatureCollection;
-  decor: FeatureCollection;
+  /** alle Flächen (bei Bedarf zusammengestellt) */
+  readonly surfaces: FeatureCollection;
+  readonly markings: FeatureCollection;
+  readonly decor: FeatureCollection;
   /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID */
   junctions?: Map<string, JunctionInfo>;
   /** Verziehungen, Schlüssel = Grenze (Knoten-ID oder ev:…) */
   transitions?: Map<string, TransitionInfo>;
+  /** beim letzten Aufbau geänderte Einträge (c:Zug, j:Knoten, s:Schilder) */
+  changed?: Set<string>;
+  /** Renderer mit allen Einträgen (je Paket) */
+  renderer?: RoadRenderer;
 }
 
 /** Darstellungsoptionen, die das Ergebnis verändern (Teil der Cache-Schlüssel) */
@@ -403,7 +408,7 @@ export function buildRoad(road: Road): RoadFeatures {
   return stripFeatures(road.id, 0, road.profile, center, proj);
 }
 
-/** Teilstück einer Straße zwischen zwei Knoten (oder Straßenenden). */
+/** Teilstück einer Straße zwischen zwei Knoten (oder Straßenenden) bzw. Abschnittsgrenzen. */
 interface Segment {
   id: string;
   road: Road;
@@ -440,19 +445,19 @@ interface Chain {
   length: number;
   /** Bogenlänge an jeder Teilgrenze (parts.length + 1 Werte) */
   bounds: number[];
+  /** Fingerabdruck: Teile, Straßen-Stände, Enden — gleich = gleiche Geometrie und Querschnitte */
   geomKey: string;
 }
 
-/** Fingerabdruck der Geometrie einer Straße (Punkte, Glättung, Abschnittsgrenzen) */
-function geomHash(road: Road): string {
-  let h1 = 0x811c9dc5, h2 = 0x01000193;
-  for (const [x, y] of road.points) {
-    const a = Math.round(x * 1e8), b = Math.round(y * 1e8);
-    h1 = Math.imul(h1 ^ (a | 0), 16777619) ^ Math.imul(h2 ^ (b | 0), 2246822507);
-    h2 = Math.imul(h2 ^ (a / 4294967296) | 0, 3266489909) + (b | 0);
-  }
-  return `${road.points.length}:${h1 >>> 0}:${h2 >>> 0}:${road.smooth ? 1 : 0}:${(road.sections ?? []).map((x) => x.index).join(',')}`;
-}
+/** fortlaufende Nummer je Objekt: neues Objekt = neuer Stand (abgeleitete Straßen sind unveränderlich) */
+const objIds = new WeakMap<object, number>();
+let nextObjId = 1;
+const idOf = (o: object | undefined) => {
+  if (!o) return 0;
+  let n = objIds.get(o);
+  if (!n) objIds.set(o, (n = nextObjId++));
+  return n;
+};
 
 /** Knoten (Knoten-IDs), an denen mindestens zwei Straßenenden liegen, mit ihrer Lage */
 function findNodes(roads: Road[]): Map<string, LngLat> {
@@ -467,7 +472,7 @@ function findNodes(roads: Road[]): Map<string, LngLat> {
   return nodes;
 }
 
-function segmentRoad(road: Road, nodes: Map<string, LngLat>): Segment[] {
+function segmentRoad(road: Road, isNode: (k: string) => boolean): Segment[] {
   const n = road.points.length;
   if (n < 2) return [];
   const secStarts = new Set((road.sections ?? []).map((x) => x.index));
@@ -475,8 +480,8 @@ function segmentRoad(road: Road, nodes: Map<string, LngLat>): Segment[] {
   for (let i = 1; i < n - 1; i++) if (secStarts.has(i)) cuts.push(i);
   cuts.push(n - 1);
   const keyAt = (i: number) => {
-    if (i === 0 && road.nodes && nodes.has(road.nodes.a)) return road.nodes.a;
-    if (i === n - 1 && road.nodes && nodes.has(road.nodes.b)) return road.nodes.b;
+    if (i === 0 && road.nodes && isNode(road.nodes.a)) return road.nodes.a;
+    if (i === n - 1 && road.nodes && isNode(road.nodes.b)) return road.nodes.b;
     return secStarts.has(i) ? sectionKey(road, i) : undefined;
   };
   const segs: Segment[] = [];
@@ -488,7 +493,7 @@ function segmentRoad(road: Road, nodes: Map<string, LngLat>): Segment[] {
       raw: road.points.slice(a, b + 1),
       profile: profileAt(road, a),
       section: sectionAt(road, a),
-      start: a === 0 ? keyAt(0) : keyAt(a),
+      start: keyAt(a),
       end: keyAt(b),
     });
   }
@@ -496,113 +501,399 @@ function segmentRoad(road: Road, nodes: Map<string, LngLat>): Segment[] {
 }
 
 const oriented = (p: Part) => (p.rev ? reverseProfile(p.seg.profile) : p.seg.profile);
-const endKey = (seg: Segment, atStart: boolean) => `${seg.id}|${atStart ? 's' : 'e'}`;
 
-/** Verkettet Segmente an Durchgangsknoten zu Zügen. */
-function buildChains(segs: Segment[]): { parts: Part[]; start?: string; end?: string }[] {
-  // Segment-Enden je Knoten
-  const ends = new Map<string, { seg: Segment; atStart: boolean }[]>();
-  for (const s of segs) {
-    if (s.start) ends.set(s.start, [...(ends.get(s.start) ?? []), { seg: s, atStart: true }]);
-    if (s.end) ends.set(s.end, [...(ends.get(s.end) ?? []), { seg: s, atStart: false }]);
-  }
-  // Durchgangsknoten: genau zwei Enden verschiedener Segmente. Gleicher Querschnitt → nahtlos;
-  // anderer Querschnitt → Verziehung, aber nur bei sanftem Knick (sonst Knotenpunkt mit Ecke)
-  const links = new Map<string, { seg: Segment; atStart: boolean }>();
-  const heading = (seg: Segment, atStart: boolean) => {
-    const [p, q] = atStart ? [seg.raw[0], seg.raw[1]] : [seg.raw[seg.raw.length - 1], seg.raw[seg.raw.length - 2]];
-    const k = Math.cos((p[1] * Math.PI) / 180);
-    return Math.atan2(q[1] - p[1], (q[0] - p[0]) * k);
-  };
-  for (const [key, list] of ends) {
-    if (list.length !== 2 || list[0].seg === list[1].seg) continue;
-    const [a, b] = list;
-    const incoming = a.atStart ? reverseProfile(a.seg.profile) : a.seg.profile;
-    const outgoing = b.atStart ? b.seg.profile : reverseProfile(b.seg.profile);
-    // Abschnittsgrenzen innerhalb einer Straße werden immer verbunden
-    if (!isBoundary(key) && !sameProfile(incoming, outgoing)) {
-      // beide Richtungen zeigen vom Knoten weg: geradeaus = 180° Unterschied
-      let d = Math.abs(heading(a.seg, a.atStart) - heading(b.seg, b.atStart));
-      if (d > Math.PI) d = 2 * Math.PI - d;
-      if (d < (130 * Math.PI) / 180) continue;
-    }
-    links.set(endKey(a.seg, a.atStart), b);
-    links.set(endKey(b.seg, b.atStart), a);
-  }
+type End = { seg: Segment; atStart: boolean };
 
-  const next = (p: Part): Part | undefined => {
-    const o = links.get(endKey(p.seg, p.rev));
-    return o && { seg: o.seg, rev: !o.atStart };
-  };
-  const prev = (p: Part): Part | undefined => {
-    const o = links.get(endKey(p.seg, !p.rev));
-    return o && { seg: o.seg, rev: o.atStart };
-  };
+/** Richtung, in der ein Segment den Knoten verlässt */
+const heading = (seg: Segment, atStart: boolean) => {
+  const [p, q] = atStart ? [seg.raw[0], seg.raw[1]] : [seg.raw[seg.raw.length - 1], seg.raw[seg.raw.length - 2]];
+  const k = Math.cos((p[1] * Math.PI) / 180);
+  return Math.atan2(q[1] - p[1], (q[0] - p[0]) * k);
+};
 
-  const used = new Set<Segment>();
-  const chains: { parts: Part[]; start?: string; end?: string }[] = [];
-  for (const s of segs) {
-    if (used.has(s)) continue;
-    // an den Anfang des Zugs zurücklaufen (Ringe brechen am Ausgangssegment ab)
-    let first: Part = { seg: s, rev: false };
-    const seen = new Set([s]);
-    for (let p = prev(first); p && !seen.has(p.seg); p = prev(p)) {
-      seen.add(p.seg);
-      first = p;
-    }
-    const parts: Part[] = [];
-    for (let p: Part | undefined = first; p && !used.has(p.seg); p = next(p)) {
-      used.add(p.seg);
-      parts.push(p);
-    }
-    const head = parts[0], tail = parts[parts.length - 1];
-    chains.push({
-      parts,
-      start: head.rev ? head.seg.end : head.seg.start,
-      end: tail.rev ? tail.seg.start : tail.seg.end,
-    });
-  }
-  return chains;
+/**
+ * Gehen die beiden Segment-Enden an `key` ineinander über? Durchgangsknoten: genau zwei Enden
+ * verschiedener Segmente. Gleicher Querschnitt → nahtlos; anderer Querschnitt → Verziehung, aber
+ * nur bei sanftem Knick (sonst Knotenpunkt mit Ecke). Abschnittsgrenzen werden immer verbunden.
+ */
+function linkable(key: string, list: End[] | undefined): boolean {
+  if (!list || list.length !== 2 || list[0].seg === list[1].seg) return false;
+  const [a, b] = list;
+  if (isBoundary(key)) return true;
+  const incoming = a.atStart ? reverseProfile(a.seg.profile) : a.seg.profile;
+  const outgoing = b.atStart ? b.seg.profile : reverseProfile(b.seg.profile);
+  if (sameProfile(incoming, outgoing)) return true;
+  // beide Richtungen zeigen vom Knoten weg: geradeaus = 180° Unterschied
+  let d = Math.abs(heading(a.seg, a.atStart) - heading(b.seg, b.atStart));
+  if (d > Math.PI) d = 2 * Math.PI - d;
+  return d >= (130 * Math.PI) / 180;
 }
 
-function chainGeometry(c: { parts: Part[]; start?: string; end?: string }): Chain {
+function chainGeometry(parts: Part[], start: string | undefined, end: string | undefined, geomKey: string): Chain {
   const raw: LngLat[] = [];
   const rawBounds: number[] = [];
-  for (const p of c.parts) {
+  for (const p of parts) {
     const pts = p.rev ? p.seg.raw.slice().reverse() : p.seg.raw;
     for (const q of pts) if (!raw.length || !samePoint(raw[raw.length - 1], q)) raw.push(q);
     rawBounds.push(raw.length - 1);
   }
   rawBounds.unshift(0);
-  const smooth = c.parts.every((p) => p.seg.road.smooth);
+  const smooth = parts.every((p) => p.seg.road.smooth);
   const proj = localProjection(raw[0]);
   const local = raw.map(proj.fwd);
   const { pts, idx } = smooth ? smoothWithIndex(local) : { pts: local, idx: local.map((_, i) => i) };
   const cum = cumulativeLength(pts);
   return {
-    id: c.parts.map((p) => p.seg.id).join('+'),
-    parts: c.parts,
-    profiles: c.parts.map(oriented),
-    start: c.start,
-    end: c.end,
+    id: parts.map((p) => p.seg.id).join('+'),
+    parts,
+    profiles: parts.map(oriented),
+    start,
+    end,
     proj,
     center: dedupe(pts),
     length: cum[cum.length - 1],
     bounds: rawBounds.map((i) => cum[idx[i]]),
-    geomKey: '',
+    geomKey,
   };
 }
 
+/** Strecke ab dem Knoten, auf der der Querschnitt gleich bleibt (vor der ersten Verziehung) */
+function uniformLength(c: Chain, atStart: boolean) {
+  const keys = c.profiles.map((p) => p.map((x) => `${x.type}${x.width}${x.dir}`).join('|'));
+  if (atStart) {
+    const k = keys.findIndex((x) => x !== keys[0]);
+    return k < 0 ? Infinity : c.bounds[k] - TRANSITION / 2 - 2;
+  }
+  const last = keys.length - 1;
+  let k = last;
+  while (k > 0 && keys[k - 1] === keys[last]) k--;
+  return k === 0 ? Infinity : c.length - c.bounds[k] - TRANSITION / 2 - 2;
+}
+
+/** Arm eines Zugs an seinem Anfang bzw. Ende */
+function toArm(c: Chain, atStart: boolean): ArmInput {
+  const local = atStart ? c.center : c.center.slice().reverse();
+  const part = atStart ? c.parts[0] : c.parts[c.parts.length - 1];
+  // verlässt die Straße den Knoten in ihrer Zeichenrichtung? Dann beginnt sie dort (Ende „a“)
+  const forward = atStart ? !part.rev : part.rev;
+  return {
+    segId: c.id,
+    roadId: part.seg.road.id,
+    armId: `${part.seg.road.id}:${forward ? 'a' : 'b'}`,
+    pts: slicePolyline(local, 0, 80).map(c.proj.inv),
+    profile: atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1],
+    atStart,
+    // beide Enden an Knoten: jeder Knoten darf höchstens die Hälfte beanspruchen
+    maxTrim: Math.max(0.5, (c.start && c.end ? c.length / 2 : c.length) - 0.5),
+    both: !!(c.start && c.end),
+    length: c.length,
+    uniform: uniformLength(c, atStart),
+    sig: `${c.geomKey}|${atStart}`,
+  };
+}
+
+type Trims = [number, number, number, number, number, number];
+const NO_TRIMS: Trims = [0, 0, 0, 0, 0, 0];
+
 /**
- * Baut das ganze Netz: Straßen werden an Knoten geteilt, an Durchgangsknoten zu Zügen
- * verkettet, an echten Kreuzungen zurückgeschnitten und durch Knotenflächen verbunden.
- * Unveränderte Teile kommen aus dem Cache.
+ * Flächen eines Zugs: je Teil ein Straßenstück (die Auswahl landet bei der richtigen Straße),
+ * zwischen Teilen mit verschiedenem Querschnitt eine Verziehung.
+ */
+function chainFeatures(
+  c: Chain,
+  trims: Trims,
+  junctions: Record<string, JunctionSettings>,
+  opts: RenderOptions,
+): { feats: RoadFeatures; transitions: TransitionInfo[] } {
+  const { style } = opts;
+  const out = emptyFeatures();
+  const transitions: TransitionInfo[] = [];
+  const addAll = (f: RoadFeatures) => {
+    for (const x of f.surfaces) out.surfaces.push(x);
+    for (const x of f.markings) out.markings.push(x);
+    for (const x of f.decor) out.decor.push(x);
+  };
+  const [t0, t1, k0, k1, m0, m1] = trims;
+  const last = c.parts.length - 1;
+  const pks = c.profiles.map((p) => JSON.stringify(p));
+  /** Grenze zwischen Teil k und k+1: Abschnittsgrenze (ev:…) oder Durchgangsknoten */
+  const boundary = (k: number) => {
+    const p = c.parts[k];
+    return (p.rev ? p.seg.start : p.seg.end) ?? '';
+  };
+  const override = (k: number) => {
+    const key = boundary(k);
+    if (isBoundary(key)) {
+      const road = c.parts[k].seg.road;
+      return road.sections?.find((x) => sectionKey(road, x.index) === key)?.transition;
+    }
+    return junctions[key]?.transition;
+  };
+  // Länge der Verziehung an jeder inneren Teilgrenze (0 = gleicher Querschnitt)
+  const zone = c.parts.map((_, k) => {
+    if (k === last || pks[k] === pks[k + 1]) return 0;
+    const shortest = Math.min(c.bounds[k + 1] - c.bounds[k], c.bounds[k + 2] - c.bounds[k + 1]);
+    const ov = override(k);
+    return ov ? Math.min(ov, shortest * 0.95) : Math.min(TRANSITION, shortest * 0.8);
+  });
+  // Lage der Verziehung: mittig auf der Grenze, aber nie im Kreuzungsbereich
+  // (Querung, Haltlinie, Pfeile) — dort wird sie auf die freie Strecke geschoben
+  const freeLo = c.start ? t0 + k0 + 2 : 0, freeHi = c.length - (c.end ? t1 + k1 + 2 : 0);
+  const zStart = zone.map((z, k) => {
+    if (!z) return 0;
+    const room = freeHi - freeLo;
+    if (room < z) {
+      zone[k] = Math.max(Math.min(z, 2), room);
+      return room > 0 ? freeLo : c.bounds[k + 1] - zone[k] / 2;
+    }
+    return Math.min(Math.max(c.bounds[k + 1] - z / 2, freeLo), freeHi - z);
+  });
+  c.parts.forEach((part, k) => {
+    const zOut = zone[k];
+    const lo = k === 0 ? t0 : zone[k - 1] ? zStart[k - 1] + zone[k - 1] - OVERLAP : c.bounds[k] - OVERLAP;
+    const hi = k === last ? c.length - t1 : zOut ? zStart[k] + OVERLAP : c.bounds[k + 1] + OVERLAP;
+    const roadId = part.seg.road.id;
+    // Strichmuster ab dem Kreuzungsrand takten, vor Haltlinien/Querungen frei lassen
+    const keepOut: [number, number] = [k === 0 ? k0 : 0, k === last ? k1 : 0];
+    const noses: [number, number] = [k === 0 ? m0 : 0, k === last ? m1 : 0];
+    if (hi - lo >= 0.05) {
+      // Liegt das Stück (wegen einer verschobenen Verziehung) teils auf der Nachbarstraße, an der
+      // Straßengrenze teilen: jedes Teilstück gehört der Straße, auf der es liegt (Auswahl, Greifen)
+      const cuts = [lo, ...c.bounds.slice(1, -1).filter((b) => b > lo + 0.05 && b < hi - 0.05), hi];
+      for (let q = 0; q < cuts.length - 1; q++) {
+        const [p0, p1] = [cuts[q], cuts[q + 1]];
+        const m = (p0 + p1) / 2;
+        let o = k;
+        while (o > 0 && m < c.bounds[o]) o--;
+        while (o < last && m >= c.bounds[o + 1]) o++;
+        const owner = c.parts[o];
+        const ko: [number, number] = [q === 0 ? keepOut[0] : 0, q === cuts.length - 2 ? keepOut[1] : 0];
+        const no: [number, number] = [q === 0 ? noses[0] : 0, q === cuts.length - 2 ? noses[1] : 0];
+        const ph = Math.max(0, p0) - t0;
+        addAll(stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, p1)), c.proj, ph, ko, opts, no));
+      }
+    }
+    if (zOut > 0) {
+      // Verziehung: was vor der Grenze liegt, gehört zu diesem Teil, der Rest zum nächsten
+      const b = c.bounds[k + 1], zs = zStart[k], ze = zs + zOut;
+      const tKey = boundary(k);
+      // Zuordnung gilt je Übergang: Schlüssel „Grenze|Streifen-ID“
+      const morph = alignProfiles(c.profiles[k], c.profiles[k + 1], (id) => opts.links?.[`${tKey}|${id}`]);
+      transitions.push({
+        key: tKey,
+        A: c.profiles[k],
+        B: c.profiles[k + 1],
+        length: zOut,
+        auto: !override(k),
+        pairs: morph.map((x) => ({ a: x.aId, b: x.bId })),
+        ends: [
+          ...stripCenters(c.profiles[k], c.center, Math.max(0, zs), c.proj).map((e) => ({ ...e, side: 'a' as const })),
+          ...stripCenters(c.profiles[k + 1], c.center, Math.min(c.length, zs + zOut), c.proj).map((e) => ({ ...e, side: 'b' as const })),
+        ],
+      });
+      const halves: [number, number, string, number][] = [];
+      if (b > zs) halves.push([zs - OVERLAP, Math.min(b, ze) + OVERLAP, roadId, part.seg.section]);
+      if (b < ze) halves.push([Math.max(b, zs) - OVERLAP, ze + OVERLAP, c.parts[k + 1].seg.road.id, c.parts[k + 1].seg.section]);
+      for (const [from, to, rid, sec] of halves)
+        addAll(morphFeatures(rid, sec, tKey, morph, slicePolyline(c.center, Math.max(0, from), Math.min(c.length, to)), Math.max(0, from), zs, zOut, c.proj, Math.max(0, from) - t0, style));
+    }
+  });
+  return { feats: out, transitions };
+}
+
+/** befahrene Flächen — dort steht nie ein Schild */
+const DRIVEN = new Set(['drive', 'bus', 'tram', 'bike', 'parking', 'asphalt', 'furt']);
+/** Rastergröße für die Schild-Prüfung (Grad) */
+const CELL = 0.0002;
+const cellKey = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+
+const inside = ([x, y]: number[], r: number[][]) => {
+  let c = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+
+/**
+ * Tempo-Schilder einer Straße (je Ende eine Gruppe von Teilflächen) — nur, wo sich die
+ * Höchstgeschwindigkeit ändert oder die Straße frei endet, hinter dem Kreuzungsbereich.
+ */
+function speedSigns(road: Road, beyond: { a: boolean; b: boolean }, trimAt: { a: number; b: number }): Feature<Polygon>[][] {
+  if (!road.speed || road.points.length < 2) return [];
+  const proj = localProjection(road.points[0]);
+  const pts = road.points.map(proj.fwd);
+  const length = polylineLength(pts);
+  const sign = speedSign(road.speed);
+  const groups: Feature<Polygon>[][] = [];
+  /**
+   * Querversatz (+ = links in Zeichenrichtung) für ein Schild auf Gehweg oder Grün: bevorzugt
+   * rechts in Fahrtrichtung, sonst auf der anderen Seite; ohne Seitenraum kein Schild.
+   */
+  const spot = (prof: Strip[], rightFirst: 'start' | 'end'): number | null => {
+    let left = leftEdge(prof);
+    const placed = prof.map((x) => {
+      const o = { x, l: left, r: left - x.width };
+      left -= x.width;
+      return o;
+    });
+    const roadside = (x: Strip) => x.type === 'sidewalk' || x.type === 'green' || x.type === 'median';
+    // vom Rand nach innen bis zur Fahrbahn
+    const fromEdge = (list: typeof placed) => {
+      for (const o of list) {
+        if (roadside(o.x)) return (o.l + o.r) / 2;
+        if (STRIP_TYPES[o.x.type].carriageway) return null;
+      }
+      return null;
+    };
+    // Fahrt in Zeichenrichtung: rechts = Ende des Querschnitts
+    const right = rightFirst === 'start' ? placed.slice().reverse() : placed;
+    const other = rightFirst === 'start' ? placed : placed.slice().reverse();
+    return fromEdge(right) ?? fromEdge(other);
+  };
+  /** Schild ab dem Ende `from` (Anfang oder Ende der Straße), möglichst rechts in Fahrtrichtung */
+  const placeSign = (from: 'start' | 'end', prof: Strip[]) => {
+    const line = from === 'start' ? pts : pts.slice().reverse();
+    const along = Math.max(6, (from === 'start' ? trimAt.a : trimAt.b) + 3);
+    // kein Platz zwischen Kreuzungsbereich und Straßenmitte: lieber kein Schild als eines auf der Kreuzung
+    if (along > length / 2) return;
+    const off = spot(prof, from);
+    if (off === null) return;
+    const { p, t } = pointAt(line, along);
+    const n = leftNormal(t);
+    // Querversatz gilt in Zeichenrichtung; vom Ende her ist links und rechts vertauscht
+    const o = from === 'start' ? off : -off;
+    const c: Vec = [p[0] + n[0] * o, p[1] + n[1] * o];
+    groups.push(
+      sign.map((sh) => ({
+        type: 'Feature' as const,
+        properties: { roadId: road.id, color: sh.color, rank: sh.rank ?? 6, kind: 'sign', sid: `${road.id}:${from}` },
+        geometry: { type: 'Polygon' as const, coordinates: [sh.pts.map(([x, y]) => proj.inv([c[0] + t[0] * x + n[0] * y, c[1] + t[1] * x + n[1] * y]))] },
+      })),
+    );
+  };
+  if (!beyond.a) placeSign('start', road.profile);
+  if (!beyond.b) placeSign('end', profileAt(road, pts.length - 1));
+  return groups;
+}
+
+/** Mitte einer Schildgruppe */
+const groupCenter = (parts: Feature<Polygon>[]) => {
+  let [sx, sy, n] = [0, 0, 0];
+  for (const f of parts) for (const [x, y] of f.geometry.coordinates[0]) (sx += x), (sy += y), n++;
+  return [sx / n, sy / n];
+};
+
+export type FeatureKind = 'surfaces' | 'markings' | 'decor';
+export const FEATURE_KINDS: FeatureKind[] = ['surfaces', 'markings', 'decor'];
+
+/** Darstellungs-Eintrag: ein Zug (c:…), eine Kreuzung (j:…) oder die Schilder einer Straße (s:…) */
+export interface RenderItem {
+  key: string;
+  /** Paket (Kartenquelle), räumlich zugeordnet */
+  chunk: number;
+  feats: RoadFeatures;
+  /** Straßen und Knoten, zu denen der Eintrag gehört */
+  roads: string[];
+  nodes: string[];
+}
+
+/** Zahl der Pakete, auf die die Darstellung verteilt wird */
+export const RENDER_CHUNKS = 16;
+/** Paket nach Lage (Zellen von etwa 250 m), damit Änderungen nur wenige Pakete berühren */
+const chunkAt = (p: LngLat) => {
+  const x = Math.floor(p[0] / 0.0035), y = Math.floor(p[1] / 0.0023);
+  return (((x * 73856093) ^ (y * 19349663)) >>> 0) % RENDER_CHUNKS;
+};
+
+/** fortlaufende Feature-IDs (Kartenquellen werden per Differenz nachgeführt) */
+let nextFeatureId = 1;
+const withIds = (f: RoadFeatures) => {
+  for (const k of FEATURE_KINDS) for (const x of f[k]) if (x.id === undefined) x.id = nextFeatureId++;
+  return f;
+};
+
+/**
+ * Baut das Netz inkrementell: Straßen werden an Knoten geteilt, an Durchgangsknoten zu Zügen
+ * verkettet, an echten Kreuzungen zurückgeschnitten und durch Knotenflächen verbunden. Neu
+ * berechnet wird nur, was sich geändert hat, samt direkter Nachbarn: geänderte Straßen (neues
+ * Objekt), ihre Züge, die Kreuzungen an deren Enden und die Züge, deren Rückschnitt sich dadurch
+ * ändert. Ergebnis je Zug, Kreuzung und Schildgruppe als Eintrag mit festem Paket.
  */
 export class RoadRenderer {
-  private chainCache = new Map<string, Chain>();
-  private segCache = new Map<string, { key: string; segs: Segment[] }>();
-  private junctionCache = new Map<string, { sig: string; res: ReturnType<typeof buildJunction> }>();
-  private featCache = new Map<string, RoadFeatures>();
+  private roads = new Map<string, Road>();
+  private settingIds = new Map<string, number>();
+  private links: Record<string, string> | undefined;
+  private optKey = '';
+  private withJunctions = true;
+  private ready = false;
+  /** je Knoten: Straßen mit einem Ende dort (Anzahl der Enden) */
+  private nodeRoads = new Map<string, Map<string, number>>();
+  private nodeOn = new Set<string>();
+  private nodePos = new Map<string, LngLat>();
+  private segs = new Map<string, Segment[]>();
+  /** Segment-Enden je Knoten bzw. Grenze */
+  private segAt = new Map<string, End[]>();
+  private chainOf = new Map<string, Chain>();
+  private chains = new Map<string, Chain>();
+  private trimOf = new Map<string, Trims>();
+  private junctionRes = new Map<string, { sig: string; res: JunctionResult }>();
+  private chainFeat = new Map<string, { key: string; transitions: TransitionInfo[] }>();
+  private signGroups = new Map<string, { key: string; groups: Feature<Polygon>[][]; cells: string[] }>();
+  private signCells = new Map<string, Set<string>>();
+  private items = new Map<string, RenderItem>();
+  /** Raster befahrener Flächen: Zelle → Einträge */
+  private drivenCells = new Map<string, Set<string>>();
+  private drivenOf = new Map<string, { cells: string[]; feats: Feature[] }>();
+  /** Zellen, deren befahrene Flächen sich geändert haben (Schilder dort neu prüfen) */
+  private cellsTouched = new Set<string>();
+  /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID */
+  readonly junctionInfo = new Map<string, JunctionInfo>();
+  /** Verziehungen, Schlüssel = Grenze */
+  readonly transitionInfo = new Map<string, TransitionInfo>();
+  /** beim letzten Aufbau geänderte Einträge */
+  changed = new Set<string>();
+
+  private reset() {
+    this.roads.clear();
+    this.settingIds.clear();
+    this.links = undefined;
+    this.nodeRoads.clear();
+    this.nodeOn.clear();
+    this.nodePos.clear();
+    this.segs.clear();
+    this.segAt.clear();
+    this.chainOf.clear();
+    this.chains.clear();
+    this.trimOf.clear();
+    this.junctionRes.clear();
+    this.chainFeat.clear();
+    this.signGroups.clear();
+    this.signCells.clear();
+    for (const k of this.items.keys()) this.changed.add(k);
+    this.items.clear();
+    this.drivenCells.clear();
+    this.drivenOf.clear();
+    this.cellsTouched.clear();
+    this.junctionInfo.clear();
+    this.transitionInfo.clear();
+  }
+
+  item(key: string): RenderItem | undefined {
+    return this.items.get(key);
+  }
+
+  allItems(): IterableIterator<RenderItem> {
+    return this.items.values();
+  }
+
+  /** Einträge, die zu diesen Straßen bzw. Knoten gehören */
+  itemsOf(roads: Set<string>, nodes: Set<string>): string[] {
+    const out: string[] = [];
+    for (const it of this.items.values()) if (it.roads.some((r) => roads.has(r)) || it.nodes.some((n) => nodes.has(n))) out.push(it.key);
+    return out;
+  }
 
   build(
     roads: Road[],
@@ -610,346 +901,473 @@ export class RoadRenderer {
     withJunctions = true,
     opts: RenderOptions = { style: 'de', traffic: false },
   ): Built {
-    const { style } = opts;
-    const optKey = `${style}${opts.traffic ? '+t' : ''}`;
-    const junctionInfo = new Map<string, JunctionInfo>();
-    const transitions = new Map<string, TransitionInfo>();
-    const hashes = new Map(roads.map((r) => [r, geomHash(r)] as const));
-    const nodes = withJunctions ? findNodes(roads) : new Map<string, LngLat>();
-    const surfaces: Feature[] = [];
-    const markings: Feature[] = [];
-    const decor: Feature[] = [];
-
-    // 1. Segmente und Züge
-    const segCache = new Map<string, { key: string; segs: Segment[] }>();
-    const segs = roads.flatMap((r) => {
-      const cut = r.nodes ? `${nodes.has(r.nodes.a) ? r.nodes.a : ''},${nodes.has(r.nodes.b) ? r.nodes.b : ''}` : '';
-      const key = `${hashes.get(r)}|${cut}|${JSON.stringify([r.profile, r.sections?.map((x) => [x.key, x.profile])])}`;
-      const hit = this.segCache.get(r.id);
-      const out = hit && hit.key === key ? hit.segs : segmentRoad(r, nodes);
-      for (const x of out) x.road = r;
-      segCache.set(r.id, { key, segs: out });
-      return out;
-    });
-    this.segCache = segCache;
-    const chainCache = new Map<string, Chain>();
-    const chains = buildChains(segs).map((c) => {
-      const probe = c.parts.map((p) => `${p.seg.id}${p.rev ? 'r' : ''}@${hashes.get(p.seg.road) ?? geomHash(p.seg.road)}|${p.seg.start}|${p.seg.end}`).join('+');
-      const chain = this.chainCache.get(probe) ?? chainGeometry(c);
-      // Geometrie aus dem Cache, Bezüge immer aktuell
-      Object.assign(chain, { parts: c.parts, profiles: c.parts.map(oriented), start: c.start, end: c.end, geomKey: probe });
-      chainCache.set(probe, chain);
-      return chain;
-    });
-    this.chainCache = chainCache;
-
-    // 2. Knoten (Kreuzungen, Einmündungen, Querschnittswechsel)
-    const arms = new Map<string, ArmInput[]>();
-    const toArm = (c: Chain, atStart: boolean): ArmInput => {
-      const local = atStart ? c.center : c.center.slice().reverse();
-      const part = atStart ? c.parts[0] : c.parts[c.parts.length - 1];
-      // verlässt die Straße den Knoten in ihrer Zeichenrichtung?
-      const forward = atStart ? !part.rev : part.rev;
-      return {
-        segId: c.id,
-        roadId: part.seg.road.id,
-        armId: `${part.seg.road.id}:${forward ? 'a' : 'b'}`,
-        pts: slicePolyline(local, 0, 80).map(c.proj.inv),
-        profile: atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1],
-        atStart,
-        // beide Enden an Knoten: jeder Knoten darf höchstens die Hälfte beanspruchen
-        maxTrim: Math.max(0.5, (c.start && c.end ? c.length / 2 : c.length) - 0.5),
-        both: !!(c.start && c.end),
-        length: c.length,
-        uniform: uniformLength(c, atStart),
-        sig: `${c.geomKey}|${atStart}|${JSON.stringify(atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1])}`,
-      };
-    };
-    /** Strecke ab dem Knoten, auf der der Querschnitt gleich bleibt (vor der ersten Verziehung) */
-    const uniformLength = (c: Chain, atStart: boolean) => {
-      const keys = c.profiles.map((p) => JSON.stringify(p.map((x) => [x.type, x.width, x.dir])));
-      if (atStart) {
-        const k = keys.findIndex((x) => x !== keys[0]);
-        return k < 0 ? Infinity : c.bounds[k] - TRANSITION / 2 - 2;
-      }
-      const last = keys.length - 1;
-      let k = last;
-      while (k > 0 && keys[k - 1] === keys[last]) k--;
-      return k === 0 ? Infinity : c.length - c.bounds[k] - TRANSITION / 2 - 2;
-    };
-    for (const c of chains) {
-      if (c.start) arms.set(c.start, [...(arms.get(c.start) ?? []), toArm(c, true)]);
-      if (c.end) arms.set(c.end, [...(arms.get(c.end) ?? []), toArm(c, false)]);
+    const optKey = `${opts.style}${opts.traffic ? '+t' : ''}`;
+    this.changed = new Set();
+    if (!this.ready || optKey !== this.optKey || withJunctions !== this.withJunctions) {
+      this.reset();
+      this.optKey = optKey;
+      this.withJunctions = withJunctions;
+      this.ready = true;
     }
-    /** je Zug: Rückschnitt Anfang/Ende, markierungsfreier Bereich Anfang/Ende */
-    const trims = new Map<string, [number, number, number, number, number, number]>();
-    const junctionCache = new Map<string, { sig: string; res: ReturnType<typeof buildJunction> }>();
-    for (const [k, list] of arms) {
-      // Kreuzungen nur neu berechnen, wenn sich Arme oder Einstellungen geändert haben
+
+    // 1. geänderte Straßen (neues Objekt = neuer Stand)
+    const next = new Map<string, Road>();
+    /** Reihenfolge der Straßen — bestimmt Anfang und Richtung der Züge wie beim vollständigen Aufbau */
+    const order = new Map<string, number>();
+    for (const r of roads) {
+      next.set(r.id, r);
+      order.set(r.id, order.size);
+    }
+    const dirtyRoads = new Set<string>();
+    for (const [id, r] of next) if (this.roads.get(id) !== r) dirtyRoads.add(id);
+    for (const id of this.roads.keys()) if (!next.has(id)) dirtyRoads.add(id);
+
+    // 2. Knotengrad nachführen; Knoten, die zur Kreuzung werden oder es nicht mehr sind
+    const touchedNodes = new Set<string>();
+    const ends = (r: Road | undefined) => (r?.nodes && r.points.length >= 2 ? [r.nodes.a, r.nodes.b] : []);
+    for (const id of dirtyRoads) {
+      for (const k of ends(this.roads.get(id))) {
+        const m = this.nodeRoads.get(k);
+        if (m) {
+          m.delete(id);
+          if (!m.size) this.nodeRoads.delete(k);
+        }
+        touchedNodes.add(k);
+      }
+      const r = next.get(id);
+      ends(r).forEach((k, i) => {
+        let m = this.nodeRoads.get(k);
+        if (!m) this.nodeRoads.set(k, (m = new Map()));
+        m.set(id, (m.get(id) ?? 0) + 1);
+        touchedNodes.add(k);
+        this.nodePos.set(k, i === 0 ? r!.points[0] : r!.points[r!.points.length - 1]);
+      });
+    }
+    const degree = (k: string) => {
+      let d = 0;
+      for (const n of this.nodeRoads.get(k)?.values() ?? []) d += n;
+      return d;
+    };
+    for (const k of touchedNodes) {
+      const on = withJunctions && degree(k) >= 2;
+      if (on !== this.nodeOn.has(k)) {
+        if (on) this.nodeOn.add(k);
+        else this.nodeOn.delete(k);
+        // Anfang/Ende der Segmente aller Straßen am Knoten ändern sich
+        for (const id of this.nodeRoads.get(k)?.keys() ?? []) dirtyRoads.add(id);
+      }
+      if (!this.nodeRoads.has(k)) this.nodePos.delete(k);
+    }
+
+    // 3. Segmente neu, betroffene Züge auflösen
+    const affected = new Set<Chain>();
+    const keysOf = (list: Segment[] | undefined) => (list ?? []).flatMap((s) => [s.start, s.end]).filter((k): k is string => !!k);
+    const chainsAtKey = (k: string) => {
+      for (const e of this.segAt.get(k) ?? []) {
+        const c = this.chainOf.get(e.seg.id);
+        if (c) affected.add(c);
+      }
+    };
+    for (const id of dirtyRoads) {
+      const old = this.segs.get(id);
+      for (const s of old ?? []) {
+        const c = this.chainOf.get(s.id);
+        if (c) affected.add(c);
+      }
+      for (const k of keysOf(old)) chainsAtKey(k);
+      for (const s of old ?? []) for (const k of [s.start, s.end]) if (k) this.removeEnd(k, s);
+      const r = next.get(id);
+      const fresh = r ? segmentRoad(r, (k) => this.nodeOn.has(k)) : [];
+      if (fresh.length) this.segs.set(id, fresh);
+      else this.segs.delete(id);
+      for (const s of fresh) {
+        if (s.start) this.addEnd(s.start, { seg: s, atStart: true });
+        if (s.end) this.addEnd(s.end, { seg: s, atStart: false });
+      }
+      for (const k of keysOf(fresh)) chainsAtKey(k);
+    }
+    this.roads = next;
+    // Segmente, die neu zu Zügen verkettet werden
+    const pending = new Map<string, Segment>();
+    const chainEndKeys = new Set<string>();
+    const dissolve = (c: Chain) => {
+      for (const p of c.parts) {
+        if (this.chainOf.get(p.seg.id) === c) this.chainOf.delete(p.seg.id);
+        const cur = this.segs.get(p.seg.road.id)?.find((s) => s.id === p.seg.id);
+        if (cur) pending.set(cur.id, cur);
+      }
+      this.chains.delete(c.id);
+      if (c.start) chainEndKeys.add(c.start);
+      if (c.end) chainEndKeys.add(c.end);
+      this.dropChainItem(c.id);
+    };
+    for (const c of affected) dissolve(c);
+    for (const id of dirtyRoads) for (const s of this.segs.get(id) ?? []) pending.set(s.id, s);
+
+    // 4. Züge aus den offenen Segmenten bilden
+    const linkCache = new Map<string, boolean>();
+    const isLinked = (k: string) => {
+      let v = linkCache.get(k);
+      if (v === undefined) linkCache.set(k, (v = linkable(k, this.segAt.get(k))));
+      return v;
+    };
+    const other = (seg: Segment, atStart: boolean): End | undefined => {
+      const k = atStart ? seg.start : seg.end;
+      if (!k || !isLinked(k)) return undefined;
+      return this.segAt.get(k)!.find((e) => e.seg !== seg || e.atStart !== atStart);
+    };
+    const nextPart = (p: Part): Part | undefined => {
+      const o = other(p.seg, p.rev);
+      return o && { seg: o.seg, rev: !o.atStart };
+    };
+    const prevPart = (p: Part): Part | undefined => {
+      const o = other(p.seg, !p.rev);
+      return o && { seg: o.seg, rev: o.atStart };
+    };
+    const fresh: Chain[] = [];
+    const used = new Set<string>();
+    const rank = (seg: Segment) => (order.get(seg.road.id) ?? 0) * 1e4 + +seg.id.slice(seg.id.lastIndexOf('#') + 1);
+    /** Zug ab Segment s: an den Anfang zurücklaufen (Ringe brechen am Ausgangssegment ab), dann vorwärts */
+    const walk = (s: Segment) => {
+      let first: Part = { seg: s, rev: false };
+      const seen = new Set([s.id]);
+      for (let p = prevPart(first); p && !seen.has(p.seg.id); p = prevPart(p)) {
+        seen.add(p.seg.id);
+        first = p;
+      }
+      const parts: Part[] = [];
+      const mine = new Set<string>();
+      for (let p: Part | undefined = first; p && !used.has(p.seg.id) && !mine.has(p.seg.id); p = nextPart(p)) {
+        mine.add(p.seg.id);
+        parts.push(p);
+      }
+      return parts;
+    };
+    const sorted = () => [...pending.values()].sort((a, b) => rank(a) - rank(b));
+    for (let list = sorted(), i = 0; i < list.length; i++) {
+      const s0 = list[i];
+      if (used.has(s0.id)) continue;
+      let parts = walk(s0);
+      // reicht der Zug in einen unveränderten hinein, wird dieser mit aufgelöst
+      let grew = false;
+      for (const p of parts) {
+        const old = this.chainOf.get(p.seg.id);
+        if (old && !fresh.includes(old)) {
+          dissolve(old);
+          grew = true;
+        }
+      }
+      if (grew) {
+        list = sorted();
+        i = -1;
+        continue;
+      }
+      // Anfang und Richtung wie beim vollständigen Aufbau: ab dem ersten Segment in Straßenreihenfolge
+      const s = parts.reduce((m, p) => (rank(p.seg) < rank(m) ? p.seg : m), parts[0].seg);
+      if (s !== s0) parts = walk(s);
+      for (const p of parts) used.add(p.seg.id);
+      const head = parts[0], tail = parts[parts.length - 1];
+      const start = head.rev ? head.seg.end : head.seg.start;
+      const end = tail.rev ? tail.seg.start : tail.seg.end;
+      const geomKey = parts.map((p) => `${p.seg.id}${p.rev ? 'r' : ''}@${idOf(p.seg.road)}`).join('+') + `|${start ?? ''}|${end ?? ''}`;
+      const c = chainGeometry(parts, start, end, geomKey);
+      this.chains.set(c.id, c);
+      for (const p of parts) this.chainOf.set(p.seg.id, c);
+      fresh.push(c);
+    }
+
+    // 5. Kreuzungen: an den Enden neuer und aufgelöster Züge, an geänderten Knoten und Einstellungen
+    const nodesToBuild = new Set<string>([...touchedNodes, ...chainEndKeys]);
+    for (const c of fresh) {
+      if (c.start) nodesToBuild.add(c.start);
+      if (c.end) nodesToBuild.add(c.end);
+    }
+    // Einstellungen je Knoten vergleichen (neues Objekt = geändert)
+    for (const k of Object.keys(junctions)) {
+      const id = idOf(junctions[k]);
+      if (id !== this.settingIds.get(k)) {
+        nodesToBuild.add(k);
+        this.settingIds.set(k, id);
+      }
+    }
+    if (this.settingIds.size > Object.keys(junctions).length)
+      for (const k of [...this.settingIds.keys()])
+        if (!junctions[k]) {
+          this.settingIds.delete(k);
+          nodesToBuild.add(k);
+        }
+    const chainsToFeature = new Set<Chain>(fresh);
+    for (const k of nodesToBuild) {
+      if (isBoundary(k)) continue;
+      const armsOf: { c: Chain; atStart: boolean }[] = [];
+      if (this.nodeOn.has(k)) {
+        const seen = new Set<Chain>();
+        for (const e of this.segAt.get(k) ?? []) {
+          const c = this.chainOf.get(e.seg.id);
+          if (!c || seen.has(c)) continue;
+          seen.add(c);
+          if (c.start === k) armsOf.push({ c, atStart: true });
+          if (c.end === k) armsOf.push({ c, atStart: false });
+        }
+      }
+      if (!armsOf.length) {
+        this.junctionRes.delete(k);
+        this.junctionInfo.delete(k);
+        this.setItem(`j:${k}`, null);
+        continue;
+      }
       const st = { ...defaultJunction(), ...junctions[k] };
-      const sig = JSON.stringify([st, style]) + list.map((a) => a.sig).sort().join('#');
-      const hit = this.junctionCache.get(k);
-      const j = hit && hit.sig === sig ? hit.res : buildJunction(k, nodes.get(k)!, list, st, style);
-      junctionCache.set(k, { sig, res: j });
-      junctionInfo.set(k, j.info);
-      surfaces.push(...j.surfaces);
-      markings.push(...j.markings);
-      decor.push(...j.decor);
-      for (const t of j.trims) {
-        const cur = trims.get(t.segId) ?? [0, 0, 0, 0, 0, 0];
+      const sig = `${idOf(junctions[k])}|${opts.style}|` + armsOf.map((a) => `${a.c.geomKey}|${a.atStart}`).sort().join('#');
+      const hit = this.junctionRes.get(k);
+      let res: JunctionResult;
+      if (hit && hit.sig === sig) res = hit.res;
+      else {
+        res = buildJunction(k, this.nodePos.get(k)!, armsOf.map((a) => toArm(a.c, a.atStart)), st, opts.style);
+        this.junctionRes.set(k, { sig, res });
+        this.junctionInfo.set(k, res.info);
+        this.setItem(`j:${k}`, { feats: res, chunk: chunkAt(this.nodePos.get(k)!), roads: [], nodes: [k] });
+      }
+      for (const t of res.trims) {
+        const c = this.chains.get(t.segId);
+        if (!c) continue;
+        const cur = (this.trimOf.get(c.id) ?? NO_TRIMS).slice() as Trims;
         cur[t.atStart ? 0 : 1] = t.trim;
         cur[t.atStart ? 2 : 3] = t.keepOut;
         cur[t.atStart ? 4 : 5] = t.median;
-        trims.set(t.segId, cur);
+        this.trimOf.set(c.id, cur);
+        chainsToFeature.add(c);
       }
     }
 
-    this.junctionCache = junctionCache;
-
-    // 3. Straßenstücke: je Teil des Zugs, damit die Auswahl bei der richtigen Straße landet;
-    //    zwischen Teilen mit verschiedenem Querschnitt eine Verziehung
-    const featCache = new Map<string, RoadFeatures>();
-    const cached = (key: string, make: () => RoadFeatures) => {
-      const f = this.featCache.get(key) ?? make();
-      featCache.set(key, f);
-      surfaces.push(...f.surfaces);
-      markings.push(...f.markings);
-      decor.push(...f.decor);
-    };
-    for (const c of chains) {
-      const [t0, t1, k0, k1, m0, m1] = trims.get(c.id) ?? [0, 0, 0, 0, 0, 0];
-      const last = c.parts.length - 1;
-      const pks = c.profiles.map((p) => JSON.stringify(p));
-      // Länge der Verziehung an jeder inneren Teilgrenze (0 = gleicher Querschnitt)
-      /** Grenze zwischen Teil k und k+1: Abschnittsgrenze (sec:…) oder Durchgangsknoten */
-      const boundary = (k: number) => {
-        const p = c.parts[k];
-        return (p.rev ? p.seg.start : p.seg.end) ?? '';
-      };
-      const override = (k: number) => {
-        const key = boundary(k);
-        if (isBoundary(key)) {
-          const road = c.parts[k].seg.road;
-          return road.sections?.find((x) => sectionKey(road, x.index) === key)?.transition;
+    // 6. Streifen-Zuordnungen an Verziehungen geändert: betroffene Züge neu
+    {
+      const a = this.links ?? {}, b = opts.links ?? {};
+      const bounds = new Set<string>();
+      for (const k of Object.keys(b)) if (a[k] !== b[k]) bounds.add(k.slice(0, k.lastIndexOf('|')));
+      for (const k of Object.keys(a)) if (!(k in b)) bounds.add(k.slice(0, k.lastIndexOf('|')));
+      for (const k of bounds)
+        for (const e of this.segAt.get(k) ?? []) {
+          const c = this.chainOf.get(e.seg.id);
+          if (c) chainsToFeature.add(c);
         }
-        return junctions[key]?.transition;
-      };
-      const zone = c.parts.map((_, k) => {
-        if (k === last || pks[k] === pks[k + 1]) return 0;
-        const shortest = Math.min(c.bounds[k + 1] - c.bounds[k], c.bounds[k + 2] - c.bounds[k + 1]);
-        const ov = override(k);
-        return ov ? Math.min(ov, shortest * 0.95) : Math.min(TRANSITION, shortest * 0.8);
-      });
-      // Lage der Verziehung: mittig auf der Grenze, aber nie im Kreuzungsbereich
-      // (Querung, Haltlinie, Pfeile) — dort wird sie auf die freie Strecke geschoben
-      const freeLo = c.start ? t0 + k0 + 2 : 0, freeHi = c.length - (c.end ? t1 + k1 + 2 : 0);
-      const zStart = zone.map((z, k) => {
-        if (!z) return 0;
-        const room = freeHi - freeLo;
-        if (room < z) {
-          zone[k] = Math.max(Math.min(z, 2), room);
-          return room > 0 ? freeLo : c.bounds[k + 1] - zone[k] / 2;
-        }
-        return Math.min(Math.max(c.bounds[k + 1] - z / 2, freeLo), freeHi - z);
-      });
-      c.parts.forEach((part, k) => {
-        const zOut = zone[k];
-        const lo = k === 0 ? t0 : zone[k - 1] ? zStart[k - 1] + zone[k - 1] - OVERLAP : c.bounds[k] - OVERLAP;
-        const hi = k === last ? c.length - t1 : zOut ? zStart[k] + OVERLAP : c.bounds[k + 1] + OVERLAP;
-        const roadId = part.seg.road.id;
-        // Strichmuster ab dem Kreuzungsrand takten, vor Haltlinien/Querungen frei lassen
-        const keepOut: [number, number] = [k === 0 ? k0 : 0, k === last ? k1 : 0];
-        const noses: [number, number] = [k === 0 ? m0 : 0, k === last ? m1 : 0];
-        if (hi - lo >= 0.05) {
-          // Liegt das Stück (wegen einer verschobenen Verziehung) teils auf der Nachbarstraße, an der
-          // Straßengrenze teilen: jedes Teilstück gehört der Straße, auf der es liegt (Auswahl, Greifen)
-          const cuts = [lo, ...c.bounds.slice(1, -1).filter((b) => b > lo + 0.05 && b < hi - 0.05), hi];
-          for (let q = 0; q < cuts.length - 1; q++) {
-            const [p0, p1] = [cuts[q], cuts[q + 1]];
-            const m = (p0 + p1) / 2;
-            let o = k;
-            while (o > 0 && m < c.bounds[o]) o--;
-            while (o < last && m >= c.bounds[o + 1]) o++;
-            const owner = c.parts[o];
-            const ko: [number, number] = [q === 0 ? keepOut[0] : 0, q === cuts.length - 2 ? keepOut[1] : 0];
-            const no: [number, number] = [q === 0 ? noses[0] : 0, q === cuts.length - 2 ? noses[1] : 0];
-            const ph = Math.max(0, p0) - t0;
-            const key = `${optKey}|${c.geomKey}|${k}|${p0.toFixed(2)}|${p1.toFixed(2)}|${ko}|${no}|${pks[k]}|${owner.seg.road.id}|${owner.seg.section}`;
-            cached(key, () =>
-              stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, p1)), c.proj, ph, ko, opts, no),
-            );
-          }
-        }
-        if (zOut > 0) {
-          // Verziehung: was vor der Grenze liegt, gehört zu diesem Teil, der Rest zum nächsten
-          const b = c.bounds[k + 1], zs = zStart[k], ze = zs + zOut;
-          const tKey = boundary(k);
-          // Zuordnung gilt je Übergang: Schlüssel „Grenze|Streifen-ID“
-          const morph = alignProfiles(c.profiles[k], c.profiles[k + 1], (id) => opts.links?.[`${tKey}|${id}`]);
-          transitions.set(tKey, {
-            key: tKey,
-            A: c.profiles[k],
-            B: c.profiles[k + 1],
-            length: zOut,
-            auto: !override(k),
-            pairs: morph.map((x) => ({ a: x.aId, b: x.bId })),
-            ends: [
-              ...stripCenters(c.profiles[k], c.center, Math.max(0, zs), c.proj).map((e) => ({ ...e, side: 'a' as const })),
-              ...stripCenters(c.profiles[k + 1], c.center, Math.min(c.length, zs + zOut), c.proj).map((e) => ({ ...e, side: 'b' as const })),
-            ],
-          });
-          const mKey = JSON.stringify(morph.map((x) => [x.aId, x.bId, x.quick])) + zOut.toFixed(2);
-          const halves: [number, number, string, number][] = [];
-          if (b > zs) halves.push([zs - OVERLAP, Math.min(b, ze) + OVERLAP, roadId, part.seg.section]);
-          if (b < ze) halves.push([Math.max(b, zs) - OVERLAP, ze + OVERLAP, c.parts[k + 1].seg.road.id, c.parts[k + 1].seg.section]);
-          halves.forEach(([from, to, rid, sec], hk) => {
-            const key = `${optKey}|${c.geomKey}|m${k}.${hk}.${sec}|${from.toFixed(2)}|${to.toFixed(2)}|${pks[k]}|${pks[k + 1]}|${rid}|${mKey}`;
-            cached(key, () =>
-              morphFeatures(rid, sec, tKey, morph, slicePolyline(c.center, Math.max(0, from), Math.min(c.length, to)), Math.max(0, from), zs, zOut, c.proj, Math.max(0, from) - t0, style),
-            );
-          });
-        }
-      });
+      if (bounds.size || !this.links) this.links = { ...b };
     }
-    this.featCache = featCache;
-
-    // Tempo je Knoten: ein Schild nur, wo sich die Höchstgeschwindigkeit ändert (oder die Straße frei endet)
-    const speedsAt = new Map<string, { id: string; speed?: number }[]>();
-    for (const road of roads)
-      if (road.nodes)
-        for (const k of new Set([road.nodes.a, road.nodes.b])) {
-          const list = speedsAt.get(k);
-          if (list) list.push({ id: road.id, speed: road.speed });
-          else speedsAt.set(k, [{ id: road.id, speed: road.speed }]);
+    // Verziehungslänge an Durchgangsknoten hängt an den Einstellungen des Knotens
+    for (const k of nodesToBuild)
+      if (!isBoundary(k))
+        for (const e of this.segAt.get(k) ?? []) {
+          const c = this.chainOf.get(e.seg.id);
+          if (c && c.start !== k && c.end !== k) chainsToFeature.add(c);
         }
-    const sameSpeedBeyond = (road: Road, end: 'a' | 'b') => {
-      const others = road.nodes ? (speedsAt.get(road.nodes[end]) ?? []).filter((o) => o.id !== road.id) : [];
+
+    // 7. Flächen der Züge
+    const signRoads = new Set<string>(dirtyRoads);
+    for (const k of touchedNodes) for (const id of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(id);
+    for (const c of chainsToFeature) {
+      if (this.chains.get(c.id) !== c) continue;
+      const trims = this.trimOf.get(c.id) ?? NO_TRIMS;
+      const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
+      const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
+      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}`;
+      const old = this.chainFeat.get(c.id);
+      if (old && old.key === key && this.items.has(`c:${c.id}`)) continue;
+      const { feats, transitions } = chainFeatures(c, trims, junctions, opts);
+      for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
+      for (const t of transitions) this.transitionInfo.set(t.key, t);
+      this.chainFeat.set(c.id, { key, transitions });
+      const roadsOf = [...new Set(c.parts.map((p) => p.seg.road.id))];
+      this.setItem(`c:${c.id}`, { feats, chunk: chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)) });
+      signRoads.add(c.parts[0].seg.road.id).add(c.parts[c.parts.length - 1].seg.road.id);
+    }
+    // aufgelöste Züge ohne Nachfolger: ihre Verziehungen entfallen
+    for (const [id, f] of this.chainFeat)
+      if (!this.chains.has(id)) {
+        for (const t of f.transitions) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
+        this.chainFeat.delete(id);
+      }
+
+    // 8. Tempo-Schilder (Nachbarstraßen an den Enden mit prüfen)
+    for (const id of [...signRoads]) for (const k of ends(this.roads.get(id))) for (const o of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(o);
+    const recheck = new Set<string>();
+    for (const id of signRoads) this.updateSigns(id, recheck);
+    this.dropSignsOnRoad(recheck);
+
+    return this.result();
+  }
+
+  /** Streifen-Zuordnungen an den Grenzen eines Zugs */
+  private linkSig(c: Chain, links: Record<string, string> | undefined): string {
+    if (!links) return '';
+    let out = '';
+    c.parts.forEach((p, k) => {
+      if (k === c.parts.length - 1) return;
+      const key = (p.rev ? p.seg.start : p.seg.end) ?? '';
+      for (const prof of [c.profiles[k], c.profiles[k + 1]])
+        for (const s of prof) {
+          const v = links[`${key}|${s.id}`];
+          if (v !== undefined) out += `${key}|${s.id}=${v};`;
+        }
+    });
+    return out;
+  }
+
+  private addEnd(k: string, e: End) {
+    const list = this.segAt.get(k);
+    if (list) list.push(e);
+    else this.segAt.set(k, [e]);
+  }
+
+  private removeEnd(k: string, seg: Segment) {
+    const list = this.segAt.get(k);
+    if (!list) return;
+    const rest = list.filter((e) => e.seg !== seg);
+    if (rest.length) this.segAt.set(k, rest);
+    else this.segAt.delete(k);
+  }
+
+  private dropChainItem(id: string) {
+    this.trimOf.delete(id);
+    this.setItem(`c:${id}`, null);
+  }
+
+  /** Eintrag setzen (null = entfernen) und das Raster befahrener Flächen nachführen */
+  private setItem(key: string, item: Omit<RenderItem, 'key'> | null) {
+    const old = this.items.get(key);
+    if (!old && !item) return;
+    this.changed.add(key);
+    const oldDriven = this.drivenOf.get(key);
+    if (oldDriven) {
+      for (const c of oldDriven.cells) {
+        const s = this.drivenCells.get(c);
+        s?.delete(key);
+        if (s && !s.size) this.drivenCells.delete(c);
+        this.cellsTouched.add(c);
+      }
+      this.drivenOf.delete(key);
+    }
+    if (!item) {
+      this.items.delete(key);
+      return;
+    }
+    const feats = withIds({ surfaces: item.feats.surfaces, markings: item.feats.markings, decor: item.feats.decor });
+    this.items.set(key, { key, chunk: item.chunk, feats, roads: item.roads, nodes: item.nodes });
+    if (key.startsWith('s:')) return;
+    const driven: Feature[] = [];
+    const cells = new Set<string>();
+    for (const f of feats.surfaces) {
+      if (!DRIVEN.has(f.properties?.kind ?? f.properties?.type)) continue;
+      driven.push(f);
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of (f.geometry as Polygon).coordinates[0]) (x0 = Math.min(x0, x)), (y0 = Math.min(y0, y)), (x1 = Math.max(x1, x)), (y1 = Math.max(y1, y));
+      for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) cells.add(`${i},${j}`);
+    }
+    if (!driven.length) return;
+    const list = [...cells];
+    this.drivenOf.set(key, { cells: list, feats: driven });
+    for (const c of list) {
+      let s = this.drivenCells.get(c);
+      if (!s) this.drivenCells.set(c, (s = new Set()));
+      s.add(key);
+      this.cellsTouched.add(c);
+    }
+  }
+
+  private updateSigns(roadId: string, recheck: Set<string>) {
+    const road = this.roads.get(roadId);
+    const old = this.signGroups.get(roadId);
+    const forget = () => {
+      if (!old) return;
+      for (const c of old.cells) this.signCells.get(c)?.delete(roadId);
+      this.signGroups.delete(roadId);
+      this.setItem(`s:${roadId}`, null);
+    };
+    if (!road?.speed) return forget();
+    const sameBeyond = (k: string | undefined) => {
+      if (!k) return false;
+      const others = [...(this.nodeRoads.get(k)?.keys() ?? [])].filter((o) => o !== roadId).map((o) => this.roads.get(o)!);
       return others.length > 0 && others.every((o) => o.speed === road.speed);
     };
-
-    // Rückschnitt am Straßenende (Kreuzungsbereich) — Schilder stehen dahinter, nicht auf der Kreuzung
-    const trimAt = new Map<string, number>();
-    for (const c of chains) {
-      const [t0, t1] = trims.get(c.id) ?? [0, 0];
-      if (c.start) trimAt.set(`${c.parts[0].seg.road.id}|${c.start}`, t0);
-      if (c.end) trimAt.set(`${c.parts[c.parts.length - 1].seg.road.id}|${c.end}`, t1);
+    const beyond = { a: sameBeyond(road.nodes?.a), b: sameBeyond(road.nodes?.b) };
+    // Rückschnitt des Zugs am Straßenende (Kreuzungsbereich) — Schilder stehen dahinter
+    const trimAt = { a: 0, b: 0 };
+    for (const s of this.segs.get(roadId) ?? []) {
+      const c = this.chainOf.get(s.id);
+      if (!c || !road.nodes) continue;
+      const t = this.trimOf.get(c.id) ?? NO_TRIMS;
+      const first = c.parts[0].seg.road.id === roadId, last = c.parts[c.parts.length - 1].seg.road.id === roadId;
+      for (const end of ['a', 'b'] as const) {
+        if (c.start === road.nodes[end] && first) trimAt[end] = t[0];
+        if (c.end === road.nodes[end] && last) trimAt[end] = t[1];
+      }
     }
-
-    for (const road of roads) {
-      if (!road.speed || road.points.length < 2) continue;
-      const proj = localProjection(road.points[0]);
-      const pts = road.points.map(proj.fwd);
-      const length = polylineLength(pts);
-      const sign = speedSign(road.speed);
-      /**
-       * Querversatz (+ = links in Zeichenrichtung) für ein Schild auf Gehweg oder Grün: bevorzugt
-       * rechts in Fahrtrichtung, sonst auf der anderen Seite; ohne Seitenraum kein Schild.
-       */
-      const spot = (prof: Strip[], rightFirst: 'start' | 'end'): number | null => {
-        let left = leftEdge(prof);
-        const placed = prof.map((x) => {
-          const o = { x, l: left, r: left - x.width };
-          left -= x.width;
-          return o;
-        });
-        const roadside = (x: Strip) => x.type === 'sidewalk' || x.type === 'green' || x.type === 'median';
-        // vom Rand nach innen bis zur Fahrbahn
-        const fromEdge = (list: typeof placed) => {
-          for (const o of list) {
-            if (roadside(o.x)) return (o.l + o.r) / 2;
-            if (STRIP_TYPES[o.x.type].carriageway) return null;
-          }
-          return null;
-        };
-        // Fahrt in Zeichenrichtung: rechts = Ende des Querschnitts
-        const right = rightFirst === 'start' ? placed.slice().reverse() : placed;
-        const other = rightFirst === 'start' ? placed : placed.slice().reverse();
-        return fromEdge(right) ?? fromEdge(other);
-      };
-      /** Schild ab dem Ende `from` (Anfang oder Ende der Straße), möglichst rechts in Fahrtrichtung */
-      const placeSign = (from: 'start' | 'end', prof: Strip[]) => {
-        const line = from === 'start' ? pts : pts.slice().reverse();
-        const end = road.nodes?.[from === 'start' ? 'a' : 'b'];
-        const along = Math.max(6, (end ? trimAt.get(`${road.id}|${end}`) ?? 0 : 0) + 3);
-        // kein Platz zwischen Kreuzungsbereich und Straßenmitte: lieber kein Schild als eines auf der Kreuzung
-        if (along > length / 2) return;
-        const off = spot(prof, from);
-        if (off === null) return;
-        const { p, t } = pointAt(line, along);
-        const n = leftNormal(t);
-        // Querversatz gilt in Zeichenrichtung; vom Ende her ist links und rechts vertauscht
-        const o = from === 'start' ? off : -off;
-        const c: Vec = [p[0] + n[0] * o, p[1] + n[1] * o];
-        for (const sh of sign) {
-          decor.push({
-            type: 'Feature',
-            properties: { roadId: road.id, color: sh.color, rank: sh.rank ?? 6, kind: 'sign', sid: `${road.id}:${from}` },
-            geometry: { type: 'Polygon', coordinates: [sh.pts.map(([x, y]) => proj.inv([c[0] + t[0] * x + n[0] * y, c[1] + t[1] * x + n[1] * y]))] },
-          });
-        }
-      };
-      if (!sameSpeedBeyond(road, 'a')) placeSign('start', road.profile);
-      if (!sameSpeedBeyond(road, 'b')) placeSign('end', profileAt(road, pts.length - 1));
+    const key = `${idOf(road)}|${beyond.a}${beyond.b}|${trimAt.a}|${trimAt.b}`;
+    if (old && old.key === key) return;
+    forget();
+    const groups = speedSigns(road, beyond, trimAt);
+    if (!groups.length) return;
+    const cells = groups.map((g) => {
+      const [x, y] = groupCenter(g);
+      return cellKey(x, y);
+    });
+    for (const c of cells) {
+      let s = this.signCells.get(c);
+      if (!s) this.signCells.set(c, (s = new Set()));
+      s.add(roadId);
     }
+    this.signGroups.set(roadId, { key, groups, cells });
+    recheck.add(roadId);
+  }
 
+  /**
+   * Schlussprüfung: Schilder, die auf einer befahrenen Fläche stünden (z. B. an dicht folgenden
+   * Kreuzungen, deren Flächen sich gegenseitig nicht kennen), entfallen ganz — lieber kein Schild
+   * als eines auf der Fahrbahn. Geprüft werden neue Schilder und solche, unter denen sich etwas
+   * geändert hat.
+   */
+  private dropSignsOnRoad(recheck: Set<string>) {
+    for (const c of this.cellsTouched) for (const id of this.signCells.get(c) ?? []) recheck.add(id);
+    this.cellsTouched.clear();
+    for (const id of recheck) {
+      const sg = this.signGroups.get(id);
+      if (!sg) continue;
+      const decor: Feature<Polygon>[] = [];
+      sg.groups.forEach((g, i) => {
+        const c = groupCenter(g);
+        const onRoad = [...(this.drivenCells.get(sg.cells[i]) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => inside(c, (f.geometry as Polygon).coordinates[0])));
+        if (!onRoad) decor.push(...g);
+      });
+      const cur = this.items.get(`s:${id}`);
+      if (cur && cur.feats.decor.length === decor.length && cur.feats.decor.every((f, i) => f === decor[i])) continue;
+      if (!cur && !decor.length) continue;
+      const road = this.roads.get(id)!;
+      this.setItem(`s:${id}`, decor.length ? { feats: { surfaces: [], markings: [], decor }, chunk: chunkAt(road.points[0]), roads: [id], nodes: [] } : null);
+    }
+  }
+
+  private result(): Built {
+    const items = this.items;
+    const collect = (kind: FeatureKind): FeatureCollection => {
+      const list: Feature[] = [];
+      for (const it of items.values()) for (const f of it.feats[kind]) list.push(f);
+      return { type: 'FeatureCollection', features: list };
+    };
+    const lazy: Partial<Record<FeatureKind, FeatureCollection>> = {};
     return {
-      surfaces: { type: 'FeatureCollection', features: surfaces },
-      markings: { type: 'FeatureCollection', features: markings },
-      decor: { type: 'FeatureCollection', features: dropSignsOnRoad(surfaces, decor) },
-      junctions: junctionInfo,
-      transitions,
+      get surfaces() {
+        return (lazy.surfaces ??= collect('surfaces'));
+      },
+      get markings() {
+        return (lazy.markings ??= collect('markings'));
+      },
+      get decor() {
+        return (lazy.decor ??= collect('decor'));
+      },
+      junctions: this.junctionInfo,
+      transitions: this.transitionInfo,
+      changed: this.changed,
+      renderer: this,
     };
   }
-}
-
-/** befahrene Flächen — dort steht nie ein Schild */
-const DRIVEN = new Set(['drive', 'bus', 'tram', 'bike', 'parking', 'asphalt', 'furt']);
-
-/**
- * Schlussprüfung: Schilder, die auf einer befahrenen Fläche stünden (z. B. an dicht folgenden
- * Kreuzungen, deren Flächen sich gegenseitig nicht kennen), entfallen ganz — lieber kein Schild
- * als eines auf der Fahrbahn. Flächen über ein Raster gesucht, damit große Netze schnell bleiben.
- */
-function dropSignsOnRoad(surfaces: Feature[], decor: Feature[]): Feature[] {
-  const groups = new Map<string, Feature[]>();
-  for (const f of decor) {
-    const sid = f.properties?.sid as string | undefined;
-    if (sid) groups.set(sid, [...(groups.get(sid) ?? []), f]);
-  }
-  if (!groups.size) return decor;
-  const CELL = 0.0002;
-  const grid = new Map<string, Feature[]>();
-  for (const f of surfaces) {
-    if (!DRIVEN.has(f.properties?.kind ?? f.properties?.type)) continue;
-    const r = (f.geometry as Polygon).coordinates[0];
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const [x, y] of r) (x0 = Math.min(x0, x)), (y0 = Math.min(y0, y)), (x1 = Math.max(x1, x)), (y1 = Math.max(y1, y));
-    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++)
-      for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) {
-        const k = `${i},${j}`;
-        const list = grid.get(k);
-        if (list) list.push(f);
-        else grid.set(k, [f]);
-      }
-  }
-  const inside = ([x, y]: number[], r: number[][]) => {
-    let c = false;
-    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-      const [xi, yi] = r[i], [xj, yj] = r[j];
-      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-    }
-    return c;
-  };
-  const drop = new Set<Feature>();
-  for (const parts of groups.values()) {
-    // Mitte des Schilds: Mittel aller Teilflächen
-    let [sx, sy, n] = [0, 0, 0];
-    for (const f of parts) for (const [x, y] of (f.geometry as Polygon).coordinates[0]) (sx += x), (sy += y), n++;
-    const c = [sx / n, sy / n];
-    const cell = grid.get(`${Math.floor(c[0] / CELL)},${Math.floor(c[1] / CELL)}`) ?? [];
-    if (cell.some((f) => inside(c, (f.geometry as Polygon).coordinates[0]))) for (const f of parts) drop.add(f);
-  }
-  return drop.size ? decor.filter((f) => !drop.has(f)) : decor;
 }
 
 // ---- Netzgraph für Simulation und SUMO-Export -------------------------------
@@ -970,7 +1388,7 @@ export interface GraphSegment {
 export function networkGraph(roads: Road[]): { segments: GraphSegment[]; junctions: Set<string> } {
   const nodes = findNodes(roads);
   const segments = roads.flatMap((road) =>
-    segmentRoad(road, nodes).map((s) => {
+    segmentRoad(road, (k) => nodes.has(k)).map((s) => {
       const proj = localProjection(s.raw[0]);
       let local = dedupe(s.raw.map(proj.fwd));
       if (road.smooth) local = smoothPolyline(local);

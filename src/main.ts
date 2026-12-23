@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { Editor } from './editor';
-import { EMPTY, createMap, setBasemap, setChunked, setData, watchBasemapErrors, type Basemap } from './map';
+import { EMPTY, createMap, setBasemap, setData, updateSource, watchBasemapErrors, type Basemap } from './map';
 import { MapEditor } from './mapedit';
 import { OsmImporter } from './osmimport';
 import { SectionBrush } from './brush';
@@ -9,17 +9,16 @@ import { RoundaboutTool } from './roundabout';
 import { Panel } from './panel';
 import { SimView } from './simview';
 import { Toolbar } from './toolbar';
-import { RoadRenderer, type Built } from './render';
-import type { FeatureCollection } from 'geojson';
+import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './render';
+import type { Feature } from 'geojson';
 import { Store } from './store';
-import { corridorsAt } from './core/net';
 import { mountSaveBanner } from './projects';
 
 const store = await Store.load();
 const map = createMap(document.getElementById('map')!, store.project.view, (store.project.basemap as Basemap) ?? 'sat');
 const roads = new RoadRenderer();
 const draft = new RoadRenderer();
-let built: Built = { surfaces: EMPTY, markings: EMPTY, decor: EMPTY };
+let built: Built = roads.build([], {}, true);
 
 // Kachelfehler kommen teils schon vor 'load' — daher sofort mitzählen, Anzeige folgt mit dem Panel
 const basemapFailed = new Set<string>();
@@ -76,34 +75,52 @@ map.on('load', () => {
 
   // höchstens einmal pro Frame neu berechnen — beim Ziehen kommen viele Events
   let pending = false;
-  /** Straßen, die gerade gezogen werden, samt Nachbarn (null = keine Bearbeitung) */
-  let active: { show: Set<string>; build: Set<string>; nodes: Set<string> } | null = null;
-  const activeRenderer = new RoadRenderer();
+  /** Einträge, die gerade gezogen werden: sie stehen nur in der Ebene „active“ (null = keine Bearbeitung) */
+  let active: Set<string> | null = null;
   const opts = () => ({ style: store.project.markingStyle ?? 'de', traffic: !!store.project.traffic, links: store.project.stripLinks });
-  const pick = (fc: FeatureCollection, keep: (p: any) => boolean): FeatureCollection => ({
-    type: 'FeatureCollection',
-    features: fc.features.filter((f) => keep(f.properties)),
-  });
+  /** je Eintrag: Paket und Feature-IDs, wie sie gerade in den Kartenquellen stehen */
+  const shown = new Map<string, { chunk: number; ids: Record<FeatureKind, (string | number)[]> }>();
 
-  /** Nachbarschaft: Straßenzüge, die mit den gezogenen einen Knoten teilen (zwei Ringe weit) */
-  const neighbourhood = (ids: Set<string>) => {
-    const net = store.project.net;
-    const ring = (set: Set<string>) => {
-      const keys = new Set<string>();
-      for (const id of set) {
-        const c = net.corridors[id];
-        if (c) keys.add(c.a).add(c.b);
-      }
-      const out = new Set(set);
-      for (const k of keys) for (const c of corridorsAt(net, k)) out.add(c.id);
-      return { roads: out, keys };
+  /** Kartenquellen für diese Einträge per Differenz nachführen (aktive Einträge stehen nicht darin) */
+  const sync = (keys: Iterable<string>) => {
+    const diffs = new Map<string, { add: Feature[]; remove: (string | number)[] }>();
+    const diff = (kind: FeatureKind, chunk: number) => {
+      const id = `${kind}-${chunk}`;
+      let d = diffs.get(id);
+      if (!d) diffs.set(id, (d = { add: [], remove: [] }));
+      return d;
     };
-    // neu berechnet wird die Umgebung (zwei Ringe, damit Kreuzungen alle Arme kennen),
-    // angezeigt werden nur die gezogenen Straßen und ihre Knoten
-    const first = ring(ids);
-    const second = ring(first.roads);
-    // Straßen-IDs statt Objekten: die Straßen werden bei jeder Änderung neu abgeleitet
-    return { show: ids, build: second.roads, nodes: first.keys };
+    for (const key of keys) {
+      const old = shown.get(key);
+      if (old) for (const kind of FEATURE_KINDS) if (old.ids[kind].length) diff(kind, old.chunk).remove.push(...old.ids[kind]);
+      const it = active?.has(key) ? undefined : roads.item(key);
+      if (!it) {
+        shown.delete(key);
+        continue;
+      }
+      const ids = { surfaces: [], markings: [], decor: [] } as Record<FeatureKind, (string | number)[]>;
+      for (const kind of FEATURE_KINDS) {
+        const list = it.feats[kind];
+        if (!list.length) continue;
+        const d = diff(kind, it.chunk);
+        for (const f of list) {
+          d.add.push(f);
+          ids[kind].push(f.id!);
+        }
+      }
+      shown.set(key, { chunk: it.chunk, ids });
+    }
+    for (const [id, d] of diffs) updateSource(map, id, d.add, d.remove);
+  };
+
+  /** Ebene „active“: alle gerade gezogenen Einträge */
+  const showActive = () => {
+    const out: Record<FeatureKind, Feature[]> = { surfaces: [], markings: [], decor: [] };
+    for (const key of active ?? []) {
+      const it = roads.item(key);
+      if (it) for (const kind of FEATURE_KINDS) out[kind].push(...it.feats[kind]);
+    }
+    for (const kind of FEATURE_KINDS) setData(map, `${kind}-active`, { type: 'FeatureCollection', features: out[kind] });
   };
 
   const renderRoads = () => {
@@ -112,39 +129,43 @@ map.on('load', () => {
     requestAnimationFrame(() => {
       pending = false;
       const t0 = performance.now();
+      // nur Geändertes und seine direkten Nachbarn werden neu berechnet
+      built = roads.build(store.project.roads, store.project.junctions, true, opts());
+      const changed = built.changed ?? new Set<string>();
+      const t1 = performance.now();
       if (active) {
-        // nur die Umgebung der gezogenen Straße neu berechnen und zeigen
-        const part = activeRenderer.build(store.project.roads.filter((r) => active!.build.has(r.id)), store.project.junctions, true, opts());
-        const showRoad = (p: any) => (p.roadId && active!.show.has(p.roadId)) || (p.node && active!.nodes.has(p.node));
-        setData(map, 'surfaces-active', pick(part.surfaces, showRoad));
-        setData(map, 'markings-active', pick(part.markings, showRoad));
-        setData(map, 'decor-active', pick(part.decor, showRoad));
+        // beim Ziehen geänderte Einträge wandern in die Ebene „active“
+        const added = [...changed].filter((k) => !active!.has(k));
+        for (const k of added) active.add(k);
+        sync(added);
+        showActive();
       } else {
-        built = roads.build(store.project.roads, store.project.junctions, true, opts());
-        setChunked(map, 'surfaces', built.surfaces);
-        setChunked(map, 'markings', built.markings);
-        setChunked(map, 'decor', built.decor);
+        sync(changed);
         // Netz geändert: laufende Simulation übernimmt den neuen Stand
-        if (simView.sim) simView.rebuild();
-        for (const s of ['surfaces-active', 'markings-active', 'decor-active']) setData(map, s, EMPTY);
+        if (simView.sim && changed.size) simView.rebuild();
       }
-      if (import.meta.env.DEV) (window as any).__streetlab.lastBuildMs = performance.now() - t0;
+      if (import.meta.env.DEV) Object.assign((window as any).__streetlab, { lastBuildMs: performance.now() - t0, lastSyncMs: performance.now() - t1 });
       editor.refreshOverlays();
       mapEditor.refresh();
     });
   };
 
   editor.onDragStart = (ids) => {
-    active = neighbourhood(ids);
-    // statische Ebene ohne die bearbeitete Umgebung, damit nichts doppelt erscheint
-    const hide = (p: any) => !((p.roadId && active!.show.has(p.roadId)) || (p.node && active!.nodes.has(p.node)));
-    const shown = (p: any) => !hide(p);
-    setChunked(map, 'surfaces', built.surfaces, shown);
-    setChunked(map, 'markings', built.markings, shown);
-    setChunked(map, 'decor', built.decor, shown);
+    // gezogene Straßen samt der Kreuzungen an ihren Enden
+    const nodes = new Set<string>();
+    for (const id of ids) {
+      const c = store.project.net.corridors[id];
+      if (c) nodes.add(c.a).add(c.b);
+    }
+    active = new Set(roads.itemsOf(ids, nodes));
+    sync(active);
+    showActive();
   };
   editor.onDragEnd = () => {
+    const keys = active ?? new Set<string>();
     active = null;
+    sync(keys);
+    for (const kind of FEATURE_KINDS) setData(map, `${kind}-active`, EMPTY);
     renderRoads();
   };
 

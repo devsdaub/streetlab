@@ -79,26 +79,29 @@ function catmullRom(p0: Vec, p1: Vec, p2: Vec, p3: Vec, u: number): Vec {
 export function offsetPolyline(pts: Vec[], d: number): Vec[] {
   const n = pts.length;
   if (n < 2 || d === 0) return pts.slice();
-  const normals: Vec[] = [];
+  // Normalen je Stück (ohne Zwischen-Arrays — läuft für jede Linie jedes Streifens)
+  const nx = new Float64Array(n - 1), ny = new Float64Array(n - 1);
   for (let i = 0; i < n - 1; i++) {
-    const dir = sub(pts[i + 1], pts[i]);
-    const l = len(dir) || 1;
-    normals.push([-dir[1] / l, dir[0] / l]);
+    const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1];
+    const l = Math.hypot(dx, dy) || 1;
+    nx[i] = -dy / l;
+    ny[i] = dx / l;
   }
-  const out: Vec[] = [add(pts[0], mul(normals[0], d))];
+  const out: Vec[] = [[pts[0][0] + nx[0] * d, pts[0][1] + ny[0] * d]];
   for (let i = 1; i < n - 1; i++) {
-    const n1 = normals[i - 1], n2 = normals[i];
-    const m = add(n1, n2);
-    const ml = len(m);
-    const miter = ml > 1e-6 ? d / dot(mul(m, 1 / ml), n1) : Infinity;
+    const mx = nx[i - 1] + nx[i], my = ny[i - 1] + ny[i];
+    const ml = Math.hypot(mx, my);
+    const miter = ml > 1e-6 ? d / ((mx / ml) * nx[i - 1] + (my / ml) * ny[i - 1]) : Infinity;
+    const p = pts[i];
     if (Math.abs(miter) > Math.abs(d) * 3) {
       // zu spitzer Winkel → abgeschrägte Ecke statt riesiger Gehrung
-      out.push(add(pts[i], mul(n1, d)), add(pts[i], mul(n2, d)));
+      out.push([p[0] + nx[i - 1] * d, p[1] + ny[i - 1] * d], [p[0] + nx[i] * d, p[1] + ny[i] * d]);
     } else {
-      out.push(add(pts[i], mul(m, miter / ml)));
+      const k = miter / ml;
+      out.push([p[0] + mx * k, p[1] + my * k]);
     }
   }
-  out.push(add(pts[n - 1], mul(normals[n - 2], d)));
+  out.push([pts[n - 1][0] + nx[n - 2] * d, pts[n - 1][1] + ny[n - 2] * d]);
   return Math.abs(d) > 0.3 ? removeLoops(out) : out;
 }
 
@@ -119,9 +122,16 @@ function segmentHit(a: Vec, b: Vec, c: Vec, d: Vec): Vec | null {
  */
 export function removeLoops(pts: Vec[], window = 80): Vec[] {
   const out = pts.slice();
+  // Linie, die sich insgesamt um weniger als 180° dreht, kann sich nicht schneiden
+  if (out.length < 4 || totalTurn(out) < Math.PI * 0.999) return out;
   for (let i = 0; i < out.length - 3; i++) {
+    const a = out[i], b = out[i + 1];
+    const ax0 = Math.min(a[0], b[0]), ax1 = Math.max(a[0], b[0]), ay0 = Math.min(a[1], b[1]), ay1 = Math.max(a[1], b[1]);
     for (let j = Math.min(out.length - 2, i + window); j >= i + 2; j--) {
-      const x = segmentHit(out[i], out[i + 1], out[j], out[j + 1]);
+      const c = out[j], e = out[j + 1];
+      // Rahmen überlappen nicht: kein Schnitt möglich
+      if ((c[0] < ax0 && e[0] < ax0) || (c[0] > ax1 && e[0] > ax1) || (c[1] < ay0 && e[1] < ay0) || (c[1] > ay1 && e[1] > ay1)) continue;
+      const x = segmentHit(a, b, c, e);
       if (x) {
         out.splice(i + 1, j - i, x);
         break;
@@ -129,6 +139,18 @@ export function removeLoops(pts: Vec[], window = 80): Vec[] {
     }
   }
   return out;
+}
+
+/** Summe der Richtungsänderungen (Betrag) entlang der Linie */
+function totalTurn(pts: Vec[]): number {
+  let sum = 0, px = 0, py = 0, has = false;
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+    if (dx === 0 && dy === 0) continue;
+    if (has) sum += Math.abs(Math.atan2(px * dy - py * dx, px * dx + py * dy));
+    [px, py, has] = [dx, dy, true];
+  }
+  return sum;
 }
 
 export function polylineLength(pts: Vec[]) {

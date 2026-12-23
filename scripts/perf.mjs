@@ -18,7 +18,7 @@ await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSO
 let t = Date.now();
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.lastBuildMs !== undefined, null, { timeout: 120000 });
-console.log('Aufbau:', Math.round(await page.evaluate(() => window.__streetlab.lastBuildMs)), 'ms (Seite bereit nach', Date.now() - t, 'ms)');
+console.log('Aufbau:', Math.round(await page.evaluate(() => window.__streetlab.lastBuildMs)), 'ms, davon Übergabe an die Karte', Math.round(await page.evaluate(() => window.__streetlab.lastSyncMs ?? 0)), 'ms (Seite bereit nach', Date.now() - t, 'ms)');
 const px = (x, y) => page.evaluate(([q]) => { const s = window.__streetlab.map.project(q); const r = document.getElementById('map').getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top }; }, [ll(x, y)]);
 await page.waitForTimeout(1500);
 // Kreuzung (5,5) wählen und ziehen

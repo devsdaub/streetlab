@@ -388,5 +388,61 @@ const cross = () => {
   check(json(store.doc()) === before, 'Import rückgängig');
 }
 
+// ---- 5. Darstellung inkrementell = vollständig neu gebaut ----
+{
+  const { RoadRenderer } = await import('./.build/render.js');
+  const { scenes } = await import('./scenes.mjs');
+  const canon = (built, R) => {
+    const items = {};
+    for (const it of R.allItems()) items[it.key] = JSON.stringify(['surfaces', 'markings', 'decor'].map((k) => it.feats[k].map((f) => [f.properties, f.geometry])));
+    return { items, j: JSON.stringify([...built.junctions].sort()), t: JSON.stringify([...built.transitions.keys()].sort()) };
+  };
+  let rnd = 12345;
+  const random = () => ((rnd = (rnd * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (a) => a[Math.floor(random() * a.length)];
+  let mismatches = 0, steps = 0;
+  for (const [name, p] of [...Object.entries(scenes).map(([k, v]) => [k, structuredClone(v)]), ['Stadtteil 2', JSON.parse(readFileSync('scripts/fixtures/mein-stadtteil-2.json', 'utf8'))]]) {
+    const store = Store.memory(p);
+    const R = new RoadRenderer();
+    const opts = () => ({ style: store.project.markingStyle ?? 'de', traffic: false, links: store.project.stripLinks });
+    const build = () => R.build(store.project.roads, store.project.junctions, true, opts());
+    build();
+    for (let i = 0; i < 25; i++) {
+      const net = store.project.net;
+      const cids = Object.keys(net.corridors), nids = Object.keys(net.nodes);
+      const op = Math.floor(random() * 10);
+      try {
+        if (op === 0) { const n = pick(nids); const q = net.nodes[n].pos; store.edit((x) => N.moveNode(x, n, [q[0] + (random() - 0.5) * 1e-4, q[1] + (random() - 0.5) * 1e-4]), { merge: 'm' + i }); }
+        else if (op === 1) store.edit((x) => N.setCorridorProps(x, pick(cids), { speed: pick([30, 50, undefined]) }));
+        else if (op === 2) store.editCorridor(pick(cids), (c) => (c.cross[0].profile[0].width += 0.5));
+        else if (op === 3) store.edit((x) => N.splitCorridor(x, pick(cids), 0.3 + random() * 0.4));
+        else if (op === 4 && cids.length > 3) store.edit((x) => N.removeCorridor(x, pick(cids)));
+        else if (op === 5) { const n = pick(nids); store.edit((x) => N.setJunction(x, n, { ...structuredClone(x.nodes[n].junction ?? {}), kind: pick(['cross', 'roundabout', 'mini']), radius: 6, crossing: pick(['none', 'zebra']), bikeCrossing: true, stopLines: true, rbRadius: 15, rbLane: 6.5 })); }
+        else if (op === 6) store.edit((x) => N.setCross(x, pick(cids), 0.2, 0.6, presetProfile(Math.floor(random() * 10))));
+        else if (op === 7) store.undo();
+        else if (op === 8) store.redo();
+        else {
+          const ev = Object.values(net.corridors).find((c) => c.cross.length > 1);
+          if (ev) store.edit((x) => N.setStripLink(x, `ev:${ev.id}:1`, ev.cross[1].profile[0].id, ''));
+        }
+      } catch (e) {
+        check(false, `${name}: Bearbeitung ${op} wirft ${e.message}`);
+      }
+      const inc = build();
+      const R2 = new RoadRenderer();
+      const full = R2.build(store.project.roads, store.project.junctions, true, opts());
+      const A = canon(inc, R), B = canon(full, R2);
+      const keys = new Set([...Object.keys(A.items), ...Object.keys(B.items)]);
+      const diff = [...keys].filter((k) => A.items[k] !== B.items[k]);
+      steps++;
+      if (diff.length || A.j !== B.j || A.t !== B.t) {
+        mismatches++;
+        if (mismatches <= 3) console.log(`  ${name}, Schritt ${i} (Bearbeitung ${op}): ${diff.slice(0, 4).join(', ')}${A.j !== B.j ? ' Kreuzungsdaten' : ''}${A.t !== B.t ? ' Verziehungen' : ''}`);
+      }
+    }
+  }
+  check(!mismatches, `inkrementelle Darstellung = vollständig neu gebaut (${steps} zufällige Bearbeitungen, ${mismatches} Abweichungen)`);
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nalles ok');
 process.exit(failed ? 1 : 0);

@@ -189,9 +189,14 @@ function projS(x: { local: Vec[] }, p: Vec): number {
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const l2 = dx * dx + dy * dy || 1;
     const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
-    const d = Math.hypot(a[0] + dx * u - p[0], a[1] + dy * u - p[1]);
-    if (d < bd) [bd, best] = [d, acc + u * Math.sqrt(l2)];
-    acc += Math.sqrt(l2);
+    const ex = a[0] + dx * u - p[0], ey = a[1] + dy * u - p[1];
+    const d = ex * ex + ey * ey;
+    const l = Math.sqrt(l2);
+    if (d < bd) {
+      bd = d;
+      best = acc + u * l;
+    }
+    acc += l;
   }
   return best;
 }
