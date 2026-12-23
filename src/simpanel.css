@@ -29,3 +29,7 @@
 .sim-band-track i.a { background: #f5b82e; }
 .sim-wave-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim-signal .row > .btn { flex: none; min-width: 40px; }
+.sim-legend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.sim-legend i { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #3ecf5a, #f7b32b, #f26b21, #c81d25); }
+.sim-legend b { width: 18px; height: 6px; border-radius: 3px; margin-left: 8px; background: #ff2d55; opacity: .7; }
+.sim-error { padding: 8px 10px; border-radius: 8px; background: #e5534b22; color: #ff8b84; font-size: 12px; }

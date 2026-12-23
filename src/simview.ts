@@ -320,6 +320,7 @@ export class SimView {
     } else if (m.t === 'error') {
       this.error = m.message;
       console.error('Simulation:', m.message);
+      this.inFlight = false;
       this.pause();
     }
   }
@@ -400,10 +401,16 @@ export class SimView {
   /** Linien je Kante (mittlere Kfz-Spur) und Lage der Zufahrtspunkte (etwas vor dem Straßenende) */
   private buildOverlay(net: Network) {
     this.ensureLayers();
+    const nodeById = new Map([...net.nodes.values()].map((n) => [n.id, n]));
+    // nicht in die Kreuzungsfläche hinein zeichnen
+    const cut = (id: string) => {
+      const n = nodeById.get(id);
+      return n?.kind === 'junction' ? { c: n.pos, r: n.ring ? n.ring + 7 : 9 } : null;
+    };
     this.edgeLines = net.edges.map((e, i) => {
       const car = e.lanes.filter((l) => l.cls === 'car');
       const lane = car[Math.floor(car.length / 2)] ?? e.lanes.find((l) => l.cls !== 'ped') ?? e.lanes[0];
-      const shape = lane?.shape ?? [];
+      const shape = trim(lane?.shape ?? [], cut(e.from), cut(e.to));
       return { f: { type: 'Feature', properties: { i, level: 1, count: 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
     });
     this.markerAt.clear();
@@ -476,6 +483,35 @@ function signatureOf(net: Network): string {
   for (const c of net.conns) mix(`${c.from}${c.fromLane}${c.to}${c.toLane}`);
   for (const n of net.nodes.values()) mix(`${n.id}${n.kind}${n.control}${n.junctionKind}${n.ring ?? ''}`);
   return `${net.edges.length}:${net.conns.length}:${h}`;
+}
+
+/** Linie ohne die Teile innerhalb der Kreise am Anfang und Ende */
+function trim(shape: Vec[], a: { c: Vec; r: number } | null, b: { c: Vec; r: number } | null): Vec[] {
+  const inside = (p: Vec, k: { c: Vec; r: number } | null) => !!k && Math.hypot(p[0] - k.c[0], p[1] - k.c[1]) < k.r;
+  const cross = (p: Vec, q: Vec, k: { c: Vec; r: number }): Vec => {
+    let lo = 0, hi = 1;
+    const at = (u: number): Vec => [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u];
+    const pin = inside(p, k);
+    for (let i = 0; i < 20; i++) {
+      const m = (lo + hi) / 2;
+      if (inside(at(m), k) === pin) lo = m;
+      else hi = m;
+    }
+    return at(hi);
+  };
+  let out = shape.slice();
+  if (a && out.length > 1) {
+    let i = 0;
+    while (i < out.length - 1 && inside(out[i + 1], a)) i++;
+    if (inside(out[i], a) && i < out.length - 1) out = [cross(out[i], out[i + 1], a), ...out.slice(i + 1)];
+  }
+  if (b && out.length > 1) {
+    let j = out.length - 1;
+    while (j > 0 && inside(out[j - 1], b)) j--;
+    if (inside(out[j], b) && j > 0) out = [...out.slice(0, j), cross(out[j - 1], out[j], b)];
+  }
+  // zu kurz (Arm ganz in der Kreuzung): ungekürzt lassen
+  return out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) > 3 ? out : shape;
 }
 
 /** letztes Stück einer Linie (Länge d) */

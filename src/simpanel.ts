@@ -42,6 +42,7 @@ export function simPanel(sim: SimView, store: Store, getBuilt: () => Built): HTM
     'Simulation',
     true,
     clock,
+    sim.error ? h('div', { class: 'sim-error' }, `Simulation angehalten: ${sim.error.split('\n')[0]}`) : null,
     h(
       'div',
       { class: 'row' },
@@ -79,16 +80,18 @@ export function simPanel(sim: SimView, store: Store, getBuilt: () => Built): HTM
     queues,
   );
   const body = el.querySelector('.fold-body')!;
-  body.append(
+  const extra: (Node | null)[] = [
     demandGroup(sim, store, getBuilt),
     toggle('Verkehrslage und Rückstau zeigen', sim.overlay, (v) => sim.setOverlay(v), 'sim-overlay'),
+    sim.overlay ? h('div', { class: 'sim-legend' }, h('span', {}, 'frei'), h('i', {}), h('span', {}, 'Stau'), h('b', {}), h('span', {}, 'Rückstau')) : null,
     toggle('Mit Verkehr beginnen', st.prefill, (v) => sim.update({ prefill: v }), 'sim-prefill'),
     h(
       'p',
       { class: 'muted small' },
       'Fahrten beginnen an offenen Straßenenden (Punkte, anklickbar) und in Gebieten, folgen dem schnellsten Weg, wechseln die Spur und beachten Ampeln, Vorfahrt und freie Plätze hinter der Kreuzung.',
     ),
-  );
+  ];
+  body.append(...extra.filter((x): x is Node => !!x));
   if (sim.stats) queueMicrotask(() => showSimStats(sim));
   return el;
 }
