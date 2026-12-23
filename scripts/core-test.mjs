@@ -156,5 +156,25 @@ const ids = N.absorbRoads(net, { roads: [{ id: 'x', name: 'Import', points: [end
 ok(net, 'Übernahme');
 check(ids.length === 1 && net.corridors[ids[0]].a === net.corridors[base].b, 'übernommene Straße hängt am vorhandenen Knoten');
 
+// Seitenstraße löschen: Hauptstraße wird wieder ein Straßenzug, nichts doppelt
+net = N.emptyNet();
+const hmain = N.addCorridor(net, { pos: ll(-100, 0) }, [ll(0, 0)], { pos: ll(100, 0) }, prof, 'Haupt');
+const hside = N.addCorridor(net, { pos: ll(30, 80) }, [], { corridor: hmain, at: 0.65 }, prof, 'Seite');
+const healedIds = N.removeCorridor(net, hside);
+ok(net, 'Löschen der Seitenstraße');
+check(Object.keys(net.corridors).length === 1 && healedIds.length === 1, `Hauptstraße wieder ein Straßenzug (${Object.keys(net.corridors).length})`);
+
+// Übernahme mit OSM-IDs: gleicher Weg zweimal → nur einmal, Anschluss über die OSM-Knoten-ID
+net = N.emptyNet();
+const w1 = { id: 'w1', name: 'A', points: [ll(0, 0), ll(60, 0)], profile: prof, smooth: true, osm: { a: 1, b: 2, ways: [11] } };
+N.absorbRoads(net, { roads: [w1] });
+N.absorbRoads(net, { roads: [{ ...w1, id: 'w1b' }] });
+check(Object.keys(net.corridors).length === 1, `doppelter OSM-Weg nur einmal (${Object.keys(net.corridors).length})`);
+// Nachbarkachel: Anfangspunkt minimal versetzt, aber gleiche OSM-Knoten-ID → derselbe Knoten
+N.absorbRoads(net, { roads: [{ id: 'w2', name: 'B', points: [ll(60.3, 0.1), ll(120, 0)], profile: prof, smooth: true, osm: { a: 2, b: 3, ways: [12] } }] });
+ok(net, 'Übernahme mit OSM-IDs');
+const n2 = Object.values(net.nodes).filter((n) => n.osm === 2);
+check(n2.length === 1 && N.corridorsAt(net, n2[0].id).length === 2, 'Nachbarkachel dockt über die OSM-Knoten-ID an');
+
 console.log(failed ? `\n${failed} Fehler` : '\nalles ok');
 process.exit(failed ? 1 : 0);

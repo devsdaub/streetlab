@@ -30,7 +30,7 @@ import {
   type StripType,
 } from './model';
 import { buildNetwork } from './network';
-import { corridorsAt, detachEnd } from './core/net';
+import { corridorsAt, detachEnd, removeCorridor } from './core/net';
 import { presetPicker } from './presets';
 import type { SimStats } from './sim';
 import type { SimView } from './simview';
@@ -689,9 +689,9 @@ export class Panel {
 
   deleteRoad(road: Road) {
     this.store.checkpoint();
-    this.store.project.roads = this.store.project.roads.filter((r) => r.id !== road.id);
+    removeCorridor(this.store.project.net, road.id);
     this.editor.select(null);
-    this.store.changed('structure');
+    this.store.netChanged('structure');
   }
 
   private zoomTo(road: Road) {

@@ -164,14 +164,19 @@ export class Store {
     const p = this.project;
     const net = p.net;
     const ids = new Set(p.roads.map((r) => r.id));
-    for (const id of Object.keys(net.corridors)) if (!ids.has(id)) removeCorridor(net, id);
+    const before = new Set(Object.keys(net.corridors));
+    /** durch Entfernen zusammengefügte Straßenzüge: ihre abgeleitete Straße ist veraltet */
+    const healed = new Set<string>();
+    for (const id of before) if (!ids.has(id) && net.corridors[id]) for (const h of removeCorridor(net, id)) healed.add(h);
     const fresh: Road[] = [];
     for (const r of p.roads) {
       const c = net.corridors[r.id];
       if (!c) {
-        fresh.push(r);
+        // nur wirklich neue Straßen aufnehmen — nicht die beim Zusammenfügen aufgegangenen
+        if (!before.has(r.id)) fresh.push(r);
         continue;
       }
+      if (healed.has(r.id)) continue;
       c.name = r.name;
       c.smooth = r.smooth;
       if (r.speed) c.speed = r.speed;

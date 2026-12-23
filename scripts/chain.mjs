@@ -8,7 +8,7 @@ const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge'
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.map?.loaded());
 await page.waitForTimeout(1500);
 const px = (x, y) => page.evaluate(([p]) => { const q = window.__streetlab.map.project(p); const r = document.getElementById('map').getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; }, [ll(x, y)]);

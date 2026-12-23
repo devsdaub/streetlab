@@ -14,7 +14,7 @@ const roads = Array.from({ length: 2400 }, (_, i) => ({
 }));
 const project = { version: 1, name: 'Großprojekt', basemap: 'none', view: { center: ll(0, 0), zoom: 15 }, roads };
 console.log('Projektgröße:', (JSON.stringify(project).length / 1e6).toFixed(1), 'MB');
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.editor);
 // Projekt über die App laden (wie „Öffnen“) und speichern lassen
 await page.evaluate((p) => window.__streetlab.store.replace(p), project);

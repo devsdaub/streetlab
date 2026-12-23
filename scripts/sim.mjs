@@ -7,7 +7,7 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 const p = structuredClone(scenes.stress); p.basemap = 'none'; p.view = { center: ll(150, -10), zoom: 18.6 };
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.sim);
 await page.waitForTimeout(1200);
 await page.click('[data-action=sim-play]');

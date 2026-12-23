@@ -8,7 +8,7 @@ page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 page.on('dialog', (d) => { console.log('DIALOG', d.message()); d.dismiss(); });
 const p = structuredClone(scenes.style); p.basemap = 'none'; p.view = { center: ll(-20, 0), zoom: 18.3 };
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.editor);
 await page.waitForTimeout(1200);
 const px = (x, y) => page.evaluate(([q]) => { const s = window.__streetlab.map.project(q); const r = document.getElementById('map').getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top }; }, [ll(x, y)]);

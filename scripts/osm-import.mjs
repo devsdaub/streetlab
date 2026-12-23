@@ -22,7 +22,7 @@ await page.route(/overpass/, async (route) => {
 });
 const p = { version: 1, name: 'Import-Test', roads: [], basemap: 'none', view: { center: [9.1705, 48.7795], zoom: 17 } };
 await page.addInitScript((p) => { localStorage.clear(); indexedDB.deleteDatabase('streetlab'); localStorage.setItem('streetlab.project.v1', JSON.stringify(p)); }, p);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.editor);
 await page.waitForTimeout(800);
 

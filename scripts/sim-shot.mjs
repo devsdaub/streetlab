@@ -11,7 +11,7 @@ const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge'
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.sim);
 await page.waitForTimeout(2500);
 // mehr Lkw/Busse zum Prüfen: Verkehrsmenge hoch

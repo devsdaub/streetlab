@@ -16,7 +16,7 @@ const open = async () => {
   const p = load();
   p.basemap = 'none';
   await page.addInitScript((p) => { localStorage.clear(); indexedDB.deleteDatabase('streetlab'); localStorage.setItem('streetlab.project.v1', JSON.stringify(p)); }, p);
-  await page.goto('http://localhost:5180/');
+  await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
   await page.waitForFunction(() => window.__streetlab?.editor);
   await page.waitForTimeout(1500);
   return page;

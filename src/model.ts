@@ -53,6 +53,8 @@ export interface Road {
   smooth: boolean;
   /** zulässige Höchstgeschwindigkeit (km/h) — Schilder an Anfang und Ende */
   speed?: number;
+  /** Herkunft aus OpenStreetMap: Knoten-IDs der Enden und Wege (Import, Kacheln) */
+  osm?: { a?: number; b?: number; ways?: number[] };
 }
 
 export interface Section {

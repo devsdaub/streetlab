@@ -14,7 +14,7 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 page.on('console', (m) => m.type() === 'error' && console.error('CONSOLE', m.text()));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => document.querySelector('#panel .inspector-head'));
 await page.waitForTimeout(4000);
 await page.screenshot({ path: out });

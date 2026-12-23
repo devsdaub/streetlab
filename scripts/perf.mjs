@@ -16,7 +16,7 @@ for (let i = 0; i < N; i++) {
 const project = { version: 1, name: 'Raster', basemap: 'none', traffic: true, view: { center: ll(5 * D, 5 * D), zoom: 18.2 }, roads };
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
 let t = Date.now();
-await page.goto('http://localhost:5180/');
+await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.lastBuildMs !== undefined, null, { timeout: 120000 });
 console.log('Aufbau:', Math.round(await page.evaluate(() => window.__streetlab.lastBuildMs)), 'ms (Seite bereit nach', Date.now() - t, 'ms)');
 const px = (x, y) => page.evaluate(([q]) => { const s = window.__streetlab.map.project(q); const r = document.getElementById('map').getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top }; }, [ll(x, y)]);

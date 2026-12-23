@@ -9,7 +9,7 @@ const open = async (scene, view) => {
   page.on('dialog', (d) => { console.log('Hinweis:', d.message()); d.dismiss(); });
   const p = structuredClone(scenes[scene]); p.basemap = 'none'; p.view = view;
   await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);
-  await page.goto('http://localhost:5180/');
+  await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
   await page.waitForFunction(() => window.__streetlab?.editor);
   await page.waitForTimeout(1200);
   return page;

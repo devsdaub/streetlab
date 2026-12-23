@@ -14,6 +14,8 @@ export interface NetNode {
   junction?: JunctionSettings;
   /** Durchgangsknoten (zwei Straßenzüge): Streifen-Zuordnung an der Verziehung, Streifen → Streifen */
   links?: Record<string, string>;
+  /** OSM-Knoten-ID (Import) — Kacheln docken darüber an */
+  osm?: number;
 }
 
 /** Ab Lage `at` (Anteil 0…1 der Länge) gilt `profile` */
@@ -38,6 +40,8 @@ export interface Corridor {
   cross: CrossEvent[];
   smooth: boolean;
   speed?: number;
+  /** OSM-Wege, aus denen der Straßenzug entstand (Import) — erkennt doppelt Übernommenes */
+  osm?: number[];
 }
 
 export interface Net {
@@ -174,6 +178,8 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     ...(sections.length ? { sections } : {}),
     ...(c.speed ? { speed: c.speed } : {}),
   };
+  const [na, nb] = [net.nodes[c.a], net.nodes[c.b]];
+  if (c.osm || na.osm || nb.osm) road.osm = { ...(na.osm ? { a: na.osm } : {}), ...(nb.osm ? { b: nb.osm } : {}), ...(c.osm ? { ways: c.osm } : {}) };
   return { road, refs: items.map((x) => x.ref), links, eventAt };
 }
 
@@ -220,7 +226,7 @@ export function fromProject(p: Pick<Project, 'roads' | 'junctions' | 'stripLinks
   const shared = new Map<string, Set<string>>();
   for (const r of p.roads) for (const q of r.points) shared.set(keyOf(q), (shared.get(keyOf(q)) ?? new Set()).add(r.id));
   const nodeAt = new Map<string, string>();
-  const node = (q: LngLat) => {
+  const node = (q: LngLat, osm?: number) => {
     const k = keyOf(q);
     let id = nodeAt.get(k);
     if (!id) {
@@ -229,6 +235,7 @@ export function fromProject(p: Pick<Project, 'roads' | 'junctions' | 'stripLinks
       net.nodes[id] = { id, pos: [q[0], q[1]] };
       if (p.junctions?.[k]) net.nodes[id].junction = structuredClone(p.junctions[k]);
     }
+    if (osm && !net.nodes[id].osm) net.nodes[id].osm = osm;
     return id;
   };
   for (const r of p.roads) {
@@ -255,7 +262,9 @@ export function fromProject(p: Pick<Project, 'roads' | 'junctions' | 'stripLinks
         for (const [key, to] of Object.entries(p.stripLinks ?? {})) if (key.startsWith(prefix)) (ev.links ??= {})[key.slice(prefix.length)] = to;
         cross.push(ev);
       }
-      net.corridors[id] = { id, name: r.name, a: node(pts[0]), b: node(pts[pts.length - 1]), shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}) };
+      const a = node(pts[0], k === 0 ? r.osm?.a : undefined);
+      const b = node(pts[pts.length - 1], k === cuts.length - 2 ? r.osm?.b : undefined);
+      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}) };
     }
   }
   // Streifen-Zuordnungen an Durchgangsknoten
@@ -392,15 +401,22 @@ export function splitCorridor(net: Net, cid: string, at: number): string {
  * Straßenzug entfernen. Knoten ohne Straßenzug entfallen; ein Knoten, an dem danach nur noch
  * zwei Teile derselben Straße mit gleichem Querschnitt hängen, wird wieder zusammengefügt.
  */
-export function removeCorridor(net: Net, cid: string) {
+export function removeCorridor(net: Net, cid: string): string[] {
   const c = net.corridors[cid];
-  if (!c) return;
+  if (!c) return [];
   delete net.corridors[cid];
-  for (const k of [c.a, c.b]) {
+  /** Straßenzüge, die durch Zusammenfügen ihre Geometrie geändert haben */
+  const healed: string[] = [];
+  for (const k of new Set([c.a, c.b])) {
+    if (!net.nodes[k]) continue;
     const rest = corridorsAt(net, k);
     if (!rest.length) delete net.nodes[k];
-    else if (rest.length === 2) healNode(net, k);
+    else if (rest.length === 2) {
+      const ids = rest.map((x) => x.id);
+      if (healNode(net, k)) healed.push(...ids.filter((id) => net.corridors[id]));
+    }
   }
+  return healed;
 }
 
 /** Gleicher Querschnitt, unabhängig von den Streifen-IDs */
@@ -561,22 +577,33 @@ export function connectCrossings(net: Net, cid: string): number {
 export function absorbRoads(net: Net, p: Pick<Project, 'roads' | 'junctions' | 'stripLinks'>): string[] {
   const add = fromProject(p);
   const byKey = new Map(Object.values(net.nodes).map((n) => [keyOf(n.pos), n.id]));
+  const byOsm = new Map<number, string>();
+  for (const n of Object.values(net.nodes)) if (n.osm) byOsm.set(n.osm, n.id);
+  /** schon übernommene OSM-Wege, je Weg die Knoten seiner Straßenzüge */
+  const known = new Set<number>();
+  for (const c of Object.values(net.corridors)) for (const w of c.osm ?? []) known.add(w);
   const rename = new Map<string, string>();
   for (const n of Object.values(add.nodes)) {
-    const existing = byKey.get(keyOf(n.pos));
+    const existing = (n.osm ? byOsm.get(n.osm) : undefined) ?? byKey.get(keyOf(n.pos));
     if (existing) {
       rename.set(n.id, existing);
       if (n.junction && !net.nodes[existing].junction) net.nodes[existing].junction = n.junction;
-    } else net.nodes[n.id] = n;
+      if (n.osm && !net.nodes[existing].osm) net.nodes[existing].osm = n.osm;
+    }
   }
   const ids: string[] = [];
+  const used = new Set<string>();
   for (const c of Object.values(add.corridors)) {
     c.a = rename.get(c.a) ?? c.a;
     c.b = rename.get(c.b) ?? c.b;
+    // doppelt: alle Wege schon im Netz und beide Enden an vorhandenen Knoten
+    if (c.osm?.length && c.osm.every((w) => known.has(w)) && net.nodes[c.a] && net.nodes[c.b]) continue;
     if (net.corridors[c.id]) c.id = uid();
     net.corridors[c.id] = c;
+    used.add(c.a).add(c.b);
     ids.push(c.id);
   }
+  for (const id of used) if (!net.nodes[id] && add.nodes[id]) net.nodes[id] = add.nodes[id];
   return ids;
 }
 
