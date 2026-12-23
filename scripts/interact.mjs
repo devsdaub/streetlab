@@ -2,6 +2,12 @@
 import { chromium } from 'playwright-core';
 import { ll } from './scenes.mjs';
 const out = process.argv[2];
+// Edge meldet beim Schließen nach Downloads gelegentlich eine verwaiste Navigation — kein Testfehler
+process.on('unhandledRejection', (e) => {
+  if (e?.name === 'TargetClosedError') return;
+  console.error(e);
+  process.exit(1);
+});
 
 const S = (type, width, dir = 1) => ({ id: Math.random().toString(36).slice(2), type, width, dir, lineRight: 'auto' });
 const project = {

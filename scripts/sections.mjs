@@ -27,7 +27,8 @@ await page.screenshot({ path: `${out}/sec-turn.png` });
 q = await px(4.5, 35); await page.mouse.click(q.x, q.y); await page.waitForTimeout(300);
 await page.click('[data-action=split]');
 q = await px(0, 40); await page.mouse.click(q.x, q.y); await page.waitForTimeout(400);
-console.log('nach Teilen:', await page.evaluate(() => { const e = window.__streetlab.editor; const r = window.__streetlab.store.road('wohn'); return { abschnitt: e.selectedSection, grenzen: (r.sections ?? []).map((s) => s.index) }; }));
+// „wohn“ ist an der Kreuzung in zwei Straßenzüge geteilt — der angeklickte ist ausgewählt
+console.log('nach Teilen:', await page.evaluate(() => { const e = window.__streetlab.editor; const r = window.__streetlab.store.road(e.selectedId); return { straße: r.name, abschnitt: e.selectedSection, grenzen: (r.sections ?? []).map((s) => s.index) }; }));
 await page.click('[data-action=preset]');
 await page.click('.picker-tabs button:has-text("Hauptverkehr")');
 await page.click('.preset:has-text("Allee mit Mittelinsel")');

@@ -2,7 +2,7 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/render.ts src/model.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/render.ts src/model.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
 const { buildRoad } = await import('./.build/render.js');
 const { PRESETS, presetProfile, leftEdge } = await import('./.build/model.js');
 const M = 111320;

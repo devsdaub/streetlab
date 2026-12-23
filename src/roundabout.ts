@@ -9,29 +9,13 @@ import type { Editor } from './editor';
 import { localProjection, type Vec } from './geometry';
 import { EMPTY, setData } from './map';
 import { defaultJunction, type LngLat } from './model';
-import { nodeKey } from './render';
+import { armsAt, setJunction } from './core/net';
 import type { Store } from './store';
 
 /** gleiche Grenzen wie im Inspektor (panel.ts) */
 const MIN_R = 6, MAX_R = 40;
 /** ab diesem Außenradius ein richtiger Kreisverkehr, darunter ein Mini-Kreisel */
 const MINI_BELOW = 10;
-
-/** Knoten mit mindestens drei Armen (Kreuzungen und Einmündungen) samt Armzahl */
-export function junctionNodes(roads: { points: LngLat[] }[]): Map<string, { p: LngLat; arms: number }> {
-  const seen = new Map<string, { p: LngLat; arms: number; roads: number }>();
-  for (const r of roads) {
-    const keys = new Set<string>();
-    r.points.forEach((p, i) => {
-      const k = nodeKey(p);
-      const e = seen.get(k) ?? { p, arms: 0, roads: 0 };
-      e.arms += i === 0 || i === r.points.length - 1 ? 1 : 2;
-      if (!keys.has(k)) (e.roads++, keys.add(k));
-      seen.set(k, e);
-    });
-  }
-  return new Map([...seen].filter(([, e]) => e.roads >= 2 && e.arms >= 3).map(([k, e]) => [k, { p: e.p, arms: e.arms }]));
-}
 
 export class RoundaboutTool {
   private drag: { key: string; center: LngLat; arms: number; r: number; moved: boolean; start: { x: number; y: number } } | null = null;
@@ -60,17 +44,22 @@ export class RoundaboutTool {
 
   private down(e: MapMouseEvent) {
     if (this.editor.mode !== 'roundabout' || e.originalEvent.button !== 0) return;
-    // nächste Kreuzung innerhalb von 30 px
+    // nächste Kreuzung (mindestens drei Arme) innerhalb von 30 px
+    const net = this.store.project.net;
+    const mpp = (40075016.686 * Math.cos((e.lngLat.lat * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
     let best: { key: string; p: LngLat; arms: number; d: number } | null = null;
-    for (const [key, n] of junctionNodes(this.store.project.roads)) {
-      const q = this.map.project(n.p);
+    for (const id of this.store.index.near(e.lngLat.toArray() as LngLat, 30 * mpp + 1).nodes) {
+      const n = net.nodes[id];
+      const arms = n ? armsAt(net, id).length : 0;
+      if (arms < 3) continue;
+      const q = this.map.project(n.pos);
       const d = Math.hypot(q.x - e.point.x, q.y - e.point.y);
-      if (d < 30 && (!best || d < best.d)) best = { key, p: n.p, arms: n.arms, d };
+      if (d < 30 && (!best || d < best.d)) best = { key: id, p: n.pos, arms, d };
     }
     if (!best) return;
     e.preventDefault();
     this.map.dragPan.disable();
-    const st = this.store.project.junctions?.[best.key];
+    const st = this.store.junction(best.key);
     const r = st && st.kind !== 'cross' ? st.rbRadius : defaultJunction().rbRadius;
     this.drag = { key: best.key, center: best.p, arms: best.arms, r, moved: false, start: { x: e.point.x, y: e.point.y } };
     this.draw(e.point);
@@ -91,7 +80,7 @@ export class RoundaboutTool {
 
   /** Breite der Kreisfahrbahn: Mini-Kreisel 6 m, sonst die bisherige (bzw. Vorgabe) */
   private laneFor(r: number) {
-    const st = this.store.project.junctions?.[this.drag!.key];
+    const st = this.store.junction(this.drag!.key);
     if (r < MINI_BELOW) return 6;
     return st && st.kind === 'roundabout' ? st.rbLane : defaultJunction().rbLane;
   }
@@ -115,13 +104,11 @@ export class RoundaboutTool {
     const { key, r } = this.drag;
     const rbLane = this.laneFor(r);
     this.reset();
-    this.store.checkpoint();
-    const junctions = (this.store.project.junctions ??= {});
-    const st = { ...defaultJunction(), ...junctions[key] };
+    const st = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key]?.junction) };
     // Kreisverkehr regelt die Vorfahrt selbst; Spurverbindungen der Kreuzung passen nicht mehr
-    junctions[key] = { ...st, kind: r < MINI_BELOW ? 'mini' : 'roundabout', rbRadius: r, rbLane, control: 'none' };
-    delete junctions[key].connections;
-    this.store.changed('structure');
+    const next = { ...st, kind: r < MINI_BELOW ? 'mini' : 'roundabout', rbRadius: r, rbLane, control: 'none' } as const;
+    delete (next as { connections?: unknown }).connections;
+    this.store.edit((net) => setJunction(net, key, { ...next }), { reason: 'structure' });
     this.editor.selectNode(key);
   }
 }

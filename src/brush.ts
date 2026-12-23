@@ -8,11 +8,12 @@ import type { Feature, Polygon } from 'geojson';
 import type { Editor } from './editor';
 import { band, localProjection, slicePolyline, smoothWithIndex, type Vec } from './geometry';
 import { EMPTY, setData } from './map';
-import { insertPoint, leftEdge, profileAt, sameProfile, sectionAt, uid, type LngLat, type Road, type Strip } from './model';
+import { leftEdge, type LngLat, type Road, type Strip } from './model';
+import { corridorPoints, eventAt, fractionAtSmoothed, setCross, type Net } from './core/net';
 import type { Store } from './store';
 
-/** Mittellinie wie gezeichnet (geglättet) mit Bogenlängen — Grundlage für Lage und Einfügen */
-export function roadLine(road: Road) {
+/** Mittellinie wie gezeichnet (geglättet) mit Bogenlängen — Grundlage für Lage und Treffer */
+export function roadLine(road: { points: LngLat[]; smooth: boolean }) {
   const proj = localProjection(road.points[0]);
   const local = road.points.map(proj.fwd);
   const { pts, idx } = road.smooth ? smoothWithIndex(local) : { pts: local, idx: local.map((_, i) => i) };
@@ -34,6 +35,19 @@ export function roadLine(road: Road) {
   return { proj, local, pts, idx, cum, length: cum[cum.length - 1], locate };
 }
 
+/** Mittellinie eines Straßenzugs (wie im Netz, ohne Hilfspunkte der Ableitung) */
+export const corridorLine = (net: Net, cid: string) => {
+  const c = net.corridors[cid];
+  return roadLine({ points: corridorPoints(net, c), smooth: c.smooth });
+};
+
+/** Lage (0…1) im Straßenzug zur Stelle p, gemessen auf der geglätteten Mittellinie */
+export function locateOnCorridor(net: Net, cid: string, p: LngLat): { at: number; d: number } {
+  const line = corridorLine(net, cid);
+  const { s, d } = line.locate(line.proj.fwd(p));
+  return { at: fractionAtSmoothed(net, cid, s), d };
+}
+
 /** Umriss einer Straße (größte Breite aller Abschnitte) — für die blaue Hervorhebung */
 export function roadOutline(road: Road): LngLat[] {
   const line = roadLine(road);
@@ -44,66 +58,22 @@ export function roadOutline(road: Road): LngLat[] {
 }
 
 /**
- * Stützpunkt bei Bogenlänge s sicherstellen (auf der geglätteten Linie, damit Kurven nicht
- * knicken). Liegt dort schon einer (±1 m), wird dieser genommen. Gibt seinen Index zurück.
+ * Querschnitt `profile` zwischen den Bogenlängen a < b (auf der geglätteten Mittellinie) setzen;
+ * davor und danach bleibt alles. Gibt den Index des neuen Querschnitts-Ereignisses zurück.
  */
-function vertexAt(road: Road, s: number): number {
-  const L = roadLine(road);
-  if (s <= 0.5) return 0;
-  if (s >= L.length - 0.5) return road.points.length - 1;
-  let k = 1;
-  while (k < L.cum.length - 1 && L.cum[k] < s) k++;
-  const [a, b] = [L.pts[k - 1], L.pts[k]];
-  const t = (s - L.cum[k - 1]) / (L.cum[k] - L.cum[k - 1] || 1);
-  const p: Vec = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  // Stützpunkt-Abschnitt i, in dem die geglättete Stelle k liegt
-  let i = 0;
-  while (i < L.idx.length - 2 && L.idx[i + 1] < k) i++;
-  for (const j of [i, i + 1]) if (Math.hypot(L.local[j][0] - p[0], L.local[j][1] - p[1]) < 1) return j;
-  insertPoint(road, i + 1, L.proj.inv(p));
-  return i + 1;
+export function applySection(net: Net, cid: string, a: number, b: number, profile: Strip[]): number {
+  const L = corridorLine(net, cid).length;
+  const at0 = a <= 0.5 ? 0 : fractionAtSmoothed(net, cid, a);
+  const at1 = b >= L - 0.5 ? 1 : fractionAtSmoothed(net, cid, b);
+  setCross(net, cid, at0, at1, profile);
+  const c = net.corridors[cid];
+  return eventAt(c, at0 + 1e-9);
 }
-
-/** Querschnitt `profile` zwischen den Bogenlängen a < b setzen; vorher und nachher bleibt alles */
-export function applySection(road: Road, a: number, b: number, profile: Strip[]): number {
-  let ib = vertexAt(road, b);
-  const before = road.points.length;
-  const ia = vertexAt(road, a);
-  if (road.points.length > before && ia <= ib) ib++;
-  const last = road.points.length - 1;
-  // Querschnitt nach dem Bereich unverändert übernehmen (gleiche Streifen-IDs für Verknüpfungen)
-  const after = profileAt(road, ib);
-  const fresh = profile.map((s) => ({ ...structuredClone(s), id: uid() }));
-  const list = (road.sections ?? []).filter((x) => x.index <= ia || x.index > ib);
-  if (ia === 0) road.profile = fresh;
-  else {
-    const at = list.find((x) => x.index === ia);
-    if (at) at.profile = fresh;
-    else list.push({ index: ia, profile: fresh });
-  }
-  if (ib < last && !list.some((x) => x.index === ib)) list.push({ index: ib, profile: after });
-  list.sort((x, y) => x.index - y.index);
-  // Grenzen ohne jeden Wechsel entfallen
-  const cleaned = [];
-  let prev = road.profile;
-  for (const x of list) {
-    if (identical(prev, x.profile)) continue;
-    cleaned.push(x);
-    prev = x.profile;
-  }
-  if (cleaned.length) road.sections = cleaned;
-  else delete road.sections;
-  return ia;
-}
-
-/** gleicher Querschnitt einschließlich Bepflanzung, Parkwinkel, Pfeilen und Linien */
-const identical = (a: Strip[], b: Strip[]) =>
-  sameProfile(a, b) && a.every((s, i) => s.planting === b[i].planting && s.parkAngle === b[i].parkAngle && s.turn === b[i].turn && s.lineRight === b[i].lineRight);
 
 export class SectionBrush {
   /** Querschnitt, der aufgetragen wird, und sein Name (gesetzt von der Werkzeugleiste) */
   profile: () => { strips: Strip[]; name: string } = () => ({ strips: [], name: '' });
-  private drag: { road: Road; from: number; to: number; line: ReturnType<typeof roadLine> } | null = null;
+  private drag: { cid: string; from: number; to: number; line: ReturnType<typeof roadLine> } | null = null;
   private label: HTMLDivElement;
 
   constructor(
@@ -135,18 +105,21 @@ export class SectionBrush {
   private down(e: MapMouseEvent) {
     if (this.editor.mode !== 'section' || e.originalEvent.button !== 0) return;
     // Straße unter dem Cursor: Mittellinie innerhalb der halben Breite
-    let best: { road: Road; s: number; d: number; line: ReturnType<typeof roadLine> } | null = null;
-    for (const road of this.store.project.roads) {
-      if (road.points.length < 2) continue;
-      const line = roadLine(road);
+    const net = this.store.project.net;
+    const at = e.lngLat.toArray() as LngLat;
+    let best: { cid: string; s: number; d: number; line: ReturnType<typeof roadLine> } | null = null;
+    for (const cid of this.store.index.near(at, 40).corridors) {
+      const c = net.corridors[cid];
+      if (!c) continue;
+      const line = corridorLine(net, cid);
       const { s, d } = line.locate(this.toLocal(line, e.point));
-      const half = Math.max(...[road.profile, ...(road.sections ?? []).map((x) => x.profile)].map((p) => p.reduce((w, x) => w + x.width, 0))) / 2;
-      if (d < half && (!best || d < best.d)) best = { road, s, d, line };
+      const half = Math.max(...c.cross.map((x) => x.profile.reduce((w, y) => w + y.width, 0))) / 2;
+      if (d < half && (!best || d < best.d)) best = { cid, s, d, line };
     }
     if (!best) return;
     e.preventDefault();
     this.map.dragPan.disable();
-    this.drag = { road: best.road, from: best.s, to: best.s, line: best.line };
+    this.drag = { cid: best.cid, from: best.s, to: best.s, line: best.line };
     this.draw(e.point);
   }
 
@@ -159,13 +132,14 @@ export class SectionBrush {
   }
 
   private draw(at: { x: number; y: number }) {
-    const { road, from, to, line } = this.drag!;
+    const { cid, from, to, line } = this.drag!;
     const [a, b] = [Math.min(from, to), Math.max(from, to)];
     const len = b - a;
     const { name, strips } = this.profile();
-    if (len >= 0.5) {
+    const c = this.store.project.net.corridors[cid];
+    if (len >= 0.5 && c) {
       const center = slicePolyline(line.pts, a, b);
-      const prof = [strips, profileAt(road, 0)];
+      const prof = [strips, c.cross[0].profile];
       const left = Math.max(...prof.map(leftEdge)) + 0.4;
       const right = Math.max(...prof.map((p) => p.reduce((w, x) => w + x.width, 0) - leftEdge(p))) + 0.4;
       const ring = band(center, left, -right).map(line.proj.inv);
@@ -179,13 +153,11 @@ export class SectionBrush {
 
   private up() {
     if (!this.drag) return;
-    const { road, from, to } = this.drag;
+    const { cid, from, to } = this.drag;
     this.reset();
     const [a, b] = [Math.min(from, to), Math.max(from, to)];
-    if (b - a < 3) return; // nur geklickt
-    this.store.checkpoint();
-    const ia = applySection(road, a, b, this.profile().strips);
-    this.store.changed('structure');
-    this.editor.select(road.id, sectionAt(road, ia));
+    if (b - a < 3 || !this.store.project.net.corridors[cid]) return; // nur geklickt
+    const k = this.store.edit((net) => applySection(net, cid, a, b, this.profile().strips), { reason: 'structure' });
+    this.editor.select(cid, this.store.sectionOf(cid, k));
   }
 }

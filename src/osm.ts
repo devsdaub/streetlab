@@ -5,7 +5,7 @@
  */
 import { localProjection, type Vec } from './geometry';
 import { defaultJunction, makeStrip, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Turn } from './model';
-import { nodeKey } from './render';
+import { nodeKey } from './core/legacy';
 import { mergeDualCarriageways } from './osmdual';
 
 /** west, süd, ost, nord */

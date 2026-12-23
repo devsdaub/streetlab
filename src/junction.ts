@@ -40,7 +40,7 @@ const CROSSING_LEN = 4;
 export interface ArmInput {
   segId: string;
   roadId: string;
-  /** stabile Arm-ID: Straße + Richtung, in die sie den Knoten verlässt (f = Zeichenrichtung) */
+  /** stabile Arm-ID: Straßenzug + Ende am Knoten (`id:a` = beginnt dort, `id:b` = endet dort) */
   armId: string;
   /** Mittellinie vom Knoten weg, in Längen/Breitengraden */
   pts: LngLat[];

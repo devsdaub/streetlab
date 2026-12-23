@@ -7,14 +7,15 @@ const venv = process.argv[2]; // Python-Umgebung mit eclipse-sumo
 const sumoBin = join(venv, 'Lib/site-packages/sumo/bin');
 const out = process.argv[3];
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/render.ts src/network.ts src/sumo.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/render.ts src/network.ts src/sumo.ts src/core/legacy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+const { legacyView } = await import('./.build/core/legacy.js');
 const { RoadRenderer } = await import('./.build/render.js');
 const { buildNetwork } = await import('./.build/network.js');
 const { sumoFiles } = await import('./.build/sumo.js');
 let failed = 0;
 for (const name of ['all', 'style', 'stress', 'assets', 'trans']) {
-  const p = structuredClone(scenes[name]);
-  const built = new RoadRenderer().build(p.roads, p.junctions ?? {});
+  const p = legacyView(structuredClone(scenes[name]));
+  const built = new RoadRenderer().build(p.roads, p.junctions);
   const net = buildNetwork(p, built.junctions);
   const f = sumoFiles(net, name);
   const dir = join(out, 'sumo', name);

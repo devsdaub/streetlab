@@ -4,7 +4,8 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { scenes } from './scenes.mjs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts src/core/legacy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+const { legacyView } = await import('./.build/core/legacy.js');
 const { RoadRenderer } = await import('./.build/render.js');
 const { buildNetwork } = await import('./.build/network.js');
 const { Simulation } = await import('./.build/sim.js');
@@ -13,13 +14,12 @@ const names = process.argv[2] ? [process.argv[2]] : ['all', 'style', 'stress', '
 let failed = 0;
 for (const name of names) {
   for (const ring of [false, true]) {
-    const p = name.endsWith('.json') ? JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8')) : structuredClone(scenes[name]);
-    p.junctions ??= {};
+    const p = legacyView(name.endsWith('.json') ? JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8')) : structuredClone(scenes[name]));
     let built = new RoadRenderer().build(p.roads, p.junctions);
     if (ring) {
       // Kreuzungen mit mindestens drei Armen zu Kreisverkehren – nur wo die Ringe nicht ineinander liegen
       const keys = [...built.junctions.keys()];
-      const pos = (k) => k.split(',').map(Number);
+      const pos = (k) => p.net.nodes[k].pos;
       const dist = (a, b) => Math.hypot((pos(a)[0] - pos(b)[0]) * 73000, (pos(a)[1] - pos(b)[1]) * 111000);
       for (const [k, info] of built.junctions)
         if (info.arms.length >= 3 && keys.every((o) => o === k || dist(k, o) > 50)) p.junctions[k] = { ...(p.junctions[k] ?? {}), kind: 'roundabout' };

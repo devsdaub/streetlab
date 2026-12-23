@@ -3,14 +3,16 @@ import { execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { scenes } from './scenes.mjs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts src/core/legacy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+const { legacyView } = await import('./.build/core/legacy.js');
 const { RoadRenderer } = await import('./.build/render.js');
 const { buildNetwork } = await import('./.build/network.js');
 const { Simulation } = await import('./.build/sim.js');
 let failed = 0;
 for (const name of ['all', 'style', 'stress', 'assets', 'trans']) {
-  const p = structuredClone(scenes[name]);
-  const built = new RoadRenderer().build(p.roads, p.junctions ?? {});
+  // Szene im alten Format → Netz → Sicht mit Knoten-IDs
+  const p = legacyView(structuredClone(scenes[name]));
+  const built = new RoadRenderer().build(p.roads, p.junctions);
   const sim = new Simulation(buildNetwork(p, built.junctions));
   let maxVeh = 0, overlaps = 0, at10 = 0;
   const t0 = performance.now();

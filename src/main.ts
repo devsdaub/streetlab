@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { Editor } from './editor';
-import { EMPTY, createMap, setChunked, setData, watchBasemapErrors, type Basemap } from './map';
+import { EMPTY, createMap, setBasemap, setChunked, setData, watchBasemapErrors, type Basemap } from './map';
 import { MapEditor } from './mapedit';
 import { OsmImporter } from './osmimport';
 import { SectionBrush } from './brush';
@@ -9,10 +9,11 @@ import { RoundaboutTool } from './roundabout';
 import { Panel } from './panel';
 import { SimView } from './simview';
 import { Toolbar } from './toolbar';
-import { RoadRenderer, nodeKey, type Built } from './render';
-import type { Road } from './model';
+import { RoadRenderer, type Built } from './render';
 import type { FeatureCollection } from 'geojson';
 import { Store } from './store';
+import { corridorsAt } from './core/net';
+import { mountSaveBanner } from './projects';
 
 const store = await Store.load();
 const map = createMap(document.getElementById('map')!, store.project.view, (store.project.basemap as Basemap) ?? 'sat');
@@ -29,6 +30,7 @@ watchBasemapErrors(map, (id) => {
 });
 
 if (import.meta.env.DEV) (window as any).__streetlab = { map, store };
+mountSaveBanner(store);
 
 map.on('load', () => {
   const editor = new Editor(map, store);
@@ -83,15 +85,17 @@ map.on('load', () => {
     features: fc.features.filter((f) => keep(f.properties)),
   });
 
-  /** Nachbarschaft: Straßen, die mit den gezogenen einen Punkt teilen (zwei Ringe weit) */
+  /** Nachbarschaft: Straßenzüge, die mit den gezogenen einen Knoten teilen (zwei Ringe weit) */
   const neighbourhood = (ids: Set<string>) => {
-    const roadsAll = store.project.roads;
-    const keysOf = (r: Road) => new Set(r.points.map(nodeKey));
+    const net = store.project.net;
     const ring = (set: Set<string>) => {
       const keys = new Set<string>();
-      for (const r of roadsAll) if (set.has(r.id)) for (const k of keysOf(r)) keys.add(k);
+      for (const id of set) {
+        const c = net.corridors[id];
+        if (c) keys.add(c.a).add(c.b);
+      }
       const out = new Set(set);
-      for (const r of roadsAll) if (r.points.some((p) => keys.has(nodeKey(p)))) out.add(r.id);
+      for (const k of keys) for (const c of corridorsAt(net, k)) out.add(c.id);
       return { roads: out, keys };
     };
     // neu berechnet wird die Umgebung (zwei Ringe, damit Kreuzungen alle Arme kennen),
@@ -111,9 +115,7 @@ map.on('load', () => {
       if (active) {
         // nur die Umgebung der gezogenen Straße neu berechnen und zeigen
         const part = activeRenderer.build(store.project.roads.filter((r) => active!.build.has(r.id)), store.project.junctions, true, opts());
-        // Knotenschlüssel hängen an der aktuellen Position — daher je Bild neu bestimmen
-        const nodesNow = new Set(store.project.roads.filter((r) => active!.show.has(r.id)).flatMap((r) => r.points.map(nodeKey)));
-        const showRoad = (p: any) => (p.roadId && active!.show.has(p.roadId)) || (p.node && nodesNow.has(p.node));
+        const showRoad = (p: any) => (p.roadId && active!.show.has(p.roadId)) || (p.node && active!.nodes.has(p.node));
         setData(map, 'surfaces-active', pick(part.surfaces, showRoad));
         setData(map, 'markings-active', pick(part.markings, showRoad));
         setData(map, 'decor-active', pick(part.decor, showRoad));
@@ -153,8 +155,14 @@ map.on('load', () => {
     setData(map, 'draft-markings', fc.markings);
   };
 
-  store.on((reason) => {
-    if (reason === 'load' && !store.road(editor.selectedId)) editor.select(null);
+  store.on((reason, source) => {
+    if (source === 'project') {
+      // anderes Projekt: Ansicht und Hintergrund übernehmen
+      if (store.project.view) map.jumpTo(store.project.view);
+      setBasemap(map, (store.project.basemap as Basemap) ?? 'sat');
+    }
+    const lost = (editor.selectedId && !store.road(editor.selectedId)) || (editor.selectedNode && !store.project.net.nodes[editor.selectedNode]);
+    if (lost) editor.select(null);
     renderRoads();
   });
   renderRoads();

@@ -4,9 +4,9 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts src/model.ts src/topology.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/render.ts src/network.ts src/sim.ts src/model.ts src/core/net.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
 const { PRESETS } = await import('./.build/model.js');
-const { connectRoad } = await import('./.build/topology.js');
+const N = await import('./.build/core/net.js');
 const { checkRender, checkSim } = await import('./checks.mjs');
 
 const COUNT = +(process.argv[2] ?? 40), SEED0 = +(process.argv[3] ?? 1);
@@ -99,9 +99,10 @@ function scene(seed) {
     const pts = bend ? [[0, 0], pol(len * 0.5, deg + bend * 0.3), pol(len, deg + bend)] : [[0, 0], pol(len, deg)];
     roads.push({ id: `r${i}`, name: `r${i}`, points: pts.map((q) => ll(...q)), profile: profile(), smooth: true });
   });
-  // sich kreuzende Straßen verknüpfen wie beim Zeichnen im Editor (sonst lägen sie übereinander)
-  for (const r of roads) connectRoad(roads, r);
-  return { version: 1, name: `Zufall ${seed}`, view: { center: ll(0, 0), zoom: 18.5 }, junctions, roads };
+  // ins Netz übernehmen; sich kreuzende Straßen verknüpfen wie beim Zeichnen im Editor
+  const net = N.fromProject({ roads, junctions });
+  for (const id of Object.keys(net.corridors)) if (net.corridors[id]) N.connectCrossings(net, id);
+  return { name: `Zufall ${seed}`, view: { center: ll(0, 0), zoom: 18.5 }, net, ...N.toRoads(net) };
 }
 
 let failed = 0;

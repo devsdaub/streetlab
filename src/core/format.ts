@@ -1,0 +1,130 @@
+/**
+ * Dateiformat eines Projekts und Migrationskette. Gespeichert wird nur das Netz und die
+ * Projekteinstellungen — abgeleitete Straßen nie.
+ *
+ *   { format: 'streetlab', schema: 2, name, view, basemap, markingStyle, traffic, net }
+ *
+ * Ältere Stände: Version 1 mit `roads` (Kreuzungen über gleiche Koordinaten) und Version 1 mit
+ * `net` (Arme noch `Straßenzug:f|b`). Beide werden beim Laden umgerechnet.
+ */
+import type { LngLat, MarkingStyle } from '../model';
+import { checkNet, emptyNet, fromProject, upgradeArms, type Net } from './net';
+
+export const SCHEMA = 2;
+
+export interface ProjectDoc {
+  format: 'streetlab';
+  schema: number;
+  name: string;
+  view?: { center: LngLat; zoom: number };
+  basemap?: string;
+  markingStyle?: MarkingStyle;
+  traffic?: boolean;
+  net: Net;
+}
+
+/** Datei lässt sich nicht lesen; `newer` = aus einer neueren Version von Streetlab */
+export class FormatError extends Error {
+  constructor(message: string, public newer = false) {
+    super(message);
+  }
+}
+
+export const emptyDoc = (name = 'Mein Stadtteil'): ProjectDoc => ({ format: 'streetlab', schema: SCHEMA, name, net: emptyNet() });
+
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** Nur die gespeicherten Felder, in fester Reihenfolge */
+export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: string; markingStyle?: MarkingStyle; traffic?: boolean; net: Net }): ProjectDoc {
+  return {
+    format: 'streetlab',
+    schema: SCHEMA,
+    name: p.name,
+    ...(p.view ? { view: p.view } : {}),
+    ...(p.basemap ? { basemap: p.basemap } : {}),
+    ...(p.markingStyle ? { markingStyle: p.markingStyle } : {}),
+    ...(p.traffic ? { traffic: p.traffic } : {}),
+    net: p.net,
+  };
+}
+
+export const serialize = (doc: ProjectDoc) => JSON.stringify(doc);
+
+/** Grobe Formprüfung des Netzes (sonst scheitert die Ableitung später unverständlich) */
+function checkShape(net: unknown): asserts net is Net {
+  if (!isObj(net) || !isObj(net.nodes) || !isObj(net.corridors)) throw new FormatError('Netz fehlt oder ist beschädigt');
+  for (const n of Object.values(net.nodes)) if (!isObj(n) || !Array.isArray(n.pos) || typeof n.id !== 'string') throw new FormatError('Knoten beschädigt');
+  for (const c of Object.values(net.corridors))
+    if (!isObj(c) || typeof c.a !== 'string' || typeof c.b !== 'string' || !Array.isArray(c.shape) || !Array.isArray(c.cross)) throw new FormatError('Straßenzug beschädigt');
+}
+
+/**
+ * Kleine Schäden beheben: Straßenzüge ohne Knoten, Knoten ohne Straßenzug, erstes Ereignis nicht
+ * bei 0, Ereignisse unsortiert. Gibt die Zahl der Korrekturen zurück.
+ */
+export function repairNet(net: Net): number {
+  let fixed = 0;
+  for (const c of Object.values(net.corridors)) {
+    if (!net.nodes[c.a] || !net.nodes[c.b] || !c.cross.length || (c.a === c.b && !c.shape.length)) {
+      delete net.corridors[c.id];
+      fixed++;
+      continue;
+    }
+    const sorted = c.cross.slice().sort((x, y) => x.at - y.at).filter((e, i, l) => i === 0 || e.at > l[i - 1].at);
+    if (sorted.length !== c.cross.length || sorted.some((e, i) => e !== c.cross[i])) (c.cross = sorted), fixed++;
+    if (c.cross[0].at !== 0) (c.cross[0] = { ...c.cross[0], at: 0 }), fixed++;
+  }
+  const used = new Set<string>();
+  for (const c of Object.values(net.corridors)) used.add(c.a).add(c.b);
+  for (const id of Object.keys(net.nodes))
+    if (!used.has(id)) {
+      delete net.nodes[id];
+      fixed++;
+    }
+  return fixed;
+}
+
+/**
+ * Beliebigen gespeicherten Stand in das aktuelle Format bringen. Wirft FormatError, wenn die
+ * Datei nicht lesbar ist oder aus einer neueren Version stammt.
+ */
+export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings: string[] } {
+  let data = raw;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      throw new FormatError('Keine gültige JSON-Datei');
+    }
+  }
+  if (!isObj(data)) throw new FormatError('Keine Streetlab-Datei');
+  const warnings: string[] = [];
+  let doc: ProjectDoc;
+  let from: string;
+  if (data.format === 'streetlab') {
+    if (typeof data.schema !== 'number') throw new FormatError('Version der Datei fehlt');
+    if (data.schema > SCHEMA) throw new FormatError(`Die Datei stammt aus einer neueren Version von Streetlab (Format ${data.schema})`, true);
+    from = `schema ${data.schema}`;
+    checkShape(data.net);
+    doc = { ...(data as ProjectDoc), format: 'streetlab', schema: SCHEMA };
+  } else if (Array.isArray(data.roads) || isObj(data.net)) {
+    // Version 1: mit Netz (Stufe 2–4) oder nur mit Straßen
+    let net: Net;
+    if (isObj(data.net) && Object.keys(data.net.corridors ?? {}).length) {
+      checkShape(data.net);
+      net = data.net as Net;
+      upgradeArms(net);
+      from = 'v1 mit Netz';
+    } else {
+      net = fromProject({ roads: data.roads ?? [], junctions: data.junctions, stripLinks: data.stripLinks });
+      from = 'v1 mit Straßen';
+    }
+    doc = toDoc({ name: typeof data.name === 'string' ? data.name : 'Projekt', view: data.view, basemap: data.basemap, markingStyle: data.markingStyle, traffic: data.traffic, net });
+  } else throw new FormatError('Keine Streetlab-Datei');
+  if (typeof doc.name !== 'string') doc.name = 'Projekt';
+  const fixed = repairNet(doc.net);
+  if (fixed) warnings.push(`${fixed} beschädigte Stellen im Netz behoben`);
+  const errs = checkNet(doc.net);
+  if (errs.length) warnings.push(...errs.slice(0, 5));
+  return { doc, from, warnings };
+}

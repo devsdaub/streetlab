@@ -87,9 +87,9 @@ export interface Built {
   surfaces: FeatureCollection;
   markings: FeatureCollection;
   decor: FeatureCollection;
-  /** Kreuzungsdaten für den Editor, Schlüssel = nodeKey */
+  /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID */
   junctions?: Map<string, JunctionInfo>;
-  /** Verziehungen, Schlüssel = Grenze (nodeKey oder sec:…) */
+  /** Verziehungen, Schlüssel = Grenze (Knoten-ID oder ev:…) */
   transitions?: Map<string, TransitionInfo>;
 }
 
@@ -114,8 +114,11 @@ export interface TransitionInfo {
   ends: { id: string; side: 'a' | 'b'; pos: LngLat }[];
 }
 
-/** Knoten-Schlüssel: Stützpunkte gelten als identisch, wenn sie auf ~1 mm übereinstimmen. */
-export const nodeKey = (p: LngLat) => `${p[0].toFixed(8)},${p[1].toFixed(8)}`;
+/** gleicher Punkt (abgeleitete Straßen teilen am Knoten exakt dieselbe Koordinate) */
+const samePoint = (p: LngLat, q: LngLat) => Math.abs(p[0] - q[0]) < 1e-10 && Math.abs(p[1] - q[1]) < 1e-10;
+
+/** Grenze innerhalb einer Straße (Querschnitts-Ereignis), kein Knoten */
+const isBoundary = (key: string) => key.startsWith('ev:') || key.startsWith('sec:');
 
 type Proj = ReturnType<typeof localProjection>;
 
@@ -413,7 +416,7 @@ interface Segment {
 }
 
 /** Schlüssel einer reinen Abschnittsgrenze (kein Knoten mit anderen Straßen) */
-const sectionKey = (road: Road, i: number) => `sec:${road.id}:${i}`;
+const sectionKey = (road: Road, i: number) => road.sections?.find((x) => x.index === i)?.key ?? `sec:${road.id}:${i}`;
 
 interface Part {
   seg: Segment;
@@ -451,31 +454,16 @@ function geomHash(road: Road): string {
   return `${road.points.length}:${h1 >>> 0}:${h2 >>> 0}:${road.smooth ? 1 : 0}:${(road.sections ?? []).map((x) => x.index).join(',')}`;
 }
 
-/** Knotenschlüssel je Straße, nur bei geänderter Geometrie neu berechnet */
-const keyCache = new WeakMap<Road, { hash: string; keys: string[] }>();
-function pointKeys(road: Road, hash: string): string[] {
-  const hit = keyCache.get(road);
-  if (hit && hit.hash === hash) return hit.keys;
-  const keys = road.points.map(nodeKey);
-  keyCache.set(road, { hash, keys });
-  return keys;
-}
-
-/** Punkte, an denen sich mindestens zwei verschiedene Straßen treffen. */
-function findNodes(roads: Road[], hashes: Map<Road, string> = new Map()): Map<string, LngLat> {
-  const seen = new Map<string, { p: LngLat; roads: Set<string> }>();
-  for (const r of roads) {
-    const keys = pointKeys(r, hashes.get(r) ?? geomHash(r));
-    for (let i = 0; i < r.points.length; i++) {
-      const p = r.points[i];
-      const k = keys[i];
-      const e = seen.get(k) ?? { p, roads: new Set<string>() };
-      e.roads.add(r.id);
-      seen.set(k, e);
-    }
-  }
+/** Knoten (Knoten-IDs), an denen mindestens zwei Straßenenden liegen, mit ihrer Lage */
+function findNodes(roads: Road[]): Map<string, LngLat> {
+  const count = new Map<string, number>();
+  for (const r of roads) if (r.nodes) for (const k of [r.nodes.a, r.nodes.b]) count.set(k, (count.get(k) ?? 0) + 1);
   const nodes = new Map<string, LngLat>();
-  for (const [k, e] of seen) if (e.roads.size >= 2) nodes.set(k, e.p);
+  for (const r of roads) {
+    if (!r.nodes || r.points.length < 2) continue;
+    if ((count.get(r.nodes.a) ?? 0) >= 2) nodes.set(r.nodes.a, r.points[0]);
+    if ((count.get(r.nodes.b) ?? 0) >= 2) nodes.set(r.nodes.b, r.points[r.points.length - 1]);
+  }
   return nodes;
 }
 
@@ -484,11 +472,11 @@ function segmentRoad(road: Road, nodes: Map<string, LngLat>): Segment[] {
   if (n < 2) return [];
   const secStarts = new Set((road.sections ?? []).map((x) => x.index));
   const cuts = [0];
-  for (let i = 1; i < n - 1; i++) if (nodes.has(nodeKey(road.points[i])) || secStarts.has(i)) cuts.push(i);
+  for (let i = 1; i < n - 1; i++) if (secStarts.has(i)) cuts.push(i);
   cuts.push(n - 1);
   const keyAt = (i: number) => {
-    const k = nodeKey(road.points[i]);
-    if (nodes.has(k)) return k;
+    if (i === 0 && road.nodes && nodes.has(road.nodes.a)) return road.nodes.a;
+    if (i === n - 1 && road.nodes && nodes.has(road.nodes.b)) return road.nodes.b;
     return secStarts.has(i) ? sectionKey(road, i) : undefined;
   };
   const segs: Segment[] = [];
@@ -532,7 +520,7 @@ function buildChains(segs: Segment[]): { parts: Part[]; start?: string; end?: st
     const incoming = a.atStart ? reverseProfile(a.seg.profile) : a.seg.profile;
     const outgoing = b.atStart ? b.seg.profile : reverseProfile(b.seg.profile);
     // Abschnittsgrenzen innerhalb einer Straße werden immer verbunden
-    if (!key.startsWith('sec:') && !sameProfile(incoming, outgoing)) {
+    if (!isBoundary(key) && !sameProfile(incoming, outgoing)) {
       // beide Richtungen zeigen vom Knoten weg: geradeaus = 180° Unterschied
       let d = Math.abs(heading(a.seg, a.atStart) - heading(b.seg, b.atStart));
       if (d > Math.PI) d = 2 * Math.PI - d;
@@ -582,7 +570,7 @@ function chainGeometry(c: { parts: Part[]; start?: string; end?: string }): Chai
   const rawBounds: number[] = [];
   for (const p of c.parts) {
     const pts = p.rev ? p.seg.raw.slice().reverse() : p.seg.raw;
-    for (const q of pts) if (!raw.length || nodeKey(raw[raw.length - 1]) !== nodeKey(q)) raw.push(q);
+    for (const q of pts) if (!raw.length || !samePoint(raw[raw.length - 1], q)) raw.push(q);
     rawBounds.push(raw.length - 1);
   }
   rawBounds.unshift(0);
@@ -627,7 +615,7 @@ export class RoadRenderer {
     const junctionInfo = new Map<string, JunctionInfo>();
     const transitions = new Map<string, TransitionInfo>();
     const hashes = new Map(roads.map((r) => [r, geomHash(r)] as const));
-    const nodes = withJunctions ? findNodes(roads, hashes) : new Map<string, LngLat>();
+    const nodes = withJunctions ? findNodes(roads) : new Map<string, LngLat>();
     const surfaces: Feature[] = [];
     const markings: Feature[] = [];
     const decor: Feature[] = [];
@@ -635,9 +623,8 @@ export class RoadRenderer {
     // 1. Segmente und Züge
     const segCache = new Map<string, { key: string; segs: Segment[] }>();
     const segs = roads.flatMap((r) => {
-      const keys = pointKeys(r, hashes.get(r)!);
-      const cut = keys.map((k, i) => (nodes.has(k) ? i : -1)).filter((i) => i >= 0).join(',');
-      const key = `${hashes.get(r)}|${cut}|${JSON.stringify([r.profile, r.sections?.map((x) => x.profile)])}`;
+      const cut = r.nodes ? `${nodes.has(r.nodes.a) ? r.nodes.a : ''},${nodes.has(r.nodes.b) ? r.nodes.b : ''}` : '';
+      const key = `${hashes.get(r)}|${cut}|${JSON.stringify([r.profile, r.sections?.map((x) => [x.key, x.profile])])}`;
       const hit = this.segCache.get(r.id);
       const out = hit && hit.key === key ? hit.segs : segmentRoad(r, nodes);
       for (const x of out) x.road = r;
@@ -666,7 +653,7 @@ export class RoadRenderer {
       return {
         segId: c.id,
         roadId: part.seg.road.id,
-        armId: `${part.seg.road.id}:${forward ? 'f' : 'b'}`,
+        armId: `${part.seg.road.id}:${forward ? 'a' : 'b'}`,
         pts: slicePolyline(local, 0, 80).map(c.proj.inv),
         profile: atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1],
         atStart,
@@ -741,9 +728,9 @@ export class RoadRenderer {
       };
       const override = (k: number) => {
         const key = boundary(k);
-        if (key.startsWith('sec:')) {
-          const idx = +key.split(':')[2];
-          return c.parts[k].seg.road.sections?.find((x) => x.index === idx)?.transition;
+        if (isBoundary(key)) {
+          const road = c.parts[k].seg.road;
+          return road.sections?.find((x) => sectionKey(road, x.index) === key)?.transition;
         }
         return junctions[key]?.transition;
       };
@@ -829,12 +816,14 @@ export class RoadRenderer {
     // Tempo je Knoten: ein Schild nur, wo sich die Höchstgeschwindigkeit ändert (oder die Straße frei endet)
     const speedsAt = new Map<string, { id: string; speed?: number }[]>();
     for (const road of roads)
-      for (const p of road.points) {
-        const k = nodeKey(p);
-        speedsAt.set(k, [...(speedsAt.get(k) ?? []), { id: road.id, speed: road.speed }]);
-      }
-    const sameSpeedBeyond = (road: Road, p: LngLat) => {
-      const others = (speedsAt.get(nodeKey(p)) ?? []).filter((o) => o.id !== road.id);
+      if (road.nodes)
+        for (const k of new Set([road.nodes.a, road.nodes.b])) {
+          const list = speedsAt.get(k);
+          if (list) list.push({ id: road.id, speed: road.speed });
+          else speedsAt.set(k, [{ id: road.id, speed: road.speed }]);
+        }
+    const sameSpeedBeyond = (road: Road, end: 'a' | 'b') => {
+      const others = road.nodes ? (speedsAt.get(road.nodes[end]) ?? []).filter((o) => o.id !== road.id) : [];
       return others.length > 0 && others.every((o) => o.speed === road.speed);
     };
 
@@ -880,8 +869,8 @@ export class RoadRenderer {
       /** Schild ab dem Ende `from` (Anfang oder Ende der Straße), möglichst rechts in Fahrtrichtung */
       const placeSign = (from: 'start' | 'end', prof: Strip[]) => {
         const line = from === 'start' ? pts : pts.slice().reverse();
-        const end = road.points[from === 'start' ? 0 : road.points.length - 1];
-        const along = Math.max(6, (trimAt.get(`${road.id}|${nodeKey(end)}`) ?? 0) + 3);
+        const end = road.nodes?.[from === 'start' ? 'a' : 'b'];
+        const along = Math.max(6, (end ? trimAt.get(`${road.id}|${end}`) ?? 0 : 0) + 3);
         // kein Platz zwischen Kreuzungsbereich und Straßenmitte: lieber kein Schild als eines auf der Kreuzung
         if (along > length / 2) return;
         const off = spot(prof, from);
@@ -899,8 +888,8 @@ export class RoadRenderer {
           });
         }
       };
-      if (!sameSpeedBeyond(road, road.points[0])) placeSign('start', road.profile);
-      if (!sameSpeedBeyond(road, road.points[road.points.length - 1])) placeSign('end', profileAt(road, pts.length - 1));
+      if (!sameSpeedBeyond(road, 'a')) placeSign('start', road.profile);
+      if (!sameSpeedBeyond(road, 'b')) placeSign('end', profileAt(road, pts.length - 1));
     }
 
     return {
@@ -970,7 +959,7 @@ export interface GraphSegment {
   road: Road;
   /** Querschnitt in Zeichenrichtung */
   profile: Strip[];
-  /** Knoten am Anfang/Ende: nodeKey, Abschnittsgrenze (sec:…) oder offenes Ende (end:…) */
+  /** Knoten am Anfang/Ende: Knoten-ID, Abschnittsgrenze (ev:…) oder offenes Ende (end:…) */
   start: string;
   end: string;
   /** (geglättete) Mittellinie in Zeichenrichtung */
@@ -979,8 +968,7 @@ export interface GraphSegment {
 
 /** Straßennetz als Folge von Segmenten zwischen Knoten — Grundlage für Simulation und Export. */
 export function networkGraph(roads: Road[]): { segments: GraphSegment[]; junctions: Set<string> } {
-  const hashes = new Map(roads.map((r) => [r, geomHash(r)] as const));
-  const nodes = findNodes(roads, hashes);
+  const nodes = findNodes(roads);
   const segments = roads.flatMap((road) =>
     segmentRoad(road, nodes).map((s) => {
       const proj = localProjection(s.raw[0]);

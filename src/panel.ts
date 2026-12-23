@@ -17,20 +17,18 @@ import {
   makeStrip,
   presetProfile,
   reverseProfile,
-  sectionProfile,
-  setSectionProfile,
   type ArmRole,
   type Control,
   type Crossing,
   type JunctionKind,
   type JunctionSettings,
   type MarkingStyle,
-  type Project,
   type Road,
   type StripType,
 } from './model';
 import { buildNetwork } from './network';
-import { corridorsAt, detachEnd, removeCorridor } from './core/net';
+import { armsAt, detachEnd, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setJunction, type Net } from './core/net';
+import { projectsGroup } from './projects';
 import { presetPicker } from './presets';
 import type { SimStats } from './sim';
 import type { SimView } from './simview';
@@ -51,6 +49,8 @@ export class Panel {
   basemapFailed = new Set<string>();
   /** Feld, das zuletzt einen Undo-Punkt gesetzt hat — Tippen in dasselbe Feld = ein Schritt */
   private lastEditKey = '';
+  /** zählt hoch, sobald etwas anderes geändert wurde: dann beginnt ein neuer Schritt */
+  private editSession = 0;
   /** Verkehrssimulation (gesetzt von main) */
   sim: SimView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
@@ -70,29 +70,29 @@ export class Panel {
     store.on((reason, source) => {
       if (source === this) return;
       this.lastEditKey = '';
+      this.editSession++;
+      if (source === 'project') this.basemap = (store.project.basemap as Basemap) ?? 'sat';
       if (reason !== 'geometry') this.render();
     });
     editor.onChange = () => {
       this.lastEditKey = '';
+      this.editSession++;
       this.render();
     };
     this.render();
   }
 
-  private edit(key: string, fn: () => void, reason: 'props' | 'structure' = 'props') {
-    if (key !== this.lastEditKey || reason === 'structure') this.store.checkpoint();
-    this.lastEditKey = key;
-    fn();
-    if (reason === 'structure') {
-      this.lastEditKey = '';
-      this.store.changed(reason);
-    } else this.store.changed(reason, this);
+  /** Änderung am Netz; Tippen in dasselbe Feld ergibt einen Rückgängig-Schritt */
+  private edit(key: string, fn: (net: Net) => void, reason: 'props' | 'structure' = 'props') {
+    if (key !== this.lastEditKey || reason === 'structure') this.editSession++;
+    this.lastEditKey = reason === 'structure' ? '' : key;
+    this.store.edit(fn, { reason, source: reason === 'structure' ? undefined : this, merge: `panel:${key}#${this.editSession}` });
   }
-  private change = (fn: () => void) => this.edit('change', fn, 'structure');
+  private change = (fn: (net: Net) => void) => this.edit('change', fn, 'structure');
 
   render() {
     const road = this.store.road(this.editor.selectedId);
-    const node = this.editor.selectedNode;
+    const node = this.editor.selectedNode && this.store.project.net.nodes[this.editor.selectedNode] ? this.editor.selectedNode : null;
     const scroll = this.root.scrollTop;
     const parts: (Node | null)[] = road ? this.roadView(road) : node ? this.nodeView(node) : this.projectView();
     this.root.replaceChildren(...parts.filter((x): x is Node => !!x));
@@ -114,7 +114,7 @@ export class Panel {
         'header',
         { class: 'inspector-head' },
         h('div', { class: 'kicker' }, 'Projekt'),
-        h('input', { class: 'title-input', value: p.name, oninput: (e) => this.edit('project-name', () => (p.name = val(e))) }),
+        h('input', { class: 'title-input', value: p.name, oninput: (e) => this.edit('project-name', () => this.store.setField('name', val(e))) }),
       ),
       group(
         `Straßen · ${p.roads.length}`,
@@ -169,7 +169,7 @@ export class Panel {
               { value: 'us', label: 'USA' },
             ],
             style,
-            (v) => this.edit('style', () => (p.markingStyle = v as MarkingStyle), 'structure'),
+            (v) => this.edit('style', () => this.store.setField('markingStyle', v as MarkingStyle), 'structure'),
           ),
         ),
         field(
@@ -186,11 +186,11 @@ export class Panel {
             (v) => `${Math.round(v * 100)} %`,
           ),
         ),
-        toggle('Verkehr zeigen', !!p.traffic, (v) => this.edit('traffic', () => (p.traffic = v), 'structure'), 'traffic'),
+        toggle('Verkehr zeigen', !!p.traffic, (v) => this.edit('traffic', () => this.store.setField('traffic', v || undefined), 'structure'), 'traffic'),
       ),
       this.simGroup(),
       this.exportGroup(),
-      this.fileGroup(),
+      projectsGroup(this.store, this.map, this.editor),
       foldGroup(
         'keys',
         'Tastenkürzel',
@@ -344,54 +344,30 @@ export class Panel {
     );
   }
 
-  private fileGroup() {
-    const fileInput = h('input', {
-      type: 'file',
-      accept: '.json',
-      style: 'display:none',
-      onchange: async (e) => {
-        const file = (e.target as HTMLInputElement).files?.[0];
-        if (!file) return;
-        try {
-          const p = JSON.parse(await file.text()) as Project;
-          if (!Array.isArray(p.roads)) throw new Error('Keine Straßen gefunden');
-          this.editor.select(null);
-          this.store.replace(p);
-          if (p.view) this.map.jumpTo(p.view);
-        } catch (err) {
-          alert(`Import fehlgeschlagen: ${err}`);
-        }
-      },
-    });
-    return foldGroup(
-      'file',
-      'Datei',
-      false,
-      h('p', { class: 'muted small' }, 'Wird automatisch im Browser gespeichert.'),
-      h('div', { class: 'row' }, button('Speichern', () => this.download(), { icon: 'file' }), button('Öffnen', () => fileInput.click(), { icon: 'folder' }), fileInput),
-    );
-  }
-
   // ---- Straße ----------------------------------------------------------------
 
   private roadView(road: Road): Node[] {
     const count = (road.sections?.length ?? 0) + 1;
     const sec = Math.min(this.editor.selectedSection, count - 1);
-    const profile = sectionProfile(road, sec);
+    const id = road.id;
+    const k = this.store.eventOf(id, sec);
+    // Querschnitt des Netzes (wird in edit/change direkt bearbeitet)
+    const profile = this.store.project.net.corridors[id].cross[k].profile;
     const selected = profile.find((s) => s.id === this.editor.selectedStrip)?.id ?? null;
-    const selectStrip = (id: string | null) => this.editor.selectStrip(id);
+    const selectStrip = (sid: string | null) => this.editor.selectStrip(sid);
+    const touch = (fn: () => void) => this.change(() => (this.store.touchCorridor(id), fn()));
 
     return [
       h(
         'header',
         { class: 'inspector-head' },
         h('div', { class: 'kicker' }, this.back(), h('span', {}, 'Straße')),
-        h('input', { class: 'title-input', value: road.name, oninput: (e) => this.edit(`name-${road.id}`, () => (road.name = val(e))) }),
+        h('input', { class: 'title-input', value: road.name, oninput: (e) => this.edit(`name-${id}`, (net) => setCorridorProps(net, id, { name: val(e) })) }),
         h(
           'div',
           { class: 'head-actions' },
           button('Zoomen', () => this.zoomTo(road), { icon: 'focus', kind: 'ghost' }),
-          button('Richtung drehen', () => this.change(() => setSectionProfile(road, sec, reverseProfile(profile))), {
+          button('Richtung drehen', () => this.change((net) => setEventProfile(net, id, k, reverseProfile(profile))), {
             icon: 'swap',
             title: 'Alle Fahrtrichtungen umkehren (spiegelt den Querschnitt)',
             kind: 'ghost',
@@ -421,9 +397,8 @@ export class Panel {
             ? button(
                 null,
                 () =>
-                  this.change(() => {
-                    road.sections!.splice(sec - 1, 1);
-                    if (!road.sections!.length) delete road.sections;
+                  this.change((net) => {
+                    removeEvent(net, id, k);
                     this.editor.selectedSection = sec - 1;
                   }),
                 { icon: 'trash', title: 'Abschnitt entfernen', kind: 'ghost' },
@@ -441,7 +416,7 @@ export class Panel {
                 `Vorlage für ${road.name}${count > 1 ? `, Abschnitt ${sec + 1}` : ''}`,
                 null,
                 (i) => {
-                  this.change(() => setSectionProfile(road, sec, presetProfile(i)));
+                  this.change((net) => setEventProfile(net, id, k, presetProfile(i)));
                   this.dock.close();
                 },
                 () => this.dock.close(),
@@ -465,7 +440,7 @@ export class Panel {
                 STRIP_TYPES[s.type].directional ? icon(s.dir === 1 ? 'up' : 'down', 13) : h('span', {}),
                 h('span', { class: 'muted' }, fmtM(s.width)),
               ),
-              s.id === selected ? stripDetails({ profile, index: i, change: this.change, selectStrip }) : null,
+              s.id === selected ? stripDetails({ profile, index: i, change: touch, selectStrip }) : null,
             ),
           ),
         ),
@@ -475,18 +450,18 @@ export class Panel {
           (t) => {
             if (!t) return;
             const n = makeStrip(t);
-            this.change(() => profile.splice(Math.floor(profile.length / 2), 0, n));
+            touch(() => profile.splice(Math.floor(profile.length / 2), 0, n));
             selectStrip(n.id);
           },
           'add-strip',
         ),
-        toggle('Kurven glätten', road.smooth, (v) => this.change(() => (road.smooth = v))),
+        toggle('Kurven glätten', road.smooth, (v) => this.change((net) => setCorridorProps(net, id, { smooth: v }))),
         field(
           'Höchstgeschwindigkeit',
           select(
             [{ value: '', label: 'Ohne Schild' }, ...[10, 20, 30, 40, 50, 60, 70, 80, 100].map((v) => ({ value: String(v), label: `${v} km/h` }))],
             road.speed ? String(road.speed) : '',
-            (v) => this.change(() => (road.speed = v ? +v : undefined)),
+            (v) => this.change((net) => setCorridorProps(net, id, { speed: v ? +v : undefined })),
             'speed',
           ),
         ),
@@ -497,12 +472,11 @@ export class Panel {
   // ---- Kreuzung --------------------------------------------------------------
 
   private nodeView(key: string): (Node | null)[] {
-    const j = (this.store.project.junctions ??= {});
-    const st: JunctionSettings = { ...defaultJunction(), ...j[key] };
-    const set = (patch: Partial<JunctionSettings>) => this.change(() => (j[key] = { ...st, ...patch }));
+    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key].junction) };
+    const set = (patch: Partial<JunctionSettings>) => this.change((net) => setJunction(net, key, { ...st, ...patch }));
     const rb = st.kind !== 'cross';
     const control = controlOf(st);
-    const arms = approachesAt(this.store.project.roads, key).map((x) => ({ ...x, armId: `${x.road.id}:${x.back ? 'b' : 'f'}` }));
+    const arms = approachesAt(this.store.project.net, key);
     const laneEdit = this.editor.laneEdit;
     const crossingOptions = Object.entries(CROSSING_LABELS).map(([value, label]) => ({ value: value as Crossing, label }));
 
@@ -512,7 +486,7 @@ export class Panel {
         { class: 'inspector-head' },
         h('div', { class: 'kicker' }, this.back(), h('span', {}, 'Knotenpunkt')),
         h('div', { class: 'title' }, KIND_LABELS[st.kind]),
-        h('div', { class: 'muted small' }, [...new Set(arms.map((a) => a.road.name))].join(' · ')),
+        h('div', { class: 'muted small' }, [...new Set(arms.map((a) => a.name))].join(' · ')),
       ),
       group(
         'Bauform',
@@ -648,50 +622,38 @@ export class Panel {
             title: 'Straßenenden voneinander trennen (Alt beim Ziehen eines Punkts löst nur eine Straße)',
             action: 'detach',
           }),
-          button('Standard wiederherstellen', () => this.change(() => delete j[key]), { kind: 'ghost' }),
+          button('Standard wiederherstellen', () => this.change((net) => setJunction(net, key, undefined)), { kind: 'ghost' }),
         ),
       ),
     ];
   }
 
   /** Straßenenden am Knoten um 1,5 m zurücksetzen — danach sind sie nicht mehr verbunden */
-  private detachNode(key: string) {
-    const net = this.store.project.net;
-    const id = this.store.nodeAt(key);
-    const list = id ? corridorsAt(net, id) : [];
-    if (!id || list.length < 2) return;
-    this.store.checkpoint();
-    // die erste Straße bleibt am Knoten, alle anderen bekommen eigene Enden
-    for (const c of list.slice(1)) for (const end of ['a', 'b'] as const) if (c[end] === id) detachEnd(net, c.id, end);
+  private detachNode(id: string) {
+    const arms = armsAt(this.store.project.net, id);
+    if (arms.length < 2) return;
     this.editor.select(null);
-    this.store.netChanged('structure');
+    // der erste Arm bleibt am Knoten, alle anderen bekommen eigene Enden
+    this.store.edit((net) => {
+      for (const { c, end } of arms.slice(1)) detachEnd(net, c.id, end);
+    });
   }
 
   private turnLane(key: string, i: number, turn: 'left' | 'right') {
-    this.store.checkpoint();
-    const a = approachesAt(this.store.project.roads, key)[i];
-    if (a && addTurnLane(a, turn)) this.store.changed('structure');
-    else alert('Hier lässt sich keine Abbiegespur anlegen: In dieser Zufahrt gibt es keinen Fahrstreifen.');
+    const a = approachesAt(this.store.project.net, key)[i];
+    const ok = !!a && this.store.edit((net) => addTurnLane(net, a, turn));
+    if (!ok) alert('Hier lässt sich keine Abbiegespur anlegen: In dieser Zufahrt gibt es keinen Fahrstreifen.');
   }
 
   // ---- Aktionen --------------------------------------------------------------
 
   private fileName() {
-    return this.store.project.name.replace(/[^\wäöüÄÖÜß -]/g, '').trim() || 'projekt';
-  }
-
-  private download() {
-    const blob = new Blob([JSON.stringify(this.store.project, null, 1)], { type: 'application/json' });
-    const a = h('a', { href: URL.createObjectURL(blob), download: `${this.fileName()}.streetlab.json` });
-    a.click();
-    URL.revokeObjectURL(a.href);
+    return this.store.fileBase();
   }
 
   deleteRoad(road: Road) {
-    this.store.checkpoint();
-    removeCorridor(this.store.project.net, road.id);
     this.editor.select(null);
-    this.store.netChanged('structure');
+    this.store.edit((net) => removeCorridor(net, road.id));
   }
 
   private zoomTo(road: Road) {

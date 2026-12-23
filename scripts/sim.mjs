@@ -21,7 +21,7 @@ console.log('Kennzahlen in der Seitenleiste:', (await page.locator('#sim-stats')
 await page.screenshot({ path: `${out}/sim-run.png` });
 // Änderung während der Simulation: Regelung der Kreuzung auf Kreisverkehr
 const t1 = st.time;
-await page.evaluate(() => { const s = window.__streetlab.store; const k = Object.keys(s.project.junctions)[0]; s.checkpoint(); s.project.junctions[k].kind = 'roundabout'; s.changed('structure'); });
+await page.evaluate(() => { const s = window.__streetlab.store; const k = Object.keys(s.project.junctions)[0]; s.editNode(k, (n) => (n.junction = { ...n.junction, kind: 'roundabout' })); });
 await page.waitForTimeout(3000);
 const st2 = await page.evaluate(() => window.__streetlab.sim.sim.stats());
 console.log(`nach Umbau zum Kreisverkehr: Simulation läuft weiter (${t1.toFixed(0)} → ${st2.time.toFixed(0)} s), ${st2.vehicles} Fahrzeuge`);

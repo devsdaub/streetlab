@@ -1,152 +1,235 @@
-import { idbGet, idbSet } from './idb';
-import { emptyProject, type Project, type Road } from './model';
-import { absorbRoads, deriveNodes, deriveRoad, fractionNear, fromProject, removeCorridor, type CrossEvent, type DerivedRoad, type Net, type PointRef } from './core/net';
+import { NetIndex } from './core/index';
+import { FormatError, emptyDoc, migrate, serialize, toDoc, type ProjectDoc } from './core/format';
+import {
+  absorbRoads,
+  attachLookup,
+  beginChange,
+  checkChange,
+  deriveNode,
+  deriveRoad,
+  endChange,
+  touchCorridor,
+  touchNode,
+  type Corridor,
+  type Net,
+  type NetChange,
+  type NetNode,
+  type PointRef,
+} from './core/net';
+import { LEGACY_KEY, Library, type ProjectMeta } from './library';
+import type { JunctionSettings, Project, Road } from './model';
 
-const STORAGE_KEY = 'streetlab.project.v1';
-
-/** geometry = nur Punkte bewegt, props = Eigenschaften, structure = Straßen hinzu/weg, load = alles neu */
+/** geometry = nur Lage geändert, props = Eigenschaften, structure = Straßen/Knoten hinzu/weg, load = alles neu */
 export type Reason = 'geometry' | 'props' | 'structure' | 'load';
+export type SaveState = 'saved' | 'saving' | 'dirty' | 'error' | 'readonly';
 type Listener = (reason: Reason, source?: unknown) => void;
 
-const keyOf = (p: [number, number]) => `${p[0].toFixed(8)},${p[1].toFixed(8)}`;
+export interface EditOptions {
+  reason?: Reason;
+  /** Auslöser (Listener können eigene Änderungen übergehen) */
+  source?: unknown;
+  /** gleiche Kennung wie der letzte Schritt: zu einem Rückgängig-Schritt zusammenfassen (Ziehen, Tippen) */
+  merge?: string;
+  /** false: keinen Rückgängig-Schritt anlegen */
+  undo?: boolean;
+}
+
+/** Projektfelder, die Rückgängig kennt */
+export type Field = 'name' | 'markingStyle' | 'traffic';
+
+interface UndoEntry {
+  corridors: Map<string, Corridor | undefined>;
+  nodes: Map<string, NetNode | undefined>;
+  fields: Map<Field, unknown>;
+  merge?: string;
+  /** ganzer Stand (Projekt ersetzt) */
+  full?: string;
+}
+
+/** verknüpfte Projektdatei (File System Access API) */
+export interface FileLink {
+  name: string;
+  /** permission = nach Neuladen muss der Zugriff per Klick erneuert werden */
+  state: 'ok' | 'permission' | 'error' | 'writing';
+  error?: string;
+}
+
+const DEV = !!(import.meta as any).env?.DEV;
+const UNDO_LIMIT = 200;
+const SAVE_DELAY = 400;
 
 /**
- * Projekt mit dem Straßennetz (`project.net`) als Wahrheit. Straßen, Knoteneinstellungen und
- * Streifen-Zuordnungen im bisherigen Format (`roads`, `junctions`, `stripLinks`) werden daraus
- * abgeleitet — Darstellung, Spurnetz und Simulation lesen nur diese.
+ * Projekt mit dem Straßennetz (`project.net`) als einziger Wahrheit. Straßen, Knoteneinstellungen
+ * und Streifen-Zuordnungen (`roads`, `junctions`, `stripLinks`, Schlüssel = Knoten-ID bzw. Grenze)
+ * sind eine nur-lesende Sicht, die nach jeder Bearbeitung für die geänderten Objekte neu
+ * abgeleitet wird.
  *
- * Zwei Wege, etwas zu ändern:
- * - `netChanged()` nach Operationen am Netz (Geometrie, Topologie): nur neu ableiten.
- * - `changed()` nach Bearbeitung der abgeleiteten Straßen (Name, Querschnitte, Abschnitte,
- *   Knoteneinstellungen …): diese erst ins Netz übernehmen, dann neu ableiten.
+ * Bearbeiten nur über `edit()`: darin Netz-Operationen aufrufen (sie melden ihre Änderungen) bzw.
+ * vor direktem Ändern `touchCorridor()` / `touchNode()`. Rückgängig speichert je Schritt nur den
+ * Vorzustand der geänderten Objekte.
  */
 export class Store {
-  project: Project & { net: Net };
-  private undoStack: string[] = [];
-  private redoStack: string[] = [];
-  private listeners = new Set<Listener>();
-  private saveTimer = 0;
-
-  /** zuletzt gemessene Größe des gespeicherten Projekts (Bytes) */
-  savedBytes = 0;
+  project!: Project & { net: Net };
+  readonly index = new NetIndex();
   /** je abgeleiteter Straße: was jeder ihrer Punkte im Netz ist (Knoten, Stützpunkt, Hilfspunkt) */
   refs: Record<string, PointRef[]> = {};
-  /** Ableitung je Straßenzug (für Teil-Neuberechnung und die Rückübernahme) */
-  private derived = new Map<string, DerivedRoad>();
+  /** Größe des zuletzt gespeicherten Stands (Bytes) */
+  savedBytes = 0;
+  saveState: SaveState = 'saved';
+  saveError: string | null = null;
+  /** gesetzt, wenn der gespeicherte Stand nicht lesbar war — dann wird nie gespeichert */
+  readonlyReason: string | null = null;
+  /** Hinweise beim Laden (Umrechnung, Reparaturen) */
+  loadNotes: string[] = [];
+  projectId: string | null = null;
+  file: FileLink | null = null;
+  /** zuletzt geänderte Straßenzüge und Knoten (null = alles) */
+  lastChange: { corridors: Set<string>; nodes: Set<string> } | null = null;
 
-  private constructor(project: Project) {
-    this.project = Store.withNet(project);
-    this.derive();
+  private lib: Library | null = null;
+  private handle: FileSystemFileHandle | null = null;
+  private undoStack: UndoEntry[] = [];
+  private redoStack: UndoEntry[] = [];
+  private listeners = new Set<Listener>();
+  private saveListeners = new Set<(s: SaveState) => void>();
+  private roadById = new Map<string, Road>();
+  /** je Objekt: seine Einträge in project.stripLinks */
+  private linkKeys = new Map<string, string[]>();
+  private fieldsBefore: Map<Field, unknown> | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private rev = 0;
+  private savedRev = 0;
+  private saving: Promise<void> | null = null;
+
+  private constructor(doc: ProjectDoc) {
+    this.setDoc(doc);
   }
 
-  /** ältere Projekte (ohne Netz) einmalig umrechnen */
-  private static withNet(p: Project): Project & { net: Net } {
-    if (!p.net) p.net = fromProject({ roads: p.roads ?? [], junctions: p.junctions, stripLinks: p.stripLinks });
-    p.roads ??= [];
-    return p as Project & { net: Net };
+  /** Projekt nur im Speicher (Tests, Messungen) — speichert nie */
+  static memory(raw: unknown = emptyDoc()): Store {
+    return new Store(migrate(raw).doc);
   }
+
+  get readonly() {
+    return this.readonlyReason !== null;
+  }
+
+  // ---- Laden ---------------------------------------------------------------------
 
   /**
-   * Projekt laden: IndexedDB (unbegrenzt). Ein Stand im alten localStorage-Schlüssel hat Vorrang
-   * und wird einmalig übernommen — so funktionieren auch ältere Projekte und Testszenen.
+   * Aktuelles Projekt aus dem Browser laden. Ältere Einzelstände (localStorage bzw. IndexedDB
+   * unter `streetlab.project.v1`) werden einmalig als Projekt übernommen. Ist der Speicher nicht
+   * lesbar, startet ein leeres Projekt schreibgeschützt — der Bestand wird nie überschrieben.
    */
   static async load(): Promise<Store> {
-    let project: Project | undefined;
+    let lib: Library | null = null;
+    let doc: ProjectDoc | null = null;
+    let id: string | null = null;
+    let problem: string | null = null;
+    const notes: string[] = [];
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        project = JSON.parse(raw);
-        await idbSet(STORAGE_KEY, project);
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    } catch {
-      /* kein localStorage */
+      lib = await Library.open();
+    } catch (e) {
+      problem = `Der Browser-Speicher ist nicht lesbar (${(e as Error)?.message ?? e}).`;
     }
-    if (!project) {
+    if (lib) {
+      // früherer Einzelstand in localStorage (auch Testszenen) — wird zum aktuellen Projekt
+      let legacy: string | null = null;
       try {
-        project = await idbGet<Project>(STORAGE_KEY);
-      } catch (e) {
-        console.error('Laden aus IndexedDB fehlgeschlagen', e);
+        legacy = localStorage.getItem(LEGACY_KEY);
+      } catch {
+        /* kein localStorage */
+      }
+      if (legacy) {
+        try {
+          const m = migrate(legacy);
+          const meta = await lib.create(m.doc.name, serialize(m.doc));
+          await lib.setCurrent(meta.id);
+          if (!lib.legacyDone) await lib.markLegacyDone();
+          localStorage.removeItem(LEGACY_KEY);
+          notes.push(...m.warnings);
+        } catch (e) {
+          problem = `Das gespeicherte Projekt ließ sich nicht übernehmen: ${(e as Error).message}`;
+        }
+      }
+      if (!problem && !lib.legacyDone) {
+        try {
+          const old = await lib.readLegacy();
+          if (old) {
+            const m = migrate(old);
+            const meta = await lib.create(m.doc.name, serialize(m.doc));
+            await lib.setCurrent(meta.id);
+            notes.push(`Projekt „${m.doc.name}“ aus dem früheren Speicher übernommen (${m.from})`, ...m.warnings);
+          }
+          await lib.markLegacyDone();
+        } catch (e) {
+          problem = `Das frühere Projekt ließ sich nicht lesen: ${(e as Error).message}`;
+        }
+      }
+      if (!problem && lib.current) {
+        try {
+          const raw = await lib.readDoc(lib.current);
+          if (raw === undefined) throw new FormatError('Projektstand fehlt');
+          const m = migrate(raw);
+          doc = m.doc;
+          id = lib.current;
+          notes.push(...m.warnings);
+        } catch (e) {
+          problem = `Das Projekt „${lib.meta(lib.current)?.name ?? lib.current}“ ließ sich nicht lesen: ${(e as Error).message}`;
+        }
       }
     }
-    return new Store(project ?? emptyProject());
+    const store = new Store(doc ?? emptyDoc());
+    store.lib = lib;
+    store.loadNotes = notes;
+    if (problem) {
+      store.readonlyReason = problem;
+      store.saveState = 'readonly';
+      console.error(problem);
+    } else if (lib && !id) {
+      // erstes Projekt anlegen
+      const meta = await lib.create(store.project.name, serialize(store.doc()));
+      await lib.setCurrent(meta.id);
+      id = meta.id;
+    }
+    store.projectId = id;
+    if (id && lib) await store.restoreFileLink();
+    store.watchPage();
+    return store;
+  }
+
+  /** beim Verlassen oder Verstecken der Seite sofort speichern */
+  private watchPage() {
+    if (typeof window === 'undefined') return;
+    const now = () => void this.flush();
+    window.addEventListener('pagehide', now);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now());
+  }
+
+  private setDoc(doc: ProjectDoc) {
+    const { net, name, view, basemap, markingStyle, traffic } = doc;
+    this.project = { name, net, roads: [], junctions: {}, stripLinks: {}, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}), ...(markingStyle ? { markingStyle } : {}), ...(traffic ? { traffic } : {}) };
+    this.rebuildAll();
+  }
+
+  /** gespeicherter Stand (ohne abgeleitete Straßen) */
+  doc(): ProjectDoc {
+    return toDoc(this.project);
   }
 
   on(fn: Listener) {
     this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
-  road(id: string | null): Road | undefined {
-    return id ? this.project.roads.find((r) => r.id === id) : undefined;
-  }
-
-  /** Knoten-ID zu einer Koordinate (Knotenschlüssel der Darstellung) */
-  nodeAt(key: string): string | undefined {
-    for (const n of Object.values(this.project.net.nodes)) if (keyOf(n.pos) === key) return n.id;
-    return undefined;
-  }
-
-  /** Vor jeder Änderung aufrufen, die per Strg+Z rückgängig gemacht werden soll. */
-  checkpoint() {
-    this.undoStack.push(this.snapshot());
-    if (this.undoStack.length > 200) this.undoStack.shift();
-    this.redoStack = [];
-  }
-
-  /** Nur das Netz und die Projekteinstellungen — die Straßen werden ohnehin abgeleitet */
-  private snapshot() {
-    return JSON.stringify(this.persisted());
-  }
-
-  private persisted() {
-    const { roads: _r, junctions: _j, stripLinks: _s, ...rest } = this.project;
-    return { ...rest, roads: [] };
-  }
-
-  private restore(json: string) {
-    this.project = Store.withNet({ roads: [], ...JSON.parse(json) });
-    this.derive();
-  }
-
-  /** Abgeleitete Straßen wurden bearbeitet: ins Netz übernehmen, neu ableiten, melden */
-  changed(reason: Reason, source?: unknown) {
-    this.absorb();
-    this.netChanged(reason, source);
-  }
-
-  /**
-   * Das Netz wurde durch Operationen geändert: neu ableiten, melden. `only`: nur diese Straßenzüge
-   * haben sich geändert (beim Ziehen — große Netze bleiben flüssig).
-   */
-  netChanged(reason: Reason, source?: unknown, only?: Iterable<string>) {
-    this.derive(only);
-    this.scheduleSave();
+  private emit(reason: Reason, source?: unknown) {
     for (const fn of this.listeners) fn(reason, source);
   }
 
-  /** Straßen, Knoteneinstellungen und Streifen-Zuordnungen aus dem Netz berechnen */
-  private derive(only?: Iterable<string>) {
-    const net = this.project.net;
-    if (only) for (const id of only) {
-      const c = net.corridors[id];
-      if (c) this.derived.set(id, deriveRoad(net, c));
-      else this.derived.delete(id);
-    }
-    else {
-      this.derived.clear();
-      for (const c of Object.values(net.corridors)) this.derived.set(c.id, deriveRoad(net, c));
-    }
-    const nodes = deriveNodes(net);
-    const roads: Road[] = [];
-    this.refs = {};
-    for (const [id, d] of this.derived) {
-      roads.push(d.road);
-      this.refs[id] = d.refs;
-      Object.assign(nodes.stripLinks, d.links);
-    }
-    this.project.roads = roads;
-    this.project.junctions = nodes.junctions;
-    this.project.stripLinks = nodes.stripLinks;
+  // ---- Sicht ---------------------------------------------------------------------
+
+  road(id: string | null | undefined): Road | undefined {
+    return id ? this.roadById.get(id) : undefined;
   }
 
   /** Netz-Bezug eines Punkts einer abgeleiteten Straße */
@@ -154,106 +237,514 @@ export class Store {
     return this.refs[roadId]?.[index];
   }
 
-  /**
-   * Bearbeitungen an den abgeleiteten Straßen ins Netz übernehmen: Name, Glättung, Tempo,
-   * Querschnitte und Abschnitte (als Lage entlang der Straße), Knoteneinstellungen, Streifen-
-   * Zuordnungen. Geometrie kommt nur aus dem Netz — eingefügte Hilfspunkte ändern sie nicht.
-   * Neue Straßen (z. B. aus dem Import) werden ins Netz aufgenommen, entfernte entfernt.
-   */
-  private absorb() {
-    const p = this.project;
-    const net = p.net;
-    const ids = new Set(p.roads.map((r) => r.id));
-    const before = new Set(Object.keys(net.corridors));
-    /** durch Entfernen zusammengefügte Straßenzüge: ihre abgeleitete Straße ist veraltet */
-    const healed = new Set<string>();
-    for (const id of before) if (!ids.has(id) && net.corridors[id]) for (const h of removeCorridor(net, id)) healed.add(h);
-    const fresh: Road[] = [];
-    for (const r of p.roads) {
-      const c = net.corridors[r.id];
-      if (!c) {
-        // nur wirklich neue Straßen aufnehmen — nicht die beim Zusammenfügen aufgegangenen
-        if (!before.has(r.id)) fresh.push(r);
-        continue;
-      }
-      if (healed.has(r.id)) continue;
-      c.name = r.name;
-      c.smooth = r.smooth;
-      if (r.speed) c.speed = r.speed;
-      else delete c.speed;
-      const events: CrossEvent[] = [{ at: 0, profile: r.profile }];
-      const known = this.derived.get(r.id)?.eventAt;
-      for (const s of r.sections ?? []) {
-        // bekannte Grenze: ihre Lage aus der Ableitung; neue (z. B. vom Abschnitt-Werkzeug) ausmessen
-        const q = r.points[s.index];
-        const at = known?.get(keyOf(q)) ?? fractionNear(net, c.id, q);
-        if (at <= 1e-6 || at >= 1 - 1e-6) continue;
-        const ev: CrossEvent = { at, profile: s.profile };
-        if (s.transition) ev.transition = s.transition;
-        const prefix = `sec:${r.id}:${s.index}|`;
-        for (const [k, to] of Object.entries(p.stripLinks ?? {})) if (k.startsWith(prefix)) (ev.links ??= {})[k.slice(prefix.length)] = to;
-        events.push(ev);
-      }
-      events.sort((x, y) => x.at - y.at);
-      c.cross = events;
-    }
-    for (const n of Object.values(net.nodes)) {
-      const k = keyOf(n.pos);
-      const st = p.junctions?.[k];
-      if (st) n.junction = st;
-      else delete n.junction;
-      const links: Record<string, string> = {};
-      for (const [key, to] of Object.entries(p.stripLinks ?? {})) if (key.startsWith(k + '|')) links[key.slice(k.length + 1)] = to;
-      if (Object.keys(links).length) n.links = links;
-      else delete n.links;
-    }
-    if (fresh.length) absorbRoads(net, { roads: fresh, junctions: p.junctions, stripLinks: p.stripLinks });
+  /** Querschnitts-Ereignis zu Abschnitt `section` (0 = Anfang) einer abgeleiteten Straße */
+  eventOf(roadId: string, section: number): number {
+    if (section <= 0) return 0;
+    return this.road(roadId)?.sections?.[section - 1]?.event ?? section;
   }
 
+  /** Abschnitt (0 = Anfang) der abgeleiteten Straße zu Ereignis k */
+  sectionOf(roadId: string, k: number): number {
+    if (k <= 0) return 0;
+    const i = this.road(roadId)?.sections?.findIndex((s) => s.event === k) ?? -1;
+    return i >= 0 ? i + 1 : 0;
+  }
+
+  /** Kreuzungseinstellungen eines Knotens (abgeleitet) */
+  junction(nodeId: string): JunctionSettings | undefined {
+    return this.project.junctions?.[nodeId];
+  }
+
+  private rebuildAll() {
+    const net = this.project.net;
+    this.index.build(net);
+    attachLookup(net, this.index);
+    this.roadById.clear();
+    this.linkKeys.clear();
+    this.refs = {};
+    this.project.junctions = {};
+    this.project.stripLinks = {};
+    for (const c of Object.values(net.corridors)) this.deriveCorridor(c.id);
+    for (const n of Object.values(net.nodes)) this.deriveNodeView(n.id);
+    this.lastChange = null;
+    this.collectRoads();
+  }
+
+  private setLinks(key: string, links: Record<string, string>) {
+    const all = (this.project.stripLinks ??= {});
+    for (const k of this.linkKeys.get(key) ?? []) delete all[k];
+    const keys = Object.keys(links);
+    if (keys.length) {
+      Object.assign(all, links);
+      this.linkKeys.set(key, keys);
+    } else this.linkKeys.delete(key);
+  }
+
+  private deriveCorridor(id: string) {
+    const c = this.project.net.corridors[id];
+    if (!c) {
+      this.roadById.delete(id);
+      delete this.refs[id];
+      this.setLinks(`c:${id}`, {});
+      return;
+    }
+    const d = deriveRoad(this.project.net, c);
+    this.roadById.set(id, d.road);
+    this.refs[id] = d.refs;
+    this.setLinks(`c:${id}`, d.links);
+  }
+
+  private deriveNodeView(id: string) {
+    const n = this.project.net.nodes[id];
+    const junctions = (this.project.junctions ??= {});
+    if (!n) {
+      delete junctions[id];
+      this.setLinks(`n:${id}`, {});
+      return;
+    }
+    const d = deriveNode(n);
+    if (d.junction) junctions[id] = d.junction;
+    else delete junctions[id];
+    this.setLinks(`n:${id}`, d.links);
+  }
+
+  /** Straßenliste in der Reihenfolge des Netzes */
+  private collectRoads() {
+    const roads: Road[] = [];
+    for (const id of Object.keys(this.project.net.corridors)) {
+      const r = this.roadById.get(id);
+      if (r) roads.push(r);
+    }
+    this.project.roads = roads;
+  }
+
+  /** Sicht für geänderte Straßenzüge und Knoten nachführen */
+  private refresh(corridors: Iterable<string>, nodes: Iterable<string>) {
+    const nodeSet = new Set(nodes);
+    const affected = this.index.update(this.project.net, corridors, nodeSet);
+    for (const id of affected) this.deriveCorridor(id);
+    for (const id of nodeSet) this.deriveNodeView(id);
+    this.lastChange = { corridors: affected, nodes: nodeSet };
+    this.collectRoads();
+  }
+
+  // ---- Bearbeiten ------------------------------------------------------------------
+
   /**
-   * Importierte Straßen direkt ins Netz übernehmen (ohne Rückübernahme). Doppelte OSM-Wege
-   * entfallen, Enden docken über OSM-Knoten-IDs an. Gibt die neuen Straßenzug-IDs zurück.
+   * Bearbeitung ausführen: `fn` ändert das Netz über Operationen (oder nach touch… direkt).
+   * Danach werden nur die geänderten Objekte neu abgeleitet, ein Rückgängig-Schritt angelegt
+   * (bzw. mit dem letzten zusammengefasst) und gespeichert.
    */
-  addImported(roads: Road[], junctions: Record<string, import('./model').JunctionSettings> = {}): string[] {
-    const ids = absorbRoads(this.project.net, { roads, junctions });
-    this.netChanged('structure', undefined, ids);
-    return ids;
+  edit<T>(fn: (net: Net) => T, opts: EditOptions = {}): T {
+    const net = this.project.net;
+    const outer = !this.fieldsBefore;
+    if (outer) this.fieldsBefore = new Map();
+    const finish = () => {
+      const change = endChange(net);
+      const fields = outer ? this.fieldsBefore : null;
+      if (outer) this.fieldsBefore = null;
+      return { change, fields };
+    };
+    beginChange(net);
+    let result: T;
+    try {
+      result = fn(net);
+    } catch (e) {
+      // halbe Änderung zurücknehmen — das Netz bleibt in sich stimmig
+      const { change, fields } = finish();
+      if (change) this.rollback(change, fields ?? new Map());
+      throw e;
+    }
+    const { change, fields } = finish();
+    if (!change || (!change.corridors.size && !change.nodes.size && !fields?.size)) return result;
+    if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge);
+    if (DEV) {
+      const errs = checkChange(net, change);
+      if (errs.length) console.error('Netz-Invarianten verletzt:', errs);
+    }
+    this.refresh(change.corridors.keys(), change.nodes.keys());
+    this.scheduleSave();
+    this.emit(opts.reason ?? 'structure', opts.source);
+    return result;
+  }
+
+  private rollback(change: NetChange, fields: Map<Field, unknown>) {
+    this.apply({ corridors: change.corridors, nodes: change.nodes, fields });
+  }
+
+  /** Projektfeld ändern (Name, Markierungsstil, Verkehr) — rückgängig machbar */
+  setField<K extends Field>(field: K, value: Project[K]): void {
+    if (!this.fieldsBefore) return this.edit(() => this.setField(field, value), { reason: field === 'name' ? 'props' : 'structure' });
+    if (!this.fieldsBefore.has(field)) this.fieldsBefore.set(field, this.project[field]);
+    if (value === undefined) delete this.project[field];
+    else (this.project as any)[field] = value;
+  }
+
+  /** vor direktem Ändern eines Straßenzugs (innerhalb von edit) */
+  touchCorridor(id: string) {
+    touchCorridor(this.project.net, id);
+  }
+
+  /** vor direktem Ändern eines Knotens (innerhalb von edit) */
+  touchNode(id: string) {
+    touchNode(this.project.net, id);
+  }
+
+  /** Straßenzug direkt ändern (z. B. Querschnitt im Inspektor) */
+  editCorridor(id: string, fn: (c: Corridor) => void, opts: EditOptions = {}) {
+    this.edit((net) => {
+      touchCorridor(net, id);
+      fn(net.corridors[id]);
+    }, opts);
+  }
+
+  /** Knoten direkt ändern (z. B. Kreuzungseinstellungen) */
+  editNode(id: string, fn: (n: NetNode) => void, opts: EditOptions = {}) {
+    this.edit((net) => {
+      touchNode(net, id);
+      fn(net.nodes[id]);
+    }, opts);
+  }
+
+  private record(change: NetChange, fields: Map<Field, unknown>, merge?: string) {
+    const top = this.undoStack[this.undoStack.length - 1];
+    let entry: UndoEntry;
+    if (merge && top && top.merge === merge && !top.full) entry = top;
+    else {
+      entry = { corridors: new Map(), nodes: new Map(), fields: new Map(), merge };
+      this.undoStack.push(entry);
+      if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    }
+    for (const [k, v] of change.corridors) if (!entry.corridors.has(k)) entry.corridors.set(k, v);
+    for (const [k, v] of change.nodes) if (!entry.nodes.has(k)) entry.nodes.set(k, v);
+    for (const [k, v] of fields) if (!entry.fields.has(k)) entry.fields.set(k, v);
+    this.redoStack = [];
+  }
+
+  /** Schritt anwenden; liefert den Gegenschritt (für Wiederholen bzw. Rückgängig) */
+  private apply(entry: UndoEntry): UndoEntry {
+    if (entry.full) {
+      const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) };
+      const { view, basemap } = this.project;
+      this.setDoc({ ...migrate(entry.full).doc, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}) });
+      return back;
+    }
+    const net = this.project.net;
+    const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map() };
+    for (const [id, before] of entry.corridors) {
+      back.corridors.set(id, net.corridors[id] && structuredClone(net.corridors[id]));
+      if (before) net.corridors[id] = structuredClone(before);
+      else delete net.corridors[id];
+    }
+    for (const [id, before] of entry.nodes) {
+      back.nodes.set(id, net.nodes[id] && structuredClone(net.nodes[id]));
+      if (before) net.nodes[id] = structuredClone(before);
+      else delete net.nodes[id];
+    }
+    for (const [k, v] of entry.fields) {
+      back.fields.set(k, this.project[k]);
+      if (v === undefined) delete this.project[k];
+      else (this.project as any)[k] = v;
+    }
+    this.refresh(entry.corridors.keys(), entry.nodes.keys());
+    if (DEV) {
+      const errs = checkChange(net, { corridors: entry.corridors, nodes: entry.nodes });
+      if (errs.length) console.error('Netz-Invarianten nach Rückgängig verletzt:', errs);
+    }
+    return back;
+  }
+
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo() {
+    return this.redoStack.length > 0;
   }
 
   undo() {
-    const prev = this.undoStack.pop();
-    if (!prev) return;
-    this.redoStack.push(this.snapshot());
-    this.restore(prev);
-    this.netChanged('load');
+    const e = this.undoStack.pop();
+    if (!e) return;
+    this.redoStack.push(this.apply(e));
+    this.scheduleSave();
+    this.emit(e.full ? 'load' : 'structure', 'undo');
   }
 
   redo() {
-    const next = this.redoStack.pop();
-    if (!next) return;
-    this.undoStack.push(this.snapshot());
-    this.restore(next);
-    this.netChanged('load');
+    const e = this.redoStack.pop();
+    if (!e) return;
+    this.undoStack.push(this.apply(e));
+    this.scheduleSave();
+    this.emit(e.full ? 'load' : 'structure', 'redo');
   }
 
-  replace(project: Project) {
-    this.checkpoint();
-    this.project = Store.withNet(project);
-    this.netChanged('load');
+  /** ganzes Projekt ersetzen (Öffnen einer Datei, Tests); rückgängig machbar */
+  replace(raw: unknown) {
+    const m = migrate(raw);
+    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) });
+    this.redoStack = [];
+    this.setDoc(m.doc);
+    this.loadNotes = m.warnings;
+    this.scheduleSave();
+    this.emit('load', 'replace');
   }
 
-  scheduleSave() {
-    clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(async () => {
-      try {
-        // strukturierte Kopie, damit spätere Änderungen das Gespeicherte nicht berühren
-        // nur das Netz — Straßen, Knoteneinstellungen und Zuordnungen werden beim Laden abgeleitet
-        const snapshot = JSON.parse(JSON.stringify(this.persisted()));
-        await idbSet(STORAGE_KEY, snapshot);
-        this.savedBytes = JSON.stringify(snapshot).length;
-      } catch (e) {
-        console.error('Speichern fehlgeschlagen', e);
+  /**
+   * Importierte Straßen (altes Format, Kreuzungen über gleiche Koordinaten bzw. OSM-Knoten-IDs)
+   * direkt ins Netz übernehmen. Doppelte OSM-Wege entfallen. Gibt die neuen Straßenzug-IDs zurück.
+   */
+  addImported(roads: Road[], junctions: Record<string, JunctionSettings> = {}): string[] {
+    return this.edit((net) => absorbRoads(net, { roads, junctions }), { reason: 'structure', source: 'import' });
+  }
+
+  /** Altweg: ganzen Stand als Rückgängig-Punkt merken (vor direkten Änderungen ohne edit) */
+  checkpoint() {
+    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) });
+    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  /** Altweg: nach direkten Änderungen am Netz ohne edit — leitet (die genannten oder) alles neu ab */
+  netChanged(reason: Reason, source?: unknown, only?: Iterable<string>) {
+    if (only) {
+      const ids = [...only];
+      const nodes = new Set<string>();
+      for (const id of ids) {
+        const c = this.project.net.corridors[id];
+        if (c) nodes.add(c.a).add(c.b);
       }
-    }, 400);
+      this.refresh(ids, nodes);
+    } else this.rebuildAll();
+    this.scheduleSave();
+    this.emit(reason, source);
+  }
+
+  // ---- Speichern -------------------------------------------------------------------
+
+  onSaveState(fn: (s: SaveState) => void) {
+    this.saveListeners.add(fn);
+    return () => this.saveListeners.delete(fn);
+  }
+
+  private setSaveState(s: SaveState) {
+    if (this.readonly) s = 'readonly';
+    if (s === this.saveState) return;
+    this.saveState = s;
+    for (const fn of this.saveListeners) fn(s);
+  }
+
+  /** nach jeder Änderung: in Kürze speichern */
+  scheduleSave() {
+    this.rev++;
+    if (!this.lib || this.readonly || !this.projectId) return;
+    this.setSaveState('dirty');
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.flush(), SAVE_DELAY);
+  }
+
+  /** sofort speichern (Browser und verknüpfte Datei) */
+  async flush(): Promise<void> {
+    clearTimeout(this.saveTimer);
+    if (this.saving) await this.saving;
+    if (!this.lib || this.readonly || !this.projectId || this.savedRev === this.rev) return;
+    const rev = this.rev;
+    const id = this.projectId;
+    this.setSaveState('saving');
+    this.saving = (async () => {
+      try {
+        const json = serialize(this.doc());
+        await this.lib!.writeDoc(id, json, this.project.name);
+        this.savedBytes = json.length;
+        await this.writeFile(json);
+        this.savedRev = rev;
+        this.saveError = null;
+        this.setSaveState(this.rev === rev ? 'saved' : 'dirty');
+      } catch (e) {
+        this.saveError = (e as Error)?.message ?? String(e);
+        console.error('Speichern fehlgeschlagen', e);
+        this.setSaveState('error');
+      }
+    })();
+    await this.saving;
+    this.saving = null;
+    if (this.saveState === 'dirty') this.saveTimer = setTimeout(() => void this.flush(), SAVE_DELAY);
+  }
+
+  // ---- Projekte --------------------------------------------------------------------
+
+  projects(): ProjectMeta[] {
+    return this.lib?.list() ?? [];
+  }
+
+  get canManage() {
+    return !!this.lib;
+  }
+
+  private async switchTo(id: string, doc: ProjectDoc, notes: string[] = []) {
+    this.projectId = id;
+    this.readonlyReason = null;
+    this.saveError = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.handle = null;
+    this.file = null;
+    this.setDoc(doc);
+    this.loadNotes = notes;
+    this.rev = this.savedRev = 0;
+    this.saveState = 'saved';
+    for (const fn of this.saveListeners) fn('saved');
+    await this.lib!.setCurrent(id);
+    await this.restoreFileLink();
+    this.emit('load', 'project');
+  }
+
+  /** anderes Projekt öffnen; ein unlesbares Projekt öffnet schreibgeschützt */
+  async openProject(id: string) {
+    if (!this.lib) return;
+    await this.flush();
+    try {
+      const raw = await this.lib.readDoc(id);
+      if (raw === undefined) throw new FormatError('Projektstand fehlt');
+      const m = migrate(raw);
+      await this.switchTo(id, m.doc, m.warnings);
+    } catch (e) {
+      await this.switchTo(id, emptyDoc(this.lib.meta(id)?.name));
+      this.readonlyReason = `Das Projekt „${this.lib.meta(id)?.name ?? id}“ ließ sich nicht lesen: ${(e as Error).message}`;
+      this.setSaveState('readonly');
+      this.emit('load', 'project');
+    }
+  }
+
+  /** neues Projekt anlegen und öffnen (aus einem Stand, sonst leer) */
+  async newProject(name = 'Neues Projekt', from?: ProjectDoc) {
+    if (!this.lib) return;
+    await this.flush();
+    const doc = from ?? emptyDoc(name);
+    if (this.project.view && !from) doc.view = this.project.view;
+    const meta = await this.lib.create(doc.name, serialize(doc));
+    await this.switchTo(meta.id, doc);
+  }
+
+  async renameProject(id: string, name: string) {
+    if (!this.lib || !name.trim()) return;
+    if (id === this.projectId) return this.setField('name', name.trim());
+    try {
+      const m = migrate(await this.lib.readDoc(id));
+      m.doc.name = name.trim();
+      await this.lib.writeDoc(id, serialize(m.doc), m.doc.name);
+    } catch {
+      await this.lib.rename(id, name.trim());
+    }
+  }
+
+  /** Projekt endgültig aus dem Browser löschen; beim aktuellen wird ein anderes geöffnet */
+  async deleteProject(id: string) {
+    if (!this.lib) return;
+    if (id === this.projectId) clearTimeout(this.saveTimer);
+    await this.lib.remove(id);
+    if (id !== this.projectId) return;
+    this.projectId = null;
+    const next = this.lib.list()[0];
+    if (next) await this.openProject(next.id);
+    else await this.newProject('Mein Stadtteil');
+  }
+
+  /** Datei (beliebige Streetlab-Version) als neues Projekt übernehmen */
+  async importDoc(raw: unknown, fallbackName = 'Importiertes Projekt') {
+    const m = migrate(raw);
+    if (!m.doc.name) m.doc.name = fallbackName;
+    if (!this.lib) {
+      this.replace(m.doc);
+      return;
+    }
+    await this.newProject(m.doc.name, m.doc);
+    this.loadNotes = m.warnings;
+  }
+
+  /** Inhalt für „Speichern unter“ (Download) */
+  exportJson(): string {
+    return JSON.stringify(this.doc(), null, 1);
+  }
+
+  // ---- Verknüpfte Datei --------------------------------------------------------------
+
+  get fileSupported() {
+    return typeof window !== 'undefined' && !!window.showSaveFilePicker;
+  }
+
+  private setFile(f: FileLink | null) {
+    this.file = f;
+    for (const fn of this.saveListeners) fn(this.saveState);
+  }
+
+  private async restoreFileLink() {
+    if (!this.lib || !this.projectId) return;
+    const h = await this.lib.getHandle(this.projectId);
+    if (!h) return;
+    this.handle = h;
+    const perm = (await h.queryPermission?.({ mode: 'readwrite' })) ?? 'granted';
+    this.setFile({ name: h.name, state: perm === 'granted' ? 'ok' : 'permission' });
+  }
+
+  /** Projekt mit einer Datei verknüpfen („Speichern unter“): danach wird dorthin mitgespeichert */
+  async linkFile() {
+    if (!window.showSaveFilePicker || !this.lib || !this.projectId) return;
+    const h = await window.showSaveFilePicker({ suggestedName: `${this.fileBase()}.streetlab.json`, types: [{ description: 'Streetlab-Projekt', accept: { 'application/json': ['.json'] } }] });
+    this.handle = h;
+    await this.lib.setHandle(this.projectId, h);
+    this.setFile({ name: h.name, state: 'ok' });
+    await this.writeFile(serialize(this.doc()), true);
+  }
+
+  /** Projektdatei öffnen und verknüpfen (neues Projekt im Browser) */
+  async openLinkedFile() {
+    if (!window.showOpenFilePicker || !this.lib) return;
+    const [h] = await window.showOpenFilePicker({ types: [{ description: 'Streetlab-Projekt', accept: { 'application/json': ['.json'] } }] });
+    if (!h) return;
+    const text = await (await h.getFile()).text();
+    const m = migrate(text);
+    await this.newProject(m.doc.name, m.doc);
+    this.loadNotes = m.warnings;
+    this.handle = h;
+    await this.lib.setHandle(this.projectId!, h);
+    const perm = (await h.queryPermission?.({ mode: 'readwrite' })) ?? 'granted';
+    this.setFile({ name: h.name, state: perm === 'granted' ? 'ok' : 'permission' });
+  }
+
+  async unlinkFile() {
+    if (!this.lib || !this.projectId) return;
+    this.handle = null;
+    await this.lib.setHandle(this.projectId, null);
+    this.setFile(null);
+  }
+
+  /** nach Neuladen: Schreibzugriff auf die verknüpfte Datei per Klick erneuern */
+  async renewFilePermission() {
+    if (!this.handle) return;
+    const perm = (await this.handle.requestPermission?.({ mode: 'readwrite' })) ?? 'granted';
+    if (perm !== 'granted') return this.setFile({ name: this.handle.name, state: 'permission' });
+    this.setFile({ name: this.handle.name, state: 'ok' });
+    await this.writeFile(serialize(this.doc()), true);
+  }
+
+  private async writeFile(json: string, force = false) {
+    const h = this.handle;
+    if (!h || (this.file?.state === 'permission' && !force)) return;
+    try {
+      const perm = (await h.queryPermission?.({ mode: 'readwrite' })) ?? 'granted';
+      if (perm !== 'granted') return this.setFile({ name: h.name, state: 'permission' });
+      this.setFile({ name: h.name, state: 'writing' });
+      const w = await h.createWritable();
+      await w.write(json);
+      await w.close();
+      this.setFile({ name: h.name, state: 'ok' });
+    } catch (e) {
+      this.setFile({ name: h.name, state: 'error', error: (e as Error)?.message ?? String(e) });
+      throw e;
+    }
+  }
+
+  fileBase() {
+    return this.project.name.replace(/[^\wäöüÄÖÜß -]/g, '').trim() || 'projekt';
   }
 }

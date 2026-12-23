@@ -6,7 +6,7 @@
 import { localProjection, offsetPolyline, type Vec } from './geometry';
 import type { JunctionInfo } from './junction';
 import { controlOf, defaultJunction, leftEdge, type Control, type JunctionKind, type LngLat, type Project, type StripType } from './model';
-import { networkGraph, nodeKey } from './render';
+import { networkGraph } from './render';
 
 export type LaneClass = 'car' | 'bike' | 'tram' | 'ped';
 
@@ -83,7 +83,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     let n = nodes.get(key);
     if (!n) {
       const st = { ...defaultJunction(), ...project.junctions?.[key] };
-      const kind = key.startsWith('end:') ? 'end' : key.startsWith('sec:') ? 'pass' : 'junction';
+      const kind = key.startsWith('end:') ? 'end' : key.startsWith('sec:') || key.startsWith('ev:') ? 'pass' : 'junction';
       n = { id: `n${nodes.size}`, key, pos: proj.fwd(at), kind, control: controlOf(st), junctionKind: st.kind };
       if (kind === 'junction' && st.kind !== 'cross') n.ring = st.rbRadius - st.rbLane / 2;
       nodes.set(key, n);
@@ -146,9 +146,11 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   for (const n of nodes.values()) if (n.kind === 'junction' && (degree.get(n.key) ?? 0) <= 2) n.kind = 'pass';
 
   // ---- Verbindungen aus dem Kreuzungseditor ----
+  /** Arm-ID `Straßenzug:a|b`: a = Straßenzug beginnt am Knoten */
   const segAt = (key: string, armId: string) => {
-    const [roadId, side] = armId.split(':');
-    return segments.find((s) => s.road.id === roadId && (side === 'f' ? s.start === key : s.end === key));
+    const i = armId.lastIndexOf(':');
+    const [roadId, side] = [armId.slice(0, i), armId.slice(i + 1)];
+    return segments.find((s) => s.road.id === roadId && (side === 'a' ? s.start === key : s.end === key));
   };
   const handled = new Set<string>();
   for (const [key, info] of junctionInfo) {
@@ -160,9 +162,9 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       if (!inL || !outL) continue;
       const sIn = segAt(key, inL.armId), sOut = segAt(key, outL.armId);
       if (!sIn || !sOut) continue;
-      // Zufahrt am Arm „f“ fährt gegen die Zeichenrichtung zum Knoten, Ausfahrt am Arm „f“ mit ihr
-      const eIn = edgeOf.get(`${sIn.id}|${inL.armId.endsWith(':f') ? 'b' : 'f'}`);
-      const eOut = edgeOf.get(`${sOut.id}|${outL.armId.endsWith(':f') ? 'f' : 'b'}`);
+      // Zufahrt am Arm „a“ fährt gegen die Zeichenrichtung zum Knoten, Ausfahrt am Arm „a“ mit ihr
+      const eIn = edgeOf.get(`${sIn.id}|${inL.armId.endsWith(':a') ? 'b' : 'f'}`);
+      const eOut = edgeOf.get(`${sOut.id}|${outL.armId.endsWith(':a') ? 'f' : 'b'}`);
       const li = eIn?.lanes.find((l) => l.stripId === link.from);
       const lo = eOut?.lanes.find((l) => l.stripId === link.to);
       if (!eIn || !eOut || !li || !lo) continue;
@@ -318,5 +320,3 @@ function edgePoint(fromNode: Vec[], c: Vec, r: number): Vec {
   }
   return fromNode[fromNode.length - 1];
 }
-
-export { nodeKey };

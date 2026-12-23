@@ -55,6 +55,8 @@ export interface Road {
   speed?: number;
   /** Herkunft aus OpenStreetMap: Knoten-IDs der Enden und Wege (Import, Kacheln) */
   osm?: { a?: number; b?: number; ways?: number[] };
+  /** Knoten-IDs an Anfang und Ende (abgeleitete Straßen; fehlt = freie Enden, z. B. Vorschau) */
+  nodes?: { a: string; b: string };
 }
 
 export interface Section {
@@ -62,6 +64,10 @@ export interface Section {
   profile: Strip[];
   /** Länge der Verziehung zum vorigen Abschnitt (m), sonst automatisch */
   transition?: number;
+  /** Grenz-Schlüssel (abgeleitete Straßen: Ereignis im Straßenzug) */
+  key?: string;
+  /** Index des Querschnitts-Ereignisses im Straßenzug */
+  event?: number;
 }
 
 export type Turn = 'straight' | 'left' | 'right' | 'left-straight' | 'right-straight' | 'left-right' | 'all';
@@ -94,78 +100,27 @@ export function sectionAt(road: Road, i: number): number {
   return k;
 }
 
-/** Querschnitt von Abschnitt k lesen/schreiben (0 = Grundquerschnitt) */
+/** Querschnitt von Abschnitt k lesen (0 = Grundquerschnitt) */
 export const sectionProfile = (road: Road, k: number) => (k === 0 ? road.profile : road.sections![k - 1].profile);
-export function setSectionProfile(road: Road, k: number, p: Strip[]) {
-  if (k === 0) road.profile = p;
-  else road.sections![k - 1].profile = p;
-}
-
-/** Stützpunkt einfügen und Abschnittsgrenzen mitführen */
-export function insertPoint(road: Road, i: number, p: LngLat) {
-  road.points.splice(i, 0, p);
-  for (const s of road.sections ?? []) if (s.index >= i) s.index++;
-}
-
-/** Stützpunkt entfernen; eine dort beginnende Abschnittsgrenze entfällt */
-export function removePoint(road: Road, i: number) {
-  road.points.splice(i, 1);
-  if (!road.sections) return;
-  road.sections = road.sections.filter((s) => s.index !== i);
-  for (const s of road.sections) if (s.index > i) s.index--;
-  if (!road.sections.length) delete road.sections;
-}
-
-/**
- * Direkt aufeinanderfolgende Punkte an (fast) derselben Stelle entfernen — sie erzeugen Stücke
- * ohne Länge, an denen Darstellung und Simulation scheitern. Endpunkte bleiben erhalten
- * (sie können an Knoten hängen). Gibt true zurück, wenn etwas entfernt wurde.
- */
-export function cleanPoints(road: Road): boolean {
-  const M = 111320;
-  let changed = false;
-  for (let i = road.points.length - 1; i > 0 && road.points.length > 2; i--) {
-    const [a, b] = [road.points[i - 1], road.points[i]];
-    const d = Math.hypot((a[0] - b[0]) * M * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * M);
-    if (d >= 0.05) continue;
-    removePoint(road, i === road.points.length - 1 ? i - 1 : i);
-    changed = true;
-  }
-  return changed;
-}
-
-/** Abschnittsgrenze an Stützpunkt i sicherstellen (Querschnitt bleibt zunächst gleich) */
-export function ensureSection(road: Road, i: number): number {
-  if (i <= 0 || i >= road.points.length - 1) return sectionAt(road, i);
-  const list = (road.sections ??= []);
-  if (!list.some((s) => s.index === i)) {
-    list.push({ index: i, profile: structuredClone(profileAt(road, i)).map((s) => ({ ...s, id: uid() })) });
-    list.sort((a, b) => a.index - b.index);
-  }
-  return sectionAt(road, i);
-}
 
 export interface Project {
-  version: 1;
   name: string;
+  /** abgeleitet aus dem Netz (nur lesen) */
   roads: Road[];
   view?: { center: LngLat; zoom: number };
   basemap?: string;
   /** Markierungsstil: Deutschland (weiß) oder USA (gelbe Mittellinie) */
   markingStyle?: MarkingStyle;
   /**
-   * Streifen-Zuordnung an Verziehungen (wie Spurverbindungen): „Grenze|Streifen-ID“ → ID des
-   * Streifens, in den er übergeht, oder "" = endet bzw. entsteht neu. Wird in beide Richtungen eingetragen.
+   * abgeleitet: Streifen-Zuordnung an Verziehungen, „Grenze|Streifen-ID“ → ID des Streifens, in
+   * den er übergeht, oder "" = endet bzw. entsteht neu (Grenze = Knoten-ID oder ev:Straßenzug:k)
    */
   stripLinks?: Record<string, string>;
   /** Fahrzeuge, Radfahrer und Fußgänger als Belebung zeigen */
   traffic?: boolean;
-  /** Einstellungen je Knotenpunkt, Schlüssel = nodeKey */
+  /** abgeleitet: Einstellungen je Knotenpunkt, Schlüssel = Knoten-ID */
   junctions?: Record<string, JunctionSettings>;
-  /**
-   * Straßennetz mit Knoten-IDs — die Wahrheit. `roads`, `junctions` und `stripLinks` werden
-   * daraus abgeleitet (siehe Store); ältere Projekte ohne Netz werden beim Laden umgerechnet.
-   */
+  /** Straßennetz mit Knoten-IDs — die Wahrheit */
   net?: import('./core/net').Net;
 }
 
@@ -187,7 +142,7 @@ export interface JunctionSettings {
   radius: number;
   /** Querung für alle Arme (einzelne Arme können abweichen) */
   crossing: Crossing;
-  /** Querung je Arm, Schlüssel = Arm-ID (`roadId:f|b`) */
+  /** Querung je Arm, Schlüssel = Arm-ID (`Straßenzug:a|b`) */
   armCrossing?: Record<string, Crossing>;
   bikeCrossing: boolean;
   /** veraltet: früher „Haltlinien an/aus“, wird zu control übersetzt */
@@ -367,6 +322,3 @@ export function presetProfile(index: number): Strip[] {
   return PRESETS[index].strips.map(([t, w, d, plant]) => ({ ...makeStrip(t, w, d ?? 1), ...(plant ? { planting: plant } : {}) }));
 }
 
-export function emptyProject(): Project {
-  return { version: 1, name: 'Mein Stadtteil', roads: [] };
-}

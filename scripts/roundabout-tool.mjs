@@ -19,7 +19,9 @@ const project = {
     { id: 'V', name: 'Längs', points: [ll(0, -80), ll(0, 0), ll(0, 80)], profile: profile('v'), smooth: true },
   ],
 };
-const K = key(ll(0, 0));
+/** Knoten-ID der Kreuzung bei (0, 0) */
+const nodeAt = (q) => page.evaluate((k) => Object.values(window.__streetlab.store.project.net.nodes).find((n) => n.pos[0].toFixed(8) + ',' + n.pos[1].toFixed(8) === k)?.id, key(q));
+let K;
 
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -31,9 +33,11 @@ await page.addInitScript((p) => { localStorage.clear(); indexedDB.deleteDatabase
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.editor);
 await page.waitForTimeout(800);
+K = await nodeAt(ll(0, 0));
 
 const px = (x, y) => page.evaluate((q) => { const s = window.__streetlab.map.project(q); const r = document.getElementById('map').getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top }; }, ll(x, y));
 const junction = () => page.evaluate((k) => window.__streetlab.store.project.junctions?.[k] ?? null, K);
+check(!!K, 'Kreuzung hat eine Knoten-ID');
 const label = () => page.evaluate(() => [...document.querySelectorAll('.snap-label')].find((l) => l.style.display === 'block')?.textContent ?? '');
 const drag = async ([x0, y0], [x1, y1], shot) => {
   const a = await px(x0, y0), b = await px(x1, y1);

@@ -27,7 +27,7 @@ const count = await page.evaluate(() => window.__streetlab.store.project.roads.l
 await page.waitForTimeout(4000);
 console.log('Aufbau des ganzen Netzes:', Math.round(await page.evaluate(() => window.__streetlab.lastBuildMs)), 'ms');
 // Leistung beim Bearbeiten: einen Punkt verschieben → nur diese Straße wird neu berechnet
-await page.evaluate(() => { const s = window.__streetlab.store; s.project.roads[5].points[3][1] += 0.00002; s.changed('geometry'); });
+await page.evaluate(() => { const s = window.__streetlab.store; const id = s.project.roads[5].id; s.editCorridor(id, (c) => (c.shape[2][1] += 0.00002), { reason: 'geometry' }); });
 await page.waitForTimeout(1500);
 console.log('Neuberechnung nach Änderung:', Math.round(await page.evaluate(() => window.__streetlab.lastBuildMs)), 'ms');
 console.log('nach Neuladen:', count, 'Straßen', count === 2400 ? 'OK' : 'FEHLER');

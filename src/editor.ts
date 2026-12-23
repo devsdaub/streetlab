@@ -5,21 +5,30 @@ import type { JunctionInfo } from './junction';
 import type { TransitionInfo } from './render';
 import { defaultJunction, leftEdge, presetProfile, sectionProfile, type LngLat, type Road, type Strip } from './model';
 import { localProjection, tangentArc, type Vec } from './geometry';
-import { nodeKey } from './render';
-import { roadOutline } from './brush';
+import { locateOnCorridor, roadOutline } from './brush';
 import type { Store } from './store';
 import {
   addBoundary,
   addCorridor,
   anchorAt,
+  armsAt,
   connectCrossings,
+  corridorPoints,
   corridorsAt,
   detachEnd,
+  insertShapePoint,
   mergeNodes,
   moveNode,
+  moveShapePoint,
+  removeShapePoint,
   resolveAnchor,
+  setJunction,
+  setStripLink,
+  shortenFreeEnd,
   splitCorridor,
+  touchCorridor,
   type Anchor,
+  type Net,
 } from './core/net';
 
 /**
@@ -88,7 +97,9 @@ export class Editor {
   private arc: { pts: LngLat[]; label: string; endDir: Vec } | null = null;
   /** Länge und Fangart am Cursor beim Zeichnen */
   private label: HTMLDivElement;
-  private drag: (NetDrag & { start: { x: number; y: number }; moved: boolean }) | null = null;
+  private drag: (NetDrag & { start: { x: number; y: number }; moved: boolean; merge: string }) | null = null;
+  /** fortlaufende Nummer je Ziehen: ein Rückgängig-Schritt pro Zug */
+  private dragSeq = 0;
   /** ganze Straße verschieben: Ausgangspunkt und ursprüngliche Lage aller bewegten Punkte */
   private roadDrag: {
     cid: string;
@@ -96,15 +107,18 @@ export class Editor {
     start: { x: number; y: number };
     moved: boolean;
     detach: boolean;
+    merge: string;
     /** Ausgangslage der bewegten Stützpunkte und Knoten */
     shape: LngLat[];
     nodes: Map<string, LngLat>;
   } | null = null;
   /** Streifenbreite an einer Kante ziehen */
   private widthDrag: {
-    road: Road;
-    profile: Strip[];
+    cid: string;
+    /** Querschnitts-Ereignis im Straßenzug */
+    event: number;
     k: number;
+    merge: string;
     origin: Vec;
     n: Vec;
     proj: ReturnType<typeof localProjection>;
@@ -229,11 +243,7 @@ export class Editor {
     );
     this.draft = [];
     this.hover = null;
-    if (pts.length >= 2) {
-      this.store.checkpoint();
-      this.selectedId = this.addRoad(pts[0], pts.slice(1, -1), pts[pts.length - 1]);
-      this.store.netChanged('structure');
-    }
+    if (pts.length >= 2) this.selectedId = this.store.edit((net) => this.addRoad(net, pts[0], pts.slice(1, -1), pts[pts.length - 1]), { reason: 'structure' });
     this.setMode('select');
   }
 
@@ -242,8 +252,7 @@ export class Editor {
    * liegen (ausdrücklich, statt Punkte in fremde Straßen einzufügen); Kreuzungen mit anderen
    * Straßen werden als Knoten angelegt.
    */
-  private addRoad(first: LngLat, inner: LngLat[], last: LngLat): string {
-    const net = this.store.project.net;
+  private addRoad(net: Net, first: LngLat, inner: LngLat[], last: LngLat): string {
     const a = resolveAnchor(net, anchorAt(net, first));
     // das Ende erst jetzt suchen — der Anfang kann eine Straße geteilt haben
     const end: Anchor = anchorAt(net, last);
@@ -263,10 +272,9 @@ export class Editor {
     } else this.select(null);
   }
 
-  /** Koordinate eines Knotens aus seinem Schlüssel */
-  nodePoint(key: string): LngLat | null {
-    for (const r of this.store.project.roads) for (const p of r.points) if (nodeKey(p) === key) return p;
-    return null;
+  /** Lage eines Knotens */
+  nodePoint(id: string): LngLat | null {
+    return this.store.project.net.nodes[id]?.pos ?? null;
   }
 
   /** Streifen wählen (Inspektor und Karte bleiben synchron) */
@@ -391,34 +399,15 @@ export class Editor {
   /** Klick in der Verziehung: Streifen davor wählen, dann Streifen danach verbinden */
   private transitionClick(id: string, kind: 'in' | 'out') {
     const key = this.transitionEdit!;
-    const links = (this.store.project.stripLinks ??= {});
-    const k = (x: string) => `${key}|${x}`;
-    const unlink = (x: string) => {
-      const other = links[k(x)];
-      delete links[k(x)];
-      if (other) delete links[k(other)];
-    };
+    const current = this.store.project.stripLinks?.[`${key}|${id}`];
     if (kind === 'in') {
       this.selectedLane = this.selectedLane === id ? null : id;
       return this.refreshLaneOverlay();
     }
-    this.store.checkpoint();
     const a = this.selectedLane;
-    if (a) {
-      const already = links[k(id)] === a;
-      unlink(id);
-      if (!already) {
-        unlink(a);
-        links[k(id)] = a;
-        links[k(a)] = id;
-      }
-    } else {
-      // ohne gewählten Streifen davor: „entsteht neu“ ein- und ausschalten
-      const isNew = links[k(id)] === '';
-      unlink(id);
-      if (!isNew) links[k(id)] = '';
-    }
-    this.store.changed('structure');
+    // mit gewähltem Streifen davor: verbinden bzw. wieder lösen; sonst „entsteht neu“ umschalten
+    const value = a ? (current === a ? undefined : a) : current === '' ? undefined : '';
+    this.store.edit((net) => setStripLink(net, key, id, value), { reason: 'structure' });
   }
 
   /** Klick auf ein Spurende: Zufahrt wählen bzw. Verbindung zur Ausfahrt umschalten */
@@ -442,14 +431,18 @@ export class Editor {
     }
     if (!this.selectedLane || !this.selectedNode) return true;
     const key = this.selectedNode;
+    const lane = this.selectedLane;
     const info = this.getInfo(key);
-    this.store.checkpoint();
-    const junctions = (this.store.project.junctions ??= {});
-    const st = (junctions[key] ??= defaultJunction());
-    const conns = (st.connections ??= {});
-    const current = conns[this.selectedLane] ?? info?.links.filter((l) => l.from === this.selectedLane).map((l) => l.to) ?? [];
-    conns[this.selectedLane] = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
-    this.store.changed('structure');
+    this.store.edit(
+      (net) => {
+        const st = structuredClone(net.nodes[key]?.junction ?? defaultJunction());
+        const conns = (st.connections ??= {});
+        const current = conns[lane] ?? info?.links.filter((l) => l.from === lane).map((l) => l.to) ?? [];
+        conns[lane] = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+        setJunction(net, key, st);
+      },
+      { reason: 'structure' },
+    );
     return true;
   }
 
@@ -462,8 +455,7 @@ export class Editor {
     const net = this.store.project.net;
     let target: NetDrag | null = null;
     if (index < 0) {
-      const id = this.selectedNode && this.store.nodeAt(this.selectedNode);
-      if (id) target = { kind: 'node', id };
+      if (this.selectedNode && net.nodes[this.selectedNode]) target = { kind: 'node', id: this.selectedNode };
     } else if (this.selectedId) {
       const ref = this.store.pointRef(this.selectedId, index);
       const c = net.corridors[this.selectedId];
@@ -472,18 +464,18 @@ export class Editor {
     }
     if (!target) return;
     e.preventDefault();
-    this.store.checkpoint();
+    const merge = `drag:${++this.dragSeq}`;
     // Alt: nur diese Straße vom Knoten lösen und ihr Ende allein bewegen
     if (e.originalEvent.altKey && target.kind === 'node' && this.selectedId && index >= 0 && corridorsAt(net, target.id).length > 1) {
       const c = net.corridors[this.selectedId];
       const end = c.a === target.id ? 'a' : 'b';
-      target = { kind: 'node', id: detachEnd(net, c.id, end, 0.01) };
+      target = { kind: 'node', id: this.store.edit((n) => detachEnd(n, c.id, end, 0.01), { reason: 'structure', merge }) };
     }
-    this.startDrag(target, e.point);
+    this.startDrag(target, e.point, merge);
   }
 
-  private startDrag(target: NetDrag, at: { x: number; y: number }) {
-    this.drag = { ...target, start: { x: at.x, y: at.y }, moved: false };
+  private startDrag(target: NetDrag, at: { x: number; y: number }, merge: string) {
+    this.drag = { ...target, start: { x: at.x, y: at.y }, moved: false, merge };
     const net = this.store.project.net;
     const ids = target.kind === 'node' ? corridorsAt(net, target.id).map((c) => c.id) : [target.cid];
     this.onDragStart(new Set(ids));
@@ -497,13 +489,12 @@ export class Editor {
     const refs = this.store.refs[this.selectedId];
     if (!c || !refs) return;
     e.preventDefault();
-    this.store.checkpoint();
     // Stützpunkte vor der Strecke zählen (Hilfspunkte an Abschnittsgrenzen sind keine)
     const index = f.properties!.index as number;
     const pos = refs.slice(0, index + 1).filter((r) => r.kind === 'shape').length;
-    c.shape.splice(pos, 0, e.lngLat.toArray() as LngLat);
-    this.store.netChanged('geometry', undefined, [c.id]);
-    this.startDrag({ kind: 'shape', cid: c.id, i: pos }, e.point);
+    const merge = `drag:${++this.dragSeq}`;
+    this.store.edit((net) => insertShapePoint(net, c.id, pos, e.lngLat.toArray() as LngLat), { reason: 'geometry', merge });
+    this.startDrag({ kind: 'shape', cid: c.id, i: pos }, e.point, merge);
   }
 
   /** Rechtsklick auf einen Punkt: Stützpunkt entfernen bzw. freies Ende auf den nächsten Punkt kürzen */
@@ -515,15 +506,11 @@ export class Editor {
     const ref = this.store.pointRef(this.selectedId, f.properties!.index as number);
     if (!c || !ref) return;
     e.preventDefault();
-    if (ref.kind === 'shape') {
-      this.store.checkpoint();
-      c.shape.splice(ref.i, 1);
-    } else if ((ref.kind === 'a' || ref.kind === 'b') && c.shape.length && corridorsAt(net, c[ref.kind]).length === 1) {
-      this.store.checkpoint();
-      const q = ref.kind === 'a' ? c.shape.shift()! : c.shape.pop()!;
-      moveNode(net, c[ref.kind], q);
-    } else return;
-    this.store.netChanged('geometry');
+    if (ref.kind === 'shape') this.store.edit((n) => removeShapePoint(n, c.id, ref.i), { reason: 'structure' });
+    else if (ref.kind === 'a' || ref.kind === 'b') {
+      const end = ref.kind;
+      this.store.edit((n) => shortenFreeEnd(n, c.id, end), { reason: 'structure' });
+    }
   }
 
   /** Klick auf die Fläche der gewählten Straße und ziehen: ganze Straße verschieben */
@@ -539,14 +526,14 @@ export class Editor {
     const road = this.store.road(this.selectedId);
     const c = this.store.project.net.corridors[this.selectedId];
     // auch die Kreuzungsflächen an den Knoten der gewählten Straße gehören zum Greifbereich
-    const nodes = new Set(road?.points.map((q) => nodeKey(q)));
+    const nodes = new Set(c ? [c.a, c.b] : []);
     const hit = this.map
       .queryRenderedFeatures(box, { layers: SURFACE_LAYERS })
       .find((f) => f.properties?.roadId === this.selectedId || (f.properties?.node && nodes.has(f.properties.node)));
     if (!hit || !road || !c) return;
     e.preventDefault();
     // erst ab 4 px Bewegung wird verschoben — ein einfacher Klick wählt weiter einen Streifen
-    this.roadDrag = { cid: c.id, origin: e.lngLat.toArray() as LngLat, start: { x: p.x, y: p.y }, moved: false, detach: e.originalEvent.altKey, shape: [], nodes: new Map() };
+    this.roadDrag = { cid: c.id, origin: e.lngLat.toArray() as LngLat, start: { x: p.x, y: p.y }, moved: false, detach: e.originalEvent.altKey, merge: `drag:${++this.dragSeq}`, shape: [], nodes: new Map() };
   }
 
   /** Griff an einer Streifenkante: Breite ändern, die Kante folgt der Maus */
@@ -557,10 +544,10 @@ export class Editor {
     e.preventDefault();
     const h = this.widthHandleFrame(road);
     if (!h) return;
-    this.store.checkpoint();
     const k = f.properties!.k as number;
     const boundary = edgeOffset(h.profile, k);
-    this.widthDrag = { road, profile: h.profile, k, origin: h.p, n: h.n, proj: h.proj, widths: h.profile.map((x) => x.width), boundary };
+    const event = this.store.eventOf(road.id, Math.min(this.selectedSection, road.sections?.length ?? 0));
+    this.widthDrag = { cid: road.id, event, k, merge: `drag:${++this.dragSeq}`, origin: h.p, n: h.n, proj: h.proj, widths: h.profile.map((x) => x.width), boundary };
     this.onDragStart(new Set([road.id]));
   }
 
@@ -595,12 +582,15 @@ export class Editor {
       const rd = this.roadDrag;
       const net = this.store.project.net;
       const c = net.corridors[rd.cid];
+      if (!c) return;
       if (!rd.moved) {
         if (Math.hypot(e.point.x - rd.start.x, e.point.y - rd.start.y) < 4) return;
         rd.moved = true;
-        this.store.checkpoint();
         // Alt: angeschlossene Straßen bleiben, wo sie sind — diese Straße bekommt eigene Enden
-        if (rd.detach) for (const end of ['a', 'b'] as const) if (corridorsAt(net, c[end]).length > 1) detachEnd(net, c.id, end, 0.01);
+        if (rd.detach)
+          this.store.edit((n) => {
+            for (const end of ['a', 'b'] as const) if (corridorsAt(n, c[end]).length > 1) detachEnd(n, c.id, end, 0.01);
+          }, { reason: 'structure', merge: rd.merge });
         rd.shape = c.shape.map((q) => [q[0], q[1]] as LngLat);
         for (const k of [c.a, c.b]) rd.nodes.set(k, [...net.nodes[k].pos] as LngLat);
         this.map.getCanvas().style.cursor = 'grabbing';
@@ -609,24 +599,36 @@ export class Editor {
       }
       const [lng, lat] = e.lngLat.toArray();
       const [dx, dy] = [lng - rd.origin[0], lat - rd.origin[1]];
-      c.shape = rd.shape.map((q) => [q[0] + dx, q[1] + dy] as LngLat);
-      for (const [k, q] of rd.nodes) moveNode(net, k, [q[0] + dx, q[1] + dy]);
-      this.store.netChanged('geometry', undefined, [c.id, ...[c.a, c.b].flatMap((k) => corridorsAt(net, k).map((x) => x.id))]);
+      this.store.edit(
+        (n) => {
+          touchCorridor(n, c.id);
+          c.shape = rd.shape.map((q) => [q[0] + dx, q[1] + dy] as LngLat);
+          for (const [k, q] of rd.nodes) moveNode(n, k, [q[0] + dx, q[1] + dy]);
+        },
+        { reason: 'geometry', merge: rd.merge },
+      );
       return;
     }
     if (this.widthDrag) {
       const w = this.widthDrag;
+      const profile = this.store.project.net.corridors[w.cid]?.cross[w.event]?.profile;
+      if (!profile) return;
       const m = w.proj.fwd(e.lngLat.toArray() as LngLat);
       const o = (m[0] - w.origin[0]) * w.n[0] + (m[1] - w.origin[1]) * w.n[1];
       // Kante folgt der Maus. Wie stark sie sich mit der Breite bewegt, hängt davon ab, ob der
       // Streifen zur Fahrbahn gehört (deren Mitte bleibt auf der Linie) — daher ausrechnen
       const i = Math.max(0, w.k);
-      const trial = (width: number) => edgeOffset(w.profile.map((x, j) => ({ ...x, width: j === i ? width : w.widths[j] })), w.k);
+      const trial = (width: number) => edgeOffset(profile.map((x, j) => ({ ...x, width: j === i ? width : w.widths[j] })), w.k);
       const slope = trial(w.widths[i] + 1) - trial(w.widths[i]) || 1;
-      const width = w.widths[i] + (o - w.boundary) / slope;
-      w.profile[i].width = Math.max(0.3, Math.round(width * 20) / 20);
-      // der Querschnitt ist dasselbe Objekt wie im Netz — nur diese Straße neu ableiten
-      this.store.netChanged('geometry', undefined, [w.road.id]);
+      const width = Math.max(0.3, Math.round((w.widths[i] + (o - w.boundary) / slope) * 20) / 20);
+      if (profile[i].width === width) return;
+      this.store.edit(
+        (net) => {
+          touchCorridor(net, w.cid);
+          net.corridors[w.cid].cross[w.event].profile[i].width = width;
+        },
+        { reason: 'geometry', merge: w.merge },
+      );
       return;
     }
     const noSnap = this.noSnap(e);
@@ -640,12 +642,8 @@ export class Editor {
       // freies Straßenende (nur eine Straße): großzügig einrasten
       const free = d.kind === 'node' && corridorsAt(net, d.id).length === 1;
       const p = noSnap ? (e.lngLat.toArray() as LngLat) : this.snap(e.point, e.lngLat.toArray() as LngLat, skip, free).p;
-      const wasSelected = d.kind === 'node' && this.selectedNode === nodeKey(net.nodes[d.id].pos);
-      if (d.kind === 'node') moveNode(net, d.id, p);
-      else net.corridors[d.cid].shape[d.i] = [p[0], p[1]];
-      if (wasSelected && d.kind === 'node') this.selectedNode = nodeKey(p);
-      // nur die betroffenen Straßenzüge neu ableiten — große Netze bleiben flüssig
-      this.store.netChanged('geometry', undefined, d.kind === 'node' ? corridorsAt(net, d.id).map((c) => c.id) : [d.cid]);
+      // nur die betroffenen Straßenzüge werden neu abgeleitet — große Netze bleiben flüssig
+      this.store.edit((n) => (d.kind === 'node' ? moveNode(n, d.id, p) : moveShapePoint(n, d.cid, d.i, p)), { reason: 'geometry', merge: d.merge });
       return;
     }
     if (this.mode === 'curve') {
@@ -684,14 +682,14 @@ export class Editor {
       this.onDragEnd();
       this.suppressClickUntil = performance.now() + 100;
       // Verschieben ändert die Verknüpfung nicht (hin und zurück ergibt wieder denselben Stand)
-      this.store.changed('structure');
+      this.onChange();
       return;
     }
     if (this.widthDrag) {
       this.widthDrag = null;
       this.onDragEnd();
       this.suppressClickUntil = performance.now() + 100;
-      this.store.changed('structure');
+      this.onChange();
       return;
     }
     if (!this.drag) return;
@@ -702,15 +700,20 @@ export class Editor {
     this.suppressClickUntil = performance.now() + 100;
     // Knoten auf einen anderen Knoten oder eine Straße gezogen: ausdrücklich verbinden
     // (nur einrasten — neue Kreuzungen entstehen beim Ziehen nicht)
-    if (d.kind === 'node') {
-      const net = this.store.project.net;
-      const own = new Set(corridorsAt(net, d.id).map((c) => c.id));
-      const there = anchorAt(net, net.nodes[d.id].pos, 0.05, d.id, own);
-      if ('node' in there) mergeNodes(net, there.node, d.id);
-      else if ('corridor' in there) mergeNodes(net, splitCorridor(net, there.corridor, there.at), d.id);
-      if (!('pos' in there) && this.selectedNode) this.selectedNode = null;
+    if (d.kind === 'node' && this.store.project.net.nodes[d.id]) {
+      const merged = this.store.edit(
+        (net) => {
+          const own = new Set(corridorsAt(net, d.id).map((c) => c.id));
+          const there = anchorAt(net, net.nodes[d.id].pos, 0.05, d.id, own);
+          if ('node' in there) mergeNodes(net, there.node, d.id);
+          else if ('corridor' in there) mergeNodes(net, splitCorridor(net, there.corridor, there.at), d.id);
+          return !('pos' in there);
+        },
+        { reason: 'structure', merge: d.merge },
+      );
+      if (merged && this.selectedNode === d.id) this.selectedNode = null;
     }
-    this.store.netChanged('structure');
+    this.onChange();
   }
 
   /** Punkte der abgeleiteten Straßen, die gerade gezogen werden (für das Einrasten übergehen) */
@@ -719,14 +722,16 @@ export class Editor {
     if (!d) return [];
     const net = this.store.project.net;
     const out: Member[] = [];
-    for (const r of this.store.project.roads) {
-      const refs = this.store.refs[r.id] ?? [];
-      const c = net.corridors[r.id];
-      refs.forEach((ref, index) => {
+    const ids = d.kind === 'node' ? corridorsAt(net, d.id).map((c) => c.id) : [d.cid];
+    for (const id of ids) {
+      const r = this.store.road(id);
+      const c = net.corridors[id];
+      if (!r || !c) continue;
+      (this.store.refs[id] ?? []).forEach((ref, index) => {
         const hit =
           d.kind === 'node'
             ? (ref.kind === 'a' && c.a === d.id) || (ref.kind === 'b' && c.b === d.id)
-            : r.id === d.cid && ref.kind === 'shape' && ref.i === d.i;
+            : ref.kind === 'shape' && ref.i === d.i;
         if (hit) out.push({ road: r, index });
       });
     }
@@ -759,38 +764,43 @@ export class Editor {
   /** Teilt die gewählte Straße an der angeklickten Stelle in einen neuen Abschnitt. */
   private splitAt(e: MapMouseEvent) {
     const road = this.store.road(this.selectedId);
-    if (!road) return this.setMode('select');
-    const px = e.point;
-    let best = { d: 25, i: -1, t: 0 };
-    for (let i = 0; i < road.points.length - 1; i++) {
-      const pa = this.map.project(road.points[i]), pb = this.map.project(road.points[i + 1]);
-      const dx = pb.x - pa.x, dy = pb.y - pa.y;
-      const l2 = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((px.x - pa.x) * dx + (px.y - pa.y) * dy) / l2));
-      const d = Math.hypot(pa.x + t * dx - px.x, pa.y + t * dy - px.y);
-      if (d < best.d) best = { d, i, t };
-    }
-    if (best.i < 0) return;
-    const [a, b] = [road.points[best.i], road.points[best.i + 1]];
     const net = this.store.project.net;
-    const c = net.corridors[road.id];
-    const there = anchorAt(net, [a[0] + (b[0] - a[0]) * best.t, a[1] + (b[1] - a[1]) * best.t], 0.05, undefined, new Set(Object.keys(net.corridors).filter((id) => id !== road.id)));
-    if (!c || !('corridor' in there)) return this.setMode('select');
-    this.store.checkpoint();
+    const c = road && net.corridors[road.id];
+    if (!road || !c) return this.setMode('select');
+    const { at, d } = locateOnCorridor(net, c.id, e.lngLat.toArray() as LngLat);
+    const mpp = this.mpp(e.lngLat.toArray() as LngLat);
+    if (d > Math.max(25, this.halfWidthPx(road, e.lngLat.toArray() as LngLat)) * mpp) return;
+    if (at <= 1e-4 || at >= 1 - 1e-4) return this.setMode('select');
     // Abschnittsgrenze an der Lage — es werden keine Stützpunkte eingefügt
-    this.selectedSection = addBoundary(net, c.id, there.at);
+    const k = this.store.edit((n) => addBoundary(n, c.id, at), { reason: 'structure' });
+    this.selectedSection = this.store.sectionOf(c.id, k);
     this.mode = 'select';
     this.map.getCanvas().style.cursor = '';
-    this.store.netChanged('structure');
     this.refreshOverlays();
     this.onChange();
+  }
+
+  /** Meter je Pixel an der Stelle */
+  private mpp(at: LngLat) {
+    return (40075016.686 * Math.cos((at[1] * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
   }
 
   /** Halbe Straßenbreite in Pixeln — so weit „zieht“ eine Straße an */
   private halfWidthPx(road: Road, at: LngLat) {
     const half = road.profile.reduce((s, x) => s + x.width, 0) / 2;
-    const mpp = (40075016.686 * Math.cos((at[1] * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
-    return half / mpp;
+    return half / this.mpp(at);
+  }
+
+  /** Straßen in der Nähe einer Bildschirmstelle (Raster statt aller Straßen) */
+  private roadsNear(px: { x: number; y: number }, radiusPx: number): Road[] {
+    const at = this.map.unproject([px.x, px.y]).toArray() as LngLat;
+    const out: Road[] = [];
+    // bis zur halben Breite breiter Straßen
+    for (const id of this.store.index.near(at, radiusPx * this.mpp(at) + 25).corridors) {
+      const r = this.store.road(id);
+      if (r) out.push(r);
+    }
+    return out;
   }
 
   /**
@@ -805,7 +815,7 @@ export class Editor {
    */
   private snap(px: { x: number; y: number }, fallback: LngLat, skip: Member[] = [], generous = true): { p: LngLat; snapped: boolean; kind?: 'point' | 'line' } {
     const skipped = (r: Road, i: number) => skip.some((s) => s.road === r && s.index === i);
-    const roads = this.store.project.roads;
+    const roads = this.roadsNear(px, SNAP_PX + 6);
     let best: LngLat | null = null;
     let bestD = Infinity;
     const consider = (p: LngLat, radius: number) => {
@@ -890,7 +900,8 @@ export class Editor {
       }
     }
     // Straßen in Cursornähe: parallel bzw. rechtwinklig dazu
-    for (const road of this.store.project.roads) {
+    const close = this.roadsNear(px, 70);
+    for (const road of close) {
       for (let i = 0; i < road.points.length - 1; i++) {
         const [a, b] = [this.map.project(road.points[i]), this.map.project(road.points[i + 1])];
         const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
@@ -922,7 +933,7 @@ export class Editor {
     });
     // Schnitt des Strahls mit einer Straße nahe dem Cursor → exakt auf deren Mittellinie
     let cross: { p: LngLat; dist: number; along: number } | null = null;
-    for (const road of this.store.project.roads) {
+    for (const road of close) {
       for (let i = 0; i < road.points.length - 1; i++) {
         const [a, b] = [this.map.project(road.points[i]), this.map.project(road.points[i + 1])];
         const ex = b.x - a.x, ey = b.y - a.y;
@@ -978,17 +989,15 @@ export class Editor {
 
   /** Richtung aus einem Straßenende heraus (nur wenn genau eine Straße dort endet) */
   private endDirAt(p: LngLat): Vec | null {
-    const key = nodeKey(p);
-    const ends: [LngLat, LngLat][] = [];
-    for (const r of this.store.project.roads) {
-      const n = r.points.length;
-      if (n < 2) continue;
-      if (nodeKey(r.points[0]) === key) ends.push([r.points[1], r.points[0]]);
-      else if (nodeKey(r.points[n - 1]) === key) ends.push([r.points[n - 2], r.points[n - 1]]);
-    }
-    if (ends.length !== 1) return null;
+    const net = this.store.project.net;
+    const there = anchorAt(net, p, 0.01);
+    if (!('node' in there)) return null;
+    const arms = armsAt(net, there.node);
+    if (arms.length !== 1) return null;
+    const pts = corridorPoints(net, arms[0].c);
+    const end: [LngLat, LngLat] = arms[0].end === 'a' ? [pts[1], pts[0]] : [pts[pts.length - 2], pts[pts.length - 1]];
     const proj = localProjection(p);
-    const [a, b] = ends[0].map(proj.fwd);
+    const [a, b] = end.map(proj.fwd);
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
     return l > 0.01 ? [(b[0] - a[0]) / l, (b[1] - a[1]) / l] : null;
   }
@@ -1006,9 +1015,7 @@ export class Editor {
     } else {
       const arc = this.curveArc(p);
       if (!arc) return;
-      this.store.checkpoint();
-      this.addRoad(arc.pts[0], arc.pts.slice(1, -1), arc.pts[arc.pts.length - 1]);
-      this.store.netChanged('structure');
+      this.store.edit((net) => this.addRoad(net, arc.pts[0], arc.pts.slice(1, -1), arc.pts[arc.pts.length - 1]), { reason: 'structure' });
       // tangential weiterbauen
       this.curve = { start: p, dir: arc.endDir };
     }
@@ -1053,12 +1060,14 @@ export class Editor {
 
   /** Straßenstück, auf dem ein Punkt liegt (Stützpunkt oder auf einer Strecke) */
   private roadAt(p: LngLat): { road: Road; i: number; t: number } | null {
-    const key = nodeKey(p);
-    for (const road of this.store.project.roads) {
+    const same = (q: LngLat) => Math.abs(q[0] - p[0]) < 1e-8 && Math.abs(q[1] - p[1]) < 1e-8;
+    for (const id of this.store.index.near(p, 1).corridors) {
+      const road = this.store.road(id);
+      if (!road) continue;
       const n = road.points.length;
       for (let i = 0; i < n - 1; i++) {
-        if (nodeKey(road.points[i]) === key) return { road, i, t: 0 };
-        if (nodeKey(road.points[i + 1]) === key) return { road, i, t: 1 };
+        if (same(road.points[i])) return { road, i, t: 0 };
+        if (same(road.points[i + 1])) return { road, i, t: 1 };
         const [a, b] = [road.points[i], road.points[i + 1]];
         const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
         if (l2 < 1e-18) continue;

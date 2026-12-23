@@ -4,7 +4,8 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/osm.ts src/render.ts src/network.ts src/sim.ts --bundle --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/osm.ts src/render.ts src/network.ts src/sim.ts src/core/legacy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+const { legacyView } = await import('./.build/core/legacy.js');
 const { osmToRoads, profileFromTags } = await import('./.build/osm.js');
 const { checkRender, checkSim, checkQuality } = await import('./checks.mjs');
 
@@ -40,8 +41,10 @@ const withTrees = res.roads.filter((r) => r.profile.some((s) => s.planting === '
 const withPark = res.roads.filter((r) => r.profile.some((s) => s.type === 'parking')).length;
 console.log(`  davon mit Baumreihe ${withTrees}, mit Parken ${withPark}`);
 
-const project = { version: 1, name: 'OSM-Import', view: { center: [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2], zoom: 17 }, roads: res.roads, junctions: res.junctions };
-writeFileSync('scripts/.build/osm-project.json', JSON.stringify(project));
+const legacy = { version: 1, name: 'OSM-Import', view: { center: [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2], zoom: 17 }, roads: res.roads, junctions: res.junctions };
+writeFileSync('scripts/.build/osm-project.json', JSON.stringify(legacy));
+// wie in der App: Import → Netz → Sicht mit Knoten-IDs
+const project = { ...legacy, ...legacyView(legacy) };
 const r = checkRender(project);
 const errs = [...r.errs, ...checkQuality(project, r.built, true), ...(process.env.NOSIM ? [] : checkSim(project, r.built, 3000))];
 const tally = new Map();

@@ -167,11 +167,7 @@ export class OsmImporter {
       if (!res.roads.length) return this.showDialog(h('div', { class: 'me-sub', 'data-status': 'empty' }, 'In diesem Bereich gibt es keine Straßen.'));
       this.step({ label: 'Darstellung wird aufgebaut …', value: 0.95 });
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-      this.store.checkpoint();
-      const p = this.store.project;
-      p.roads.push(...res.roads);
-      p.junctions = { ...(p.junctions ?? {}), ...res.junctions };
-      this.store.changed('structure');
+      this.store.addImported(res.roads, res.junctions);
       this.editor.setMode('select');
       const s = res.stats;
       this.dock.show(

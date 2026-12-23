@@ -5,7 +5,8 @@
  */
 import type { LngLatLike } from 'maplibre-gl';
 import type { Editor } from './editor';
-import { CONTROL_LABELS, KIND_LABELS, controlOf, defaultJunction, type Control, type JunctionKind, type JunctionSettings, type Road, type Strip } from './model';
+import { CONTROL_LABELS, KIND_LABELS, controlOf, defaultJunction, type Control, type JunctionKind, type JunctionSettings, type Strip } from './model';
+import { setJunction, setStripLink, setTransition, type Corridor } from './core/net';
 import type { Built } from './render';
 import type { Store } from './store';
 import { stripDetails, stripLabel } from './stripeditor';
@@ -16,9 +17,9 @@ type Target =
   | { kind: 'transition'; key: string; at: LngLatLike }
   | { kind: 'node'; key: string; at: LngLatLike };
 
-/** Streifen per ID in einer Straße finden (alle Abschnitte) */
-function findStrip(road: Road, id: string): { profile: Strip[]; index: number } | null {
-  for (const profile of [road.profile, ...(road.sections ?? []).map((s) => s.profile)]) {
+/** Streifen per ID in einem Straßenzug finden (alle Querschnitte) — liefert die Netz-Objekte */
+function findStrip(c: Corridor, id: string): { profile: Strip[]; index: number } | null {
+  for (const { profile } of c.cross) {
     const index = profile.findIndex((s) => s.id === id);
     if (index >= 0) return { profile, index };
   }
@@ -61,11 +62,10 @@ export class MapEditor {
     this.dock.replaceChildren();
   }
 
-  private change = (fn: () => void) => {
-    this.store.checkpoint();
-    fn();
-    this.store.changed('structure');
-  };
+  /** Einstellungen eines Knotens ändern (ein Rückgängig-Schritt) */
+  private setJunction(key: string, st: JunctionSettings) {
+    this.store.edit((net) => setJunction(net, key, st), { reason: 'structure' });
+  }
 
   private render() {
     const t = this.target;
@@ -79,17 +79,17 @@ export class MapEditor {
   }
 
   private stripView(t: Extract<Target, { kind: 'strip' }>) {
-    const road = this.store.road(t.roadId);
-    const found = road && findStrip(road, t.stripId);
-    if (!road || !found) return null;
+    const c = this.store.project.net.corridors[t.roadId];
+    const found = c && findStrip(c, t.stripId);
+    if (!c || !found) return null;
     return h(
       'div',
       { class: 'me' },
-      h('div', { class: 'me-head' }, h('span', { class: 'kicker' }, road.name), h('span', {}, stripLabel(found.profile[found.index]))),
+      h('div', { class: 'me-head' }, h('span', { class: 'kicker' }, c.name), h('span', {}, stripLabel(found.profile[found.index]))),
       stripDetails({
         profile: found.profile,
         index: found.index,
-        change: this.change,
+        change: (fn) => this.store.editCorridor(c.id, fn, { reason: 'structure' }),
         compact: true,
         selectStrip: (id) => {
           if (!id) return this.close();
@@ -103,35 +103,11 @@ export class MapEditor {
   private transitionView(key: string) {
     const t = this.getBuilt().transitions?.get(key);
     if (!t) return null;
-    const links = (this.store.project.stripLinks ??= {});
+    const links = this.store.project.stripLinks ?? {};
     const k = (id: string) => `${key}|${id}`;
-    const unlink = (id: string) => {
-      const other = links[k(id)];
-      delete links[k(id)];
-      if (other) delete links[k(other)];
-    };
     const setLink = (bId: string, value: string) =>
-      this.change(() => {
-        unlink(bId);
-        if (value === 'auto') return;
-        if (value === 'new') links[k(bId)] = '';
-        else {
-          unlink(value);
-          links[k(bId)] = value;
-          links[k(value)] = bId;
-        }
-      });
-    const setLength = (v: number | undefined) =>
-      this.change(() => {
-        if (key.startsWith('sec:')) {
-          const [, roadId, idx] = key.split(':');
-          const sec = this.store.road(roadId)?.sections?.find((x) => x.index === +idx);
-          if (sec) sec.transition = v;
-        } else {
-          const j = (this.store.project.junctions ??= {});
-          j[key] = { ...defaultJunction(), ...j[key], transition: v };
-        }
-      });
+      this.store.edit((net) => setStripLink(net, key, bId, value === 'auto' ? undefined : value === 'new' ? '' : value), { reason: 'structure' });
+    const setLength = (v: number | undefined) => this.store.edit((net) => setTransition(net, key, v), { reason: 'structure' });
     const partnerOf = (bId: string) => t.pairs.find((p) => p.b === bId)?.a;
     const ending = t.A.filter((a) => !t.pairs.some((p) => p.a === a.id && p.b));
     return h(
@@ -183,9 +159,9 @@ export class MapEditor {
   }
 
   private nodeView(key: string) {
-    const j = (this.store.project.junctions ??= {});
-    const st: JunctionSettings = { ...defaultJunction(), ...j[key] };
-    const set = (patch: Partial<JunctionSettings>) => this.change(() => (j[key] = { ...st, ...patch }));
+    if (!this.store.project.net.nodes[key]) return null;
+    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key].junction) };
+    const set = (patch: Partial<JunctionSettings>) => this.setJunction(key, { ...st, ...patch });
     return h(
       'div',
       { class: 'me' },

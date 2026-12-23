@@ -144,7 +144,7 @@ export function checkQuality(p, built, strict = false) {
   const { segments } = networkGraph(p.roads);
   const degree = new Map();
   for (const s of segments) for (const k of [s.start, s.end]) degree.set(k, (degree.get(k) ?? 0) + 1);
-  const isJunction = (k) => !k.startsWith('end:') && !k.startsWith('sec:') && (degree.get(k) ?? 0) >= 3;
+  const isJunction = (k) => !k.startsWith('end:') && !k.startsWith('sec:') && !k.startsWith('ev:') && (degree.get(k) ?? 0) >= 3;
   // offenes Straßenende dicht neben einer anderen Straße: Lücke im Netz (sollte verbunden sein)
   {
     const toM = (o) => { const k = Math.cos((o[1] * Math.PI) / 180); return (q) => [(q[0] - o[0]) * 111320 * k, (q[1] - o[1]) * 111320]; };
