@@ -269,7 +269,7 @@ export class OsmImporter {
       if (this.job !== job) return;
       job.state.set(tk(t), 'load');
       this.update();
-      const key = `${QUERY_VERSION}|${grid.dLat.toFixed(9)}|${tk(t)}`;
+      const key = `${QUERY_VERSION}|${grid.dLon.toFixed(9)}|${grid.dLat.toFixed(9)}|${tk(t)}`;
       let text = await cachedTile(key);
       if (!text) {
         job.fetching = true;

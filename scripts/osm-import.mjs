@@ -21,14 +21,20 @@ let queries = 0;
 let delay = 1200;
 /** so viele der nächsten Abfragen mit 429 beantworten */
 let busy = 0;
+/** eine Kachel (die erste angefragte) scheitert dauerhaft mit 504 */
+let failing = false, failKey = null;
 await page.route(/overpass/, async (route) => {
   queries++;
   if (busy > 0) {
     busy--;
     return route.fulfill({ status: 429, headers: { 'Retry-After': '1' }, body: 'rate limited' }).catch(() => {});
   }
-  await new Promise((r) => setTimeout(r, delay));
   const box = boxOfQuery(route.request().postData());
+  if (failing) {
+    failKey ??= JSON.stringify(box);
+    if (failKey === JSON.stringify(box)) return route.fulfill({ status: 504, body: 'timeout' }).catch(() => {});
+  }
+  await new Promise((r) => setTimeout(r, delay));
   route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(box ? overpass(idx, box) : { elements: [] }) }).catch(() => {});
 });
 const p = { version: 1, name: 'Import-Test', roads: [], basemap: 'none', view: { center: [9.1705, 48.7795], zoom: 17 } };
@@ -203,6 +209,26 @@ await page.waitForFunction(() => /ausgelastet/.test(document.querySelector('[dat
 );
 await page.waitForSelector('[data-dialog="osm-done"]', { timeout: 60000 });
 check((await roads()) === n && queries === tilesUsed + 1, `nach der Wartezeit vollständig (${await roads()} Straßen, ${queries} Abfragen)`);
+
+// eine Kachel scheitert dauerhaft: der Rest kommt, Hinweis, „Erneut versuchen“ ergänzt sie
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(300);
+await page.evaluate(() => ((window.__streetlab.fastOverpass = true), indexedDB.deleteDatabase('streetlab-osm')));
+failing = true;
+delay = 100;
+await page.keyboard.press('b');
+await lasso(140);
+await page.click('[data-action="osm-run"]');
+await page.waitForSelector('[data-dialog="osm-done"][data-status="partial"]', { timeout: 60000 });
+const partial = await roads();
+const msg = await page.$eval('[data-dialog="osm-done"] [data-status="error"]', (x) => x.textContent).catch(() => '');
+check(partial < n && /nicht geladen/.test(msg), `fehlgeschlagene Kachel: ${partial} von ${n} Straßen, Hinweis „${msg.slice(0, 40)}…“`);
+check((await duplicates()) === 0 && (await netOk()), 'Teilergebnis ohne Dubletten, Netz in Ordnung');
+failing = false;
+await page.click('[data-action="osm-retry"]');
+await page.waitForSelector('[data-dialog="osm-done"][data-status="done"]', { timeout: 60000 });
+check((await roads()) === n && (await duplicates()) === 0, `„Erneut versuchen“ ergänzt: ${await roads()} Straßen`);
+await page.evaluate(() => (window.__streetlab.fastOverpass = false));
 
 // Esc bricht das Werkzeug ab und entfernt das Lasso
 await page.keyboard.press('b');

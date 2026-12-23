@@ -160,6 +160,18 @@ for (const [file, [w, s, e, n]] of onlyBench ? [] : areas) {
     check(!dc.onlyA.length && !dc.onlyB.length, `danach ganz importiert: gleiches Netz wie am Stück${dc.onlyA.length + dc.onlyB.length ? ` (${dc.onlyA.length} fehlen, ${dc.onlyB.length} anders)` : ''}`);
   }
 
+  // eine Kachel scheitert (fehlt bis zum Schluss), später erneut versucht
+  {
+    const net = emptyNet();
+    const lost = tiles[0];
+    importTiles(net, tiles.filter((t) => t !== lost));
+    const part = Object.keys(net.corridors).length;
+    check(!checkNet(net).length && part < ref.corridors.length, `Kachel fehlt: ${part} Straßenzüge, Netz in Ordnung`);
+    importTiles(net, tiles);
+    const dc = diff(ref.corridors, canon(net).corridors);
+    check(!dc.onlyA.length && !dc.onlyB.length, `erneut versucht: gleiches Netz wie am Stück${dc.onlyA.length + dc.onlyB.length ? ` (${dc.onlyA.length} fehlen, ${dc.onlyB.length} anders)` : ''}`);
+  }
+
   // Regelverstöße: Kacheln gegen am Stück (beide übers Netz)
   const vt = violations(first.net), vw = violations(whole), vl = violations(legacy);
   check(vt.length <= vw.length && vt.length <= vl.length, `Regelverstöße Kacheln ${vt.length}, am Stück mit Raster ${vw.length}, am Stück ohne Raster ${vl.length}`);

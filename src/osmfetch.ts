@@ -7,6 +7,8 @@ const GAP = 1000;
 const MAX_TRIES = 6;
 
 let nextAt = 0;
+/** Wartezeiten verkürzt (nur Bedientests) */
+const scale = () => ((globalThis as { __streetlab?: { fastOverpass?: boolean } }).__streetlab?.fastOverpass ? 0.02 : 1);
 /** zuletzt funktionierender Server */
 let preferred = 0;
 
@@ -35,7 +37,7 @@ export async function fetchOverpass(bbox: BBox, signal?: AbortSignal, onStatus?:
     let retryIn = 0;
     try {
       const res = await fetch(SERVERS[server], { method: 'POST', body: new URLSearchParams({ data: overpassQuery(bbox) }), signal });
-      nextAt = Date.now() + GAP;
+      nextAt = Date.now() + GAP * scale();
       if (res.ok) {
         const text = await res.text();
         // abgebrochene Abfrage: Status 200 mit Hinweis
@@ -58,13 +60,13 @@ export async function fetchOverpass(bbox: BBox, signal?: AbortSignal, onStatus?:
       last = new Error(`${host}: HTTP ${res.status}`);
     } catch (e) {
       if (signal?.aborted) throw e;
-      nextAt = Date.now() + GAP;
+      nextAt = Date.now() + GAP * scale();
       last = e;
       server = (server + 1) % SERVERS.length;
       retryIn = 2000 * (attempt + 1);
       onStatus?.({ note: `${host} nicht erreichbar, versuche ${hostOf(server)}` });
     }
-    await sleep(retryIn, signal);
+    await sleep(retryIn * scale(), signal);
   }
   throw last;
 }

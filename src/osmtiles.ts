@@ -89,9 +89,10 @@ export class TileAssembler {
     return this.run(win, this.covered(win));
   }
 
-  /** Zum Schluss: alles am Stück, der Rest */
+  /** Zum Schluss: alles am Stück, der Rest (nicht an fehlenden Kacheln) */
   finish(): OsmImport {
-    return this.run([...this.loaded].map((k) => k.split(',').map(Number) as TileId), () => true);
+    const all = [...this.loaded].map((k) => k.split(',').map(Number) as TileId);
+    return this.run(all, this.covered(all));
   }
 
   get loadedCount() {
