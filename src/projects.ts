@@ -61,6 +61,16 @@ function download(store: Store) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/** unlesbaren Stand unverändert herunterladen (zum Retten oder Weitergeben) */
+async function downloadRaw(store: Store) {
+  const raw = await store.brokenRaw();
+  if (raw === null) return alert('Es ist kein gespeicherter Stand vorhanden.');
+  const blob = new Blob([raw], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `${store.fileBase()}-unlesbar.json` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** Gruppe „Projekte“ für die Seitenleiste */
 export function projectsGroup(store: Store, _map: MapLibre, editor: Editor): HTMLElement {
   watch(store);
@@ -165,8 +175,9 @@ export function mountSaveBanner(store: Store, parent: HTMLElement = document.bod
     el.style.display = bad ? 'block' : 'none';
     if (!bad) return;
     el.dataset.state = store.readonly ? 'readonly' : store.saveState === 'error' ? 'error' : 'permission';
+    const reason = store.readonlyReason ?? '';
     const text = store.readonly
-      ? `${store.readonlyReason} Der gespeicherte Stand bleibt unverändert; Änderungen hier werden nicht gespeichert.`
+      ? `${reason}${/[.!?]$/.test(reason) ? '' : '.'} Der gespeicherte Stand bleibt unverändert; Änderungen hier werden nicht gespeichert.`
       : store.saveState === 'error'
         ? `Speichern fehlgeschlagen: ${store.saveError ?? 'unbekannter Fehler'}`
         : `Die Projektdatei „${store.file?.name}“ braucht nach dem Neuladen wieder Schreibzugriff.`;
@@ -175,6 +186,7 @@ export function mountSaveBanner(store: Store, parent: HTMLElement = document.bod
     el.replaceChildren(
       ...[
       h('span', {}, text),
+      store.brokenId ? act('Gespeicherten Stand sichern', () => downloadRaw(store)) : null,
       store.readonly || store.saveState === 'error' ? act('Herunterladen', () => download(store)) : null,
       store.readonly && store.canManage ? act('Neues Projekt', () => store.newProject()) : null,
       store.saveState === 'error' ? act('Erneut versuchen', () => store.flush()) : null,

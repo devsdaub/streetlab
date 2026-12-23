@@ -5,6 +5,7 @@ import {
   attachLookup,
   beginChange,
   checkChange,
+  checkNet,
   deriveNode,
   deriveRoad,
   endChange,
@@ -57,6 +58,8 @@ export interface FileLink {
 const DEV = !!(import.meta as any).env?.DEV;
 const UNDO_LIMIT = 200;
 const SAVE_DELAY = 400;
+/** Notkopie beim Verlassen der Seite (localStorage) */
+const PENDING_KEY = 'streetlab.pending';
 
 /**
  * Projekt mit dem Straßennetz (`project.net`) als einziger Wahrheit. Straßen, Knoteneinstellungen
@@ -79,6 +82,8 @@ export class Store {
   saveError: string | null = null;
   /** gesetzt, wenn der gespeicherte Stand nicht lesbar war — dann wird nie gespeichert */
   readonlyReason: string | null = null;
+  /** Projekt, dessen gespeicherter Stand nicht lesbar war (zum Sichern der Rohdaten) */
+  brokenId: string | null = null;
   /** Hinweise beim Laden (Umrechnung, Reparaturen) */
   loadNotes: string[] = [];
   projectId: string | null = null;
@@ -166,6 +171,20 @@ export class Store {
           problem = `Das frühere Projekt ließ sich nicht lesen: ${(e as Error).message}`;
         }
       }
+      // Notkopie vom letzten Verlassen der Seite (Speichern war nicht mehr fertig geworden)
+      if (!problem) {
+        try {
+          const raw = localStorage.getItem(PENDING_KEY);
+          const p = raw ? (JSON.parse(raw) as { id: string; json: string }) : null;
+          if (p && lib.meta(p.id)) {
+            const m = migrate(p.json);
+            await lib.writeDoc(p.id, serialize(m.doc), m.doc.name);
+          }
+          if (raw) localStorage.removeItem(PENDING_KEY);
+        } catch (e) {
+          console.error('Notkopie nicht übernommen', e);
+        }
+      }
       if (!problem && lib.current) {
         try {
           const raw = await lib.readDoc(lib.current);
@@ -184,6 +203,7 @@ export class Store {
     store.loadNotes = notes;
     if (problem) {
       store.readonlyReason = problem;
+      store.brokenId = lib?.current ?? null;
       store.saveState = 'readonly';
       console.error(problem);
     } else if (lib && !id) {
@@ -198,12 +218,28 @@ export class Store {
     return store;
   }
 
-  /** beim Verlassen oder Verstecken der Seite sofort speichern */
+  /**
+   * Beim Verlassen oder Verstecken der Seite sofort speichern. Ein laufendes Speichern in
+   * IndexedDB bricht der Browser beim Schließen ab — daher zusätzlich eine Notkopie im
+   * (synchronen) localStorage, die beim nächsten Start übernommen wird.
+   */
   private watchPage() {
     if (typeof window === 'undefined') return;
-    const now = () => void this.flush();
+    const now = () => {
+      this.emergencyCopy();
+      void this.flush();
+    };
     window.addEventListener('pagehide', now);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now());
+  }
+
+  private emergencyCopy() {
+    if (!this.lib || this.readonly || !this.projectId || this.savedRev === this.rev) return;
+    try {
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ id: this.projectId, json: serialize(this.doc()) }));
+    } catch {
+      /* zu groß für localStorage: bleibt beim Speichern in IndexedDB */
+    }
   }
 
   private setDoc(doc: ProjectDoc) {
@@ -515,6 +551,10 @@ export class Store {
       }
       this.refresh(ids, nodes);
     } else this.rebuildAll();
+    if (DEV) {
+      const errs = checkNet(this.project.net);
+      if (errs.length) console.error('Netz-Invarianten verletzt:', errs);
+    }
     this.scheduleSave();
     this.emit(reason, source);
   }
@@ -558,6 +598,7 @@ export class Store {
         await this.writeFile(json);
         this.savedRev = rev;
         this.saveError = null;
+        if (this.rev === rev) this.clearEmergency();
         this.setSaveState(this.rev === rev ? 'saved' : 'dirty');
       } catch (e) {
         this.saveError = (e as Error)?.message ?? String(e);
@@ -568,6 +609,14 @@ export class Store {
     await this.saving;
     this.saving = null;
     if (this.saveState === 'dirty') this.saveTimer = setTimeout(() => void this.flush(), SAVE_DELAY);
+  }
+
+  private clearEmergency() {
+    try {
+      if (localStorage.getItem(PENDING_KEY)) localStorage.removeItem(PENDING_KEY);
+    } catch {
+      /* kein localStorage */
+    }
   }
 
   // ---- Projekte --------------------------------------------------------------------
@@ -583,6 +632,7 @@ export class Store {
   private async switchTo(id: string, doc: ProjectDoc, notes: string[] = []) {
     this.projectId = id;
     this.readonlyReason = null;
+    this.brokenId = null;
     this.saveError = null;
     this.undoStack = [];
     this.redoStack = [];
@@ -610,6 +660,7 @@ export class Store {
     } catch (e) {
       await this.switchTo(id, emptyDoc(this.lib.meta(id)?.name));
       this.readonlyReason = `Das Projekt „${this.lib.meta(id)?.name ?? id}“ ließ sich nicht lesen: ${(e as Error).message}`;
+      this.brokenId = id;
       this.setSaveState('readonly');
       this.emit('load', 'project');
     }
@@ -659,6 +710,13 @@ export class Store {
     }
     await this.newProject(m.doc.name, m.doc);
     this.loadNotes = m.warnings;
+  }
+
+  /** Rohinhalt eines unlesbaren Projekts (zum Sichern, unverändert) */
+  async brokenRaw(): Promise<string | null> {
+    if (!this.lib || !this.brokenId) return null;
+    const raw = await this.lib.readDoc(this.brokenId);
+    return raw === undefined ? null : typeof raw === 'string' ? raw : JSON.stringify(raw);
   }
 
   /** Inhalt für „Speichern unter“ (Download) */

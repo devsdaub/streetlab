@@ -13,6 +13,7 @@ import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './ren
 import type { Feature } from 'geojson';
 import { Store } from './store';
 import { mountSaveBanner } from './projects';
+import * as netOps from './core/net';
 
 const store = await Store.load();
 const map = createMap(document.getElementById('map')!, store.project.view, (store.project.basemap as Basemap) ?? 'sat');
@@ -28,7 +29,8 @@ watchBasemapErrors(map, (id) => {
   basemapNotice();
 });
 
-if (import.meta.env.DEV) (window as any).__streetlab = { map, store };
+// Tests und Konsole: Store, Karte und die Netz-Operationen
+if (import.meta.env.DEV) (window as any).__streetlab = { map, store, net: netOps };
 mountSaveBanner(store);
 
 map.on('load', () => {
