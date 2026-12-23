@@ -1,7 +1,14 @@
 // Bedien-Test: Straßen über die UI zeichnen, Knoten ziehen, hochaufgelöst exportieren.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2];
+// Download-Links hinterlassen beim Schließen eine offene Navigation in Playwright
+process.on('uncaughtException', (e) => {
+  if (e?.name === 'TargetClosedError') return;
+  console.error(e);
+  process.exit(1);
+});
 
 const S = (type, width, dir = 1) => ({ id: Math.random().toString(36).slice(2), type, width, dir, lineRight: 'auto' });
 const project = {
@@ -13,6 +20,7 @@ const project = {
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
+await offline(page);
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);
 await page.waitForFunction(() => window.__streetlab?.map?.loaded());

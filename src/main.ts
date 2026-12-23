@@ -8,6 +8,7 @@ import { SectionBrush } from './brush';
 import { RoundaboutTool } from './roundabout';
 import { Panel } from './panel';
 import { SimView } from './simview';
+import { mountShell } from './shell';
 import { Toolbar } from './toolbar';
 import { RoadRenderer, nodeKey, type Built } from './render';
 import type { Road } from './model';
@@ -71,6 +72,9 @@ map.on('load', () => {
   simView.onStats = (s) => panel.showStats(s);
   if (import.meta.env.DEV) (window as any).__streetlab.sim = simView;
   panel.render(); // zeigt Simulationsbereich und Start-Knopf
+  // Statusleiste, Befehlspalette, Einführung
+  const shell = mountShell({ map, store, editor, toolbar, panel, sim: simView, getBuilt: () => built });
+  if (import.meta.env.DEV) (window as any).__streetlab.shell = shell;
 
   // höchstens einmal pro Frame neu berechnen — beim Ziehen kommen viele Events
   let pending = false;

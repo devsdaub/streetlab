@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Alle Bedientests nacheinander (Dev-Server muss auf Port 5180 laufen). Aufruf: bash scripts/all.sh <ordner>
+# Alle Bedientests nacheinander (Dev-Server auf Port 5180 oder PORT=…). Aufruf: bash scripts/all.sh <ordner>
 out="${1:-$TEMP}"
 cd "$(dirname "$0")/.."
 run() { echo "== $1"; node "scripts/$1" "$out" 2>&1 | grep -v "^\s*at " | tail -${2:-4}; }
@@ -11,6 +11,7 @@ run curve-tool.mjs 15
 run section-brush.mjs 13
 run roundabout-tool.mjs 10
 run osm-import.mjs 13
+echo "== ui-shell.mjs"; node scripts/ui-shell.mjs "$out" 2>&1 | grep -v "^ok" | tail -20
 run ui2.mjs 6
 run sections.mjs 4
 run junction-editor.mjs 2

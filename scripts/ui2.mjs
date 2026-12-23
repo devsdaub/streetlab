@@ -1,10 +1,12 @@
 // Bedien-Test: Straßen-/Kreuzungsauswahl, Kreisverkehr umschalten, Knoten ziehen, Mitteltaste, Richtung drehen.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
+await offline(page);
 const p = structuredClone(scenes.style); p.basemap = 'none';
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);

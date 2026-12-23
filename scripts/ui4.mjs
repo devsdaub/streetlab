@@ -1,11 +1,13 @@
 // Bedien-Test: Straße verschieben (verbunden / mit Alt gelöst), Breite am Griff ziehen, Knoten lösen, Klick wählt Streifen.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const open = async (scene, view) => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
+  await offline(page);
   page.on('dialog', (d) => { console.log('Hinweis:', d.message()); d.dismiss(); });
   const p = structuredClone(scenes[scene]); p.basemap = 'none'; p.view = view;
   await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);

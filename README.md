@@ -16,6 +16,7 @@ npm run dev        # http://localhost:5173
 - Kurve (K): Kreisbogen mit festem Radius, tangential aus dem Straßenende, Anzeige Länge · Radius · Winkel zur Zielstraße
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
 - Kreisverkehr aufziehen (R): auf eine Kreuzung drücken und den Radius ziehen, unter 10 m Mini-Kreisel (`src/roundabout.ts`)
+- Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand, Zählern, Zoom und Simulationsuhr (`src/statusbar.ts`), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
 
 Als Container (Docker Desktop):
 
@@ -31,7 +32,7 @@ STREETLAB_IMAGE=ghcr.io/devsdaub/streetlab docker compose pull
 STREETLAB_IMAGE=ghcr.io/devsdaub/streetlab docker compose up -d
 ```
 
-Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`; anderer Browser: `BROWSER=chrome`):
+Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`, anderer Port: `PORT=…`; anderer Browser: `BROWSER=chrome`). Kacheln, Schriften und Ortssuche leitet `scripts/offline.mjs` um:
 
 ```
 node scripts/shot.mjs all out.png [zoom x y]   # Kreuzungs-Testszenen
@@ -42,6 +43,7 @@ node scripts/junction-editor.mjs <ordner>      # Kreuzungseditor (Spurverbindung
 node scripts/mapedit.mjs <ordner>              # Bearbeiten direkt in der Karte
 node scripts/bike.mjs <ordner>                 # Radwege an Kreuzungen und Übergängen verbinden
 node scripts/ui-shots.mjs <ordner>             # Screenshots der Oberfläche
+node scripts/ui-shell.mjs <ordner>             # Dock, Palette, Statusleiste, Vorlagen, Thema, Querschnitt, 1280 px
 node scripts/snap.mjs <ordner>                 # Fangen an Straßenenden + Verziehung
 node scripts/snap-guides.mjs <ordner>          # Richtungsfang beim Zeichnen, Fang-Schalter
 node scripts/curve-tool.mjs <ordner>           # Kurven-Werkzeug
