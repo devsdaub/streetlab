@@ -158,6 +158,7 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
       'width-handles': geo(),
       sim: geo(),
       'import-box': geo(),
+      'import-tiles': geo(),
       brush: geo(),
       'rb-preview': geo(),
       affected: geo(),
@@ -184,6 +185,26 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
       // Lasso für „Bestand übernehmen“ (draft-*: wird beim Export ausgeblendet)
       { id: 'draft-import-fill', type: 'fill', source: 'import-box', paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.12 } },
       { id: 'draft-import-line', type: 'line', source: 'import-box', paint: { 'line-color': '#38bdf8', 'line-width': 2, 'line-dasharray': [2, 1.5] } },
+      // Kachel-Fortschritt beim Import
+      {
+        id: 'draft-import-tiles-fill',
+        type: 'fill',
+        source: 'import-tiles',
+        paint: {
+          'fill-color': ['match', ['get', 'state'], 'done', '#22c55e', 'error', '#ef4444', 'wait', '#94a3b8', '#38bdf8'],
+          'fill-opacity': ['match', ['get', 'state'], 'done', 0.05, 'wait', 0.1, 'error', 0.25, 0.22],
+        },
+      },
+      {
+        id: 'draft-import-tiles-line',
+        type: 'line',
+        source: 'import-tiles',
+        paint: {
+          'line-color': ['match', ['get', 'state'], 'done', '#22c55e', 'error', '#ef4444', 'wait', '#94a3b8', '#38bdf8'],
+          'line-width': ['match', ['get', 'state'], 'load', 2, 1],
+          'line-opacity': 0.7,
+        },
+      },
       // Abschnitt, der beim Ziehen entlang der Straße den neuen Querschnitt bekommt
       { id: 'draft-brush-fill', type: 'fill', source: 'brush', paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.18 } },
       { id: 'draft-brush-line', type: 'line', source: 'brush', paint: { 'line-color': '#38bdf8', 'line-width': 2 } },
