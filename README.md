@@ -16,6 +16,7 @@ npm run dev        # http://localhost:5173
 - Kurve (K): Kreisbogen mit festem Radius, tangential aus dem Straßenende, Anzeige Länge · Radius · Winkel zur Zielstraße
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
 - Kreisverkehr aufziehen (R): auf eine Kreuzung drücken und den Radius ziehen, unter 10 m Mini-Kreisel (`src/roundabout.ts`)
+- Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme mit Grüner Welle, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
 
 Als Container (Docker Desktop):
 
@@ -48,4 +49,17 @@ node scripts/curve-tool.mjs <ordner>           # Kurven-Werkzeug
 node scripts/section-brush.mjs <ordner>        # Abschnitt entlang einer Straße ziehen
 node scripts/roundabout-tool.mjs <ordner>      # Kreisverkehr aufziehen
 node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Fortschritt, Abbrechen)
+node scripts/sim.mjs <ordner>                  # Simulation: Start, Zeitraffer, Umbau während der Fahrt
+node scripts/sim-ui.mjs <ordner>               # Simulation: Uhr, Nachfrage, Zählwerte, Zufahrten, Signalprogramm, Grüne Welle
+node scripts/sim-load.mjs <ordner>             # Simulation: 5.000 Fahrzeuge im Browser
+```
+
+Simulation ohne Browser:
+
+```
+node scripts/sim-test.mjs && node scripts/sim-diag.mjs
+node scripts/sim-routing.mjs                   # Ziele, schnellster Weg, Spurwahl, Neuplanung
+node scripts/sim-demand.mjs                    # Tagesgang, Mengen, Gebiete, Zählwert-Import
+node scripts/sim-signals.mjs                   # Signalprogramme, Grüne Welle
+node scripts/sim-perf.mjs                      # Raster 16×16 mit 5.000 Fahrzeugen
 ```

@@ -1,0 +1,31 @@
+/* ---- Verkehrssimulation ---- */
+.sim-clock { display: flex; align-items: baseline; gap: 4px; font-size: 12px; }
+.sim-clock b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.sim-throttle { color: #f7b32b; }
+.sim-sub { margin-top: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.sim-demand { display: flex; flex-direction: column; gap: 10px; }
+.sim-profile { width: 100%; height: 36px; }
+.sim-profile rect { fill: var(--border-strong); }
+.sim-profile rect.now { fill: var(--accent); }
+.sim-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sim-charts:empty { display: none; }
+.sim-chart { padding: 6px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 11px; }
+.sim-chart-head { display: flex; justify-content: space-between; align-items: baseline; }
+.sim-chart-head b { font-size: 13px; font-variant-numeric: tabular-nums; }
+.sim-chart svg { display: block; width: 100%; height: 28px; margin-top: 2px; }
+.sim-chart-axis { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 10px; margin-top: -4px; }
+.sim-list { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.sim-row { display: flex; justify-content: space-between; gap: 8px; }
+.sim-row b { font-variant-numeric: tabular-nums; color: #ff6b81; }
+.sim-area { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.sim-area .row b { flex: 1; font-size: 12px; }
+.sim-entry { display: flex; flex-direction: column; gap: 8px; min-width: 280px; }
+.sim-entry .title { font-size: 15px; font-weight: 600; }
+.sim-band { display: flex; flex-direction: column; gap: 3px; }
+.sim-band-row { display: grid; grid-template-columns: 14px 1fr; align-items: center; gap: 6px; font-size: 11px; }
+.sim-band-track { position: relative; height: 8px; border-radius: 3px; background: #e5383b55; overflow: hidden; }
+.sim-band-track i { position: absolute; top: 0; bottom: 0; }
+.sim-band-track i.g { background: #2fbf71; }
+.sim-band-track i.a { background: #f5b82e; }
+.sim-wave-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-signal .row > .btn { flex: none; min-width: 40px; }

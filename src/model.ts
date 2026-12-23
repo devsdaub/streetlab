@@ -167,6 +167,8 @@ export interface Project {
    * daraus abgeleitet (siehe Store); ältere Projekte ohne Netz werden beim Laden umgerechnet.
    */
   net?: import('./core/net').Net;
+  /** Verkehrssimulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
+  sim?: import('./simdemand').SimSettings;
 }
 
 export type MarkingStyle = 'de' | 'us';

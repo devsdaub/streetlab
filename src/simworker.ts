@@ -1,0 +1,116 @@
+/// <reference lib="webworker" />
+/**
+ * Simulation im Web Worker: rechnet unabhängig von der Darstellung, schickt Bilder (Float32Array,
+ * übertragen statt kopiert), Kennzahlen und Verkehrslage zurück. Protokoll siehe SimView.
+ */
+import { localProjection } from './geometry';
+import type { LngLat } from './model';
+import type { Network } from './network';
+import { Simulation, type SimConfig } from './sim';
+import { writeFrame } from './simframe';
+
+export type ToWorker =
+  | { t: 'init'; net: Pick<Network, 'nodes' | 'edges' | 'conns'>; origin: LngLat; cfg: Partial<SimConfig>; time: number; populate: number }
+  | { t: 'config'; cfg: Partial<SimConfig> }
+  /** dt simulierte Sekunden rechnen (höchstens budget ms), danach ein Bild */
+  | { t: 'advance'; dt: number; budget: number; buf?: ArrayBuffer }
+  | { t: 'ff'; seconds: number }
+  | { t: 'populate'; n: number }
+  | { t: 'stats' };
+
+export type FromWorker =
+  | { t: 'frame'; buf: ArrayBuffer; counts: number[]; ref: [number, number]; time: number; done: number; ms: number }
+  /** angefordert, aber noch kein ganzer Schritt fällig */
+  | { t: 'idle' }
+  | { t: 'stats'; stats: ReturnType<Simulation['stats']>; level: Float32Array; queue: Float32Array; count: Uint16Array; series: Simulation['series']; entries: ReturnType<Simulation['entries']> }
+  | { t: 'ff'; done: number; of: number }
+  | { t: 'error'; message: string };
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope;
+let sim: Simulation | null = null;
+let origin: LngLat = [0, 0];
+let lastStats = 0;
+let spare: Float32Array | undefined;
+/** angefangener Schritt (s) */
+let owed = 0;
+
+const post = (m: FromWorker, transfer: Transferable[] = []) => ctx.postMessage(m, transfer);
+
+function sendStats() {
+  if (!sim) return;
+  lastStats = performance.now();
+  post({
+    t: 'stats',
+    stats: sim.stats(),
+    level: sim.metrics.level.slice(),
+    queue: sim.metrics.queue.slice(),
+    count: sim.metrics.count.slice(),
+    series: sim.series.slice(-24 * 60),
+    entries: sim.entries(),
+  });
+}
+
+function frame(done: number, ms: number) {
+  if (!sim) return;
+  const f = writeFrame(sim, origin, spare);
+  spare = undefined;
+  post({ t: 'frame', buf: f.buf.buffer as ArrayBuffer, counts: f.counts, ref: f.ref, time: sim.time, done, ms }, [f.buf.buffer]);
+}
+
+ctx.onmessage = (e: MessageEvent<ToWorker>) => {
+  const m = e.data;
+  try {
+    if (m.t === 'init') {
+      origin = m.origin;
+      const proj = localProjection(origin);
+      const net: Network = { ...m.net, toLocal: proj.fwd, toLngLat: proj.inv };
+      sim = new Simulation(net, m.cfg);
+      sim.time = m.time;
+      if (m.populate) sim.populate(m.populate < 0 ? sim.autoCount() : m.populate);
+      frame(0, 0);
+      sendStats();
+    } else if (!sim) return;
+    else if (m.t === 'config') {
+      sim.configure(m.cfg);
+      sendStats();
+    } else if (m.t === 'advance') {
+      if (m.buf) spare = new Float32Array(m.buf);
+      // feste Schritte von 0,1 s; Rechenzeit begrenzt (Zeitraffer drosselt sich selbst)
+      const t0 = performance.now();
+      owed += m.dt;
+      let done = 0;
+      while (owed >= 0.1 - 1e-9) {
+        sim.step(0.1);
+        owed -= 0.1;
+        done += 0.1;
+        if (performance.now() - t0 > m.budget) {
+          owed = Math.min(owed, 0.1);
+          break;
+        }
+      }
+      if (done) frame(done, performance.now() - t0);
+      else post({ t: 'idle' });
+      if (performance.now() - lastStats > 400) sendStats();
+    } else if (m.t === 'ff') {
+      // vorspulen ohne Bilder, mit Fortschritt
+      let t = 0, last = performance.now();
+      while (t < m.seconds - 1e-6) {
+        sim.step(0.1);
+        t += 0.1;
+        if (performance.now() - last > 200) {
+          last = performance.now();
+          post({ t: 'ff', done: t, of: m.seconds });
+        }
+      }
+      post({ t: 'ff', done: m.seconds, of: m.seconds });
+      frame(0, 0);
+      sendStats();
+    } else if (m.t === 'populate') {
+      sim.populate(m.n);
+      frame(0, 0);
+      sendStats();
+    } else if (m.t === 'stats') sendStats();
+  } catch (err) {
+    post({ t: 'error', message: String((err as Error)?.stack ?? err) });
+  }
+};

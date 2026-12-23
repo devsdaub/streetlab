@@ -1,89 +1,211 @@
-/** Simulation im Browser: Ablauf, Darstellung der Fahrzeuge und Ampeln, Kennzahlen. */
-import type { Feature, Polygon } from 'geojson';
-import type { Map as MapLibre } from 'maplibre-gl';
+/**
+ * Simulation im Browser: Rechnung im Web Worker, Fahrzeuge als WebGL-Ebene, Verkehrslage und
+ * Rückstau als Linien, Zufahrten als anklickbare Punkte. Einstellungen in project.sim.
+ */
+import type { Feature, FeatureCollection, LineString, Point } from 'geojson';
+import type { GeoJSONSource, Map as MapLibre, MapLayerMouseEvent } from 'maplibre-gl';
 import type { Vec } from './geometry';
-import { bus, car, cyclist, tram, truck, van, type Shape } from './glyphs';
-import { EMPTY, setData } from './map';
-import { buildNetwork } from './network';
-import type { Built } from './render';
-import { Simulation, type SimStats, type VehicleKind } from './sim';
+import type { LngLat } from './model';
+import { buildNetwork, type Network } from './network';
+import { nodeKey, type Built } from './render';
+import type { EntryInfo, SimConfig, SimStats } from './sim';
+import { PROFILES, SIM_DEFAULTS, type SimSettings } from './simdemand';
+import { VehicleLayer } from './simgl';
+import type { SignalPlan } from './simsignal';
+import type { FromWorker, ToWorker } from './simworker';
 import type { Store } from './store';
 
-const CAR_COLORS = ['#e2e3e4', '#e2e3e4', '#c9ccd0', '#2e3033', '#8e959c', '#9b2c2c', '#2c4a7a', '#f1efe9', '#3d5c3a'];
-/** Gelenkfahrzeuge: Glieder als [Anfang, Ende] in Metern hinter der Front */
-const ARTICULATED: Partial<Record<VehicleKind, [number, number][]>> = {
-  tram: [[0, 10.1], [10.1, 20.3], [20.3, 30]],
-};
-const SIGNAL ={ green: '#2fbf71', amber: '#f5b82e', red: '#e5383b' } as const;
+export type Entry = EntryInfo & { name: string; lngLat: LngLat };
+const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
+const COMPASS = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'];
 
 export class SimView {
-  sim: Simulation | null = null;
   running = false;
-  /** Zeitraffer */
+  /** Zeitraffer (gewünscht) */
   speed = 1;
-  /** Kfz je Stunde und Zufahrtsspur */
-  flow = 400;
+  /** tatsächlich erreichter Zeitraffer (Rechenleistung) */
+  effective = 1;
+  /** Verkehrslage und Rückstau zeigen */
+  overlay = true;
   /** wird bei jeder Zustandsänderung gerufen (Seitenleiste, Werkzeugleiste) */
   onChange = () => {};
-  /** wird etwa alle 0,5 s mit Kennzahlen gerufen */
+  /** wird etwa alle 0,4 s mit Kennzahlen gerufen */
   onStats = (_s: SimStats) => {};
+  /** Andock-Bereich für den Zufahrts-Editor (gesetzt von main) */
+  dock: { show: (el: HTMLElement) => void; close: () => void } | null = null;
+  /** Inhalt des Zufahrts-Editors (gesetzt von simpanel) */
+  entryEditor: ((e: Entry) => HTMLElement) | null = null;
 
+  stats: SimStats | null = null;
+  series: { clock: number; vehicles: number; speed: number; throughput: number; delay: number }[] = [];
+  entries: Entry[] = [];
+  /** Kennzahlen je Kante (Reihenfolge wie net.edges) */
+  level: Float32Array | null = null;
+  queue: Float32Array | null = null;
+  net: Network | null = null;
+  /** Fortschritt beim Vorspulen (0…1), sonst null */
+  progress: number | null = null;
+  /** gezeichnete Bilder (für Tests) */
+  frames = 0;
+  error: string | null = null;
+  /** letzte Meldungen (Zählwert-Import, Grüne Welle) für die Seitenleiste */
+  importMsg = '';
+  waveMsg = '';
+
+  readonly layer = new VehicleLayer();
+  private worker: Worker | null = null;
   private raf = 0;
   private last = 0;
-  private statsAt = 0;
-  private shapes = new Map<VehicleKind, (color: string) => Shape[]>([
-    ['car', (c) => car(c)],
-    ['van', (c) => van(c)],
-    ['truck', () => truck()],
-    ['bus', () => bus('#d9443b')],
-    ['bike', () => cyclist()],
-    ['tram', () => tram()],
-  ]);
-  private cache = new Map<string, Shape[]>();
+  private owed = 0;
+  private inFlight = false;
+  private spare: ArrayBuffer | null = null;
+  private current: Float32Array | null = null;
+  private signature = '';
+  private ffDone: (() => void) | null = null;
+  private simDone = 0;
+  private effAt = 0;
+  private edgeLines: { f: Feature<LineString>; shape: Vec[] }[] = [];
+  private markerAt = new Map<string, LngLat>();
 
   constructor(
     private map: MapLibre,
     private store: Store,
     private getBuilt: () => Built,
-  ) {}
+  ) {
+    map.on('click', 'sim-entries', (e: MapLayerMouseEvent) => {
+      const id = e.features?.[0]?.properties?.id as string | undefined;
+      const entry = this.entries.find((x) => x.id === id);
+      if (entry && this.dock && this.entryEditor) this.dock.show(this.entryEditor(entry));
+    });
+    map.on('mouseenter', 'sim-entries', () => (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', 'sim-entries', () => (map.getCanvas().style.cursor = ''));
+  }
+
+  /** läuft eine Simulation (auch pausiert)? — Kurzform für ältere Aufrufer */
+  get sim(): { stats: () => SimStats | null } | null {
+    return this.worker ? { stats: () => this.stats } : null;
+  }
+  get active() {
+    return !!this.worker;
+  }
+
+  /** Einstellungen mit Vorgaben */
+  settings(): Required<Pick<SimSettings, 'start' | 'profile' | 'demand' | 'flow' | 'prefill'>> & SimSettings {
+    return { ...SIM_DEFAULTS, ...this.store.project.sim };
+  }
+
+  /** Einstellungen ändern, speichern und an die laufende Simulation geben */
+  update(patch: Partial<SimSettings>) {
+    this.store.project.sim = { ...this.store.project.sim, ...patch };
+    this.store.scheduleSave();
+    this.post({ t: 'config', cfg: this.config() });
+    if (patch.areas) this.drawAreas();
+    this.onChange();
+  }
+
+  /** Kartenmitte (für neue Gebiete) */
+  mapCenter(): LngLat {
+    const c = this.map.getCenter();
+    return [c.lng, c.lat];
+  }
+
+  /** Gebiete als Kreise */
+  private drawAreas() {
+    this.ensureLayers();
+    const areas = this.settings().areas ?? [];
+    this.setSource('sim-areas', {
+      type: 'FeatureCollection',
+      features: areas.map((a) => {
+        const k = Math.cos((a.center[1] * Math.PI) / 180);
+        const ring = Array.from({ length: 49 }, (_, i) => {
+          const t = (i / 48) * 2 * Math.PI;
+          return [a.center[0] + (a.radius * Math.cos(t)) / (111320 * k), a.center[1] + (a.radius * Math.sin(t)) / 111320];
+        });
+        return { type: 'Feature', properties: { id: a.id }, geometry: { type: 'Polygon', coordinates: [ring] } };
+      }),
+    });
+  }
+
+  /** Signalprogramm eines Knotens (Knotenschlüssel) */
+  signalPlan(key: string): SignalPlan {
+    const id = this.store.nodeAt(key) ?? key;
+    return this.settings().signals?.[id] ?? {};
+  }
+  setSignalPlan(key: string, plan: SignalPlan | null) {
+    this.setSignalPlans({ [key]: plan });
+  }
+  /** mehrere Knoten auf einmal (Grüne Welle) */
+  setSignalPlans(plans: Record<string, SignalPlan | null>) {
+    const signals = { ...this.settings().signals };
+    for (const [key, plan] of Object.entries(plans)) {
+      const id = this.store.nodeAt(key) ?? key;
+      if (plan) signals[id] = plan;
+      else delete signals[id];
+    }
+    this.update({ signals });
+  }
+
+  private config(): Partial<SimConfig> {
+    const s = this.settings();
+    const nodes = this.store.project.net?.nodes ?? {};
+    const signals: Record<string, SignalPlan> = {};
+    for (const [id, plan] of Object.entries(s.signals ?? {})) signals[nodes[id] ? nodeKey(nodes[id].pos) : id] = plan;
+    const toLocal = this.net?.toLocal ?? ((p: LngLat) => p as Vec);
+    return {
+      startClock: s.start,
+      profile: PROFILES[s.profile] ?? null,
+      demand: s.demand,
+      flow: s.flow,
+      entries: s.entries ?? {},
+      areas: (s.areas ?? []).map((a) => ({ ...a, center: toLocal(a.center) })),
+      signals,
+    };
+  }
+
+  private post(m: ToWorker, transfer: Transferable[] = []) {
+    this.worker?.postMessage(m, transfer);
+  }
 
   /** Netz neu aufbauen (nach Änderungen am Entwurf); läuft weiter, wenn es lief */
   rebuild() {
-    if (!this.sim) return;
+    if (!this.worker) return;
     const net = buildNetwork(this.store.project, this.getBuilt().junctions);
-    const time = this.sim.time;
-    this.sim = new Simulation(net);
-    this.sim.flow = this.flow;
-    this.sim.time = time;
-    this.draw();
+    // gleiches Netz (nur Eigenschaften geändert): Fahrzeuge behalten
+    if (signatureOf(net) === this.signature) {
+      this.net = net;
+      this.post({ t: 'config', cfg: this.config() });
+      return;
+    }
+    this.launch(net, this.stats?.time ?? 0);
+  }
+
+  private launch(net: Network, time: number) {
+    this.worker?.terminate();
+    this.net = net;
+    this.signature = signatureOf(net);
+    this.inFlight = false;
+    this.spare = null;
+    this.error = null;
+    const w = new Worker(new URL('./simworker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
+    w.onerror = (e) => {
+      this.error = e.message;
+      console.error('Simulation:', e.message);
+    };
+    this.worker = w;
+    this.buildOverlay(net);
+    const cfg = this.config();
+    const prefill = this.settings().prefill;
+    this.post({ t: 'init', net: { nodes: net.nodes, edges: net.edges, conns: net.conns }, origin: net.toLngLat([0, 0]), cfg, time, populate: prefill && time === 0 ? -1 : 0 });
   }
 
   start() {
-    if (!this.sim) {
-      this.sim = new Simulation(buildNetwork(this.store.project, this.getBuilt().junctions));
-      this.sim.flow = this.flow;
-    }
+    if (!this.worker) this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
-    const tick = (now: number) => {
-      if (!this.running || !this.sim) return;
-      // Echtzeit × Zeitraffer, in festen Schritten von 0,1 s
-      let dt = Math.min(0.25, (now - this.last) / 1000) * this.speed;
-      this.last = now;
-      while (dt > 1e-6) {
-        const h = Math.min(0.1, dt);
-        this.sim.step(h);
-        dt -= h;
-      }
-      this.draw();
-      if (now - this.statsAt > 500) {
-        this.statsAt = now;
-        this.onStats(this.sim.stats());
-      }
-      this.raf = requestAnimationFrame(tick);
-    };
-    this.raf = requestAnimationFrame(tick);
+    this.owed = 0;
+    this.raf = requestAnimationFrame(this.loop);
     this.onChange();
   }
 
@@ -96,74 +218,278 @@ export class SimView {
   /** Simulation beenden und Fahrzeuge entfernen */
   stop() {
     this.pause();
-    this.sim = null;
-    setData(this.map, 'sim', EMPTY);
+    this.worker?.terminate();
+    this.worker = null;
+    this.stats = null;
+    this.series = [];
+    this.entries = [];
+    this.layer.setFrame(null);
+    this.dock?.close();
+    for (const id of ['sim-vehicles', 'sim-traffic', 'sim-queue', 'sim-entries', 'sim-areas']) if (this.map.getLayer(id)) this.map.removeLayer(id);
+    for (const id of ['sim-traffic', 'sim-queue', 'sim-entries', 'sim-areas']) if (this.map.getSource(id)) this.map.removeSource(id);
     this.onChange();
   }
 
+  /** Neu beginnen: gleiche Einstellungen, Uhr auf Startzeit */
+  restart() {
+    const run = this.running;
+    this.stop();
+    this.start();
+    if (!run) this.pause();
+  }
+
+  /** Vorgabe-Menge je Zufahrtsfahrstreifen */
   setFlow(v: number) {
-    this.flow = v;
-    if (this.sim) this.sim.flow = v;
+    this.update({ flow: v });
+  }
+  get flow() {
+    return this.settings().flow;
   }
 
-  /** Simuliert ohne Anzeige (für Tests und schnelles Vorspulen) */
-  fastForward(seconds: number) {
-    if (!this.sim) this.start();
-    for (let t = 0; t < seconds; t += 0.1) this.sim!.step(0.1);
-    this.draw();
-    this.onStats(this.sim!.stats());
+  /** Simuliert ohne Anzeige (Vorspulen); erfüllt, wenn fertig */
+  fastForward(seconds: number): Promise<void> {
+    if (!this.worker) this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
+    return new Promise((res) => {
+      this.ffDone = res;
+      this.progress = 0;
+      this.inFlight = true;
+      this.post({ t: 'ff', seconds });
+      this.onChange();
+    });
   }
 
-  private shapesFor(kind: VehicleKind, id: number): Shape[] {
-    const color = CAR_COLORS[id % CAR_COLORS.length];
-    const key = `${kind}|${kind === 'car' || kind === 'van' ? color : ''}`;
-    let s = this.cache.get(key);
-    if (!s) this.cache.set(key, (s = this.shapesFor0(kind, color)));
-    return s;
-  }
-  private shapesFor0(kind: VehicleKind, color: string) {
-    return this.shapes.get(kind)!(color);
+  /** zusätzliche Fahrzeuge verteilen (Lasttest) */
+  populate(n: number) {
+    this.post({ t: 'populate', n });
   }
 
-  private draw() {
-    const sim = this.sim;
-    if (!sim) return;
-    const toLL = sim.net.toLngLat;
-    const features: Feature<Polygon>[] = [];
-    const push = (pts: Vec[], color: string, rank: number) =>
-      features.push({ type: 'Feature', properties: { color, rank }, geometry: { type: 'Polygon', coordinates: [pts.map(toLL)] } });
-    for (const v of sim.vehicles) {
-      // Glieder (Abstand von der Front): jedes Glied liegt als Sehne auf dem gefahrenen Weg
-      const parts = ARTICULATED[v.kind] ?? [[0, v.len]];
-      const frames = parts.map(([a, b]) => {
-        const pa = sim.pointBehind(v, a), pb = sim.pointBehind(v, b);
-        const l = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) || 1;
-        const h: Vec = [(pa[0] - pb[0]) / l, (pa[1] - pb[1]) / l];
-        return { a, pa, h, n: [-h[1], h[0]] as Vec };
-      });
-      for (const sh of this.shapesFor(v.kind, v.id)) {
-        // Formen sind auf die Fahrzeugmitte bezogen (x nach vorn); Glied nach der Lage der Form
-        const cx = sh.pts.reduce((s, q) => s + q[0], 0) / sh.pts.length;
-        const dc = v.len / 2 - cx;
-        const f = frames.find((_, i) => dc <= parts[i][1]) ?? frames[frames.length - 1];
-        push(
-          sh.pts.map(([x, y]) => {
-            const back = v.len / 2 - x - f.a;
-            return [f.pa[0] - f.h[0] * back + f.n[0] * y, f.pa[1] - f.h[1] * back + f.n[1] * y] as Vec;
-          }),
-          sh.color,
-          (sh.rank ?? 2) + 10,
-        );
+  private loop = (now: number) => {
+    if (!this.running) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const wall = Math.min(0.25, (now - this.last) / 1000);
+    this.last = now;
+    // Rückstand begrenzen: lieber langsamer als ruckartig nachholen
+    this.owed = Math.min(this.owed + wall * this.speed, this.speed * 0.5 + 0.1);
+    if (this.inFlight || !this.worker || this.owed < 1e-3) return;
+    const dt = this.owed;
+    this.owed = 0;
+    this.inFlight = true;
+    const buf = this.spare;
+    this.spare = null;
+    this.layer.rate = this.speed;
+    this.post({ t: 'advance', dt, budget: 28, buf: buf ?? undefined }, buf ? [buf] : []);
+  };
+
+  private receive(m: FromWorker) {
+    if (m.t === 'frame') {
+      this.inFlight = !!this.ffDone;
+      // gedrosselt: nicht alles geschafft — Rest verfällt, erreichter Zeitraffer wird angezeigt
+      this.simDone += m.done;
+      const now = performance.now();
+      if (now - this.effAt > 1000) {
+        if (this.running) this.effective = this.simDone / ((now - this.effAt) / 1000);
+        this.effAt = now;
+        this.simDone = 0;
       }
+      const prev = this.current;
+      this.current = new Float32Array(m.buf);
+      this.layer.setFrame({ buf: this.current, counts: m.counts, ref: m.ref });
+      if (prev && prev.buffer.byteLength) this.spare = prev.buffer as ArrayBuffer;
+      this.frames++;
+    } else if (m.t === 'idle') {
+      this.inFlight = !!this.ffDone;
+    } else if (m.t === 'stats') {
+      this.stats = m.stats;
+      this.series = m.series;
+      this.level = m.level;
+      this.queue = m.queue;
+      this.lastCount = m.count;
+      this.entries = m.entries.map((e) => this.named(e));
+      this.updateOverlay();
+      this.onStats(m.stats);
+    } else if (m.t === 'ff') {
+      this.progress = m.done / m.of;
+      if (m.done >= m.of) {
+        this.progress = null;
+        this.inFlight = false;
+        const done = this.ffDone;
+        this.ffDone = null;
+        done?.();
+        this.onChange();
+      } else this.onStats(this.stats!);
+    } else if (m.t === 'error') {
+      this.error = m.message;
+      console.error('Simulation:', m.message);
+      this.pause();
     }
-    // Ampeln: farbiger Punkt an der Haltelinie jeder Zufahrtsspur
-    for (const s of sim.signalHeads()) {
-      const ring = Array.from({ length: 13 }, (_, i) => {
-        const a = (i / 12) * 2 * Math.PI;
-        return [s.pos[0] + 0.55 * Math.cos(a), s.pos[1] + 0.55 * Math.sin(a)] as Vec;
-      });
-      push(ring, SIGNAL[s.state], 30);
-    }
-    setData(this.map, 'sim', { type: 'FeatureCollection', features });
   }
+
+  /** Name einer Zufahrt: Straße und Himmelsrichtung vom Netz aus */
+  private named(e: EntryInfo): Entry {
+    const road = this.store.project.roads.find((r) => r.id === e.roadId);
+    let cx = 0, cy = 0, n = 0;
+    for (const x of this.net?.nodes.values() ?? []) if (x.kind !== 'end') (cx += x.pos[0]), (cy += x.pos[1]), n++;
+    const a = Math.atan2(e.pos[1] - cy / Math.max(n, 1), e.pos[0] - cx / Math.max(n, 1));
+    const dir = COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+    return { ...e, name: `${road?.name || 'Straße'} · ${dir}`, lngLat: this.markerAt.get(e.key) ?? this.net!.toLngLat(e.pos) };
+  }
+
+  // ---- Ebenen ------------------------------------------------------------------
+
+  private ensureLayers() {
+    const map = this.map;
+    const before = map.getLayer('draft-surfaces') ? 'draft-surfaces' : undefined;
+    const src = (id: string) => !map.getSource(id) && map.addSource(id, { type: 'geojson', data: EMPTY });
+    src('sim-traffic');
+    src('sim-queue');
+    src('sim-entries');
+    src('sim-areas');
+    if (!map.getLayer('sim-areas'))
+      map.addLayer({ id: 'sim-areas', type: 'fill', source: 'sim-areas', paint: { 'fill-color': '#a78bfa', 'fill-opacity': 0.12, 'fill-outline-color': '#a78bfa' } }, before);
+    if (!map.getLayer('sim-traffic'))
+      map.addLayer(
+        {
+          id: 'sim-traffic',
+          type: 'line',
+          source: 'sim-traffic',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['interpolate', ['linear'], ['get', 'level'], 0, '#c81d25', 0.3, '#f26b21', 0.55, '#f7b32b', 0.8, '#3ecf5a'],
+            'line-opacity': ['case', ['>', ['get', 'count'], 0], 0.75, 0.25],
+            'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 17, 3, 20, 14],
+          },
+        },
+        before,
+      );
+    if (!map.getLayer('sim-queue'))
+      map.addLayer(
+        {
+          id: 'sim-queue',
+          type: 'line',
+          source: 'sim-queue',
+          layout: { 'line-cap': 'round' },
+          paint: { 'line-color': '#ff2d55', 'line-opacity': 0.55, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 3, 17, 6, 20, 26] },
+        },
+        before,
+      );
+    if (!map.getLayer('sim-vehicles')) map.addLayer(this.layer, before);
+    if (!map.getLayer('sim-entries'))
+      map.addLayer(
+        {
+          id: 'sim-entries',
+          type: 'circle',
+          source: 'sim-entries',
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 4, 18, 9],
+            'circle-color': ['case', ['get', 'counted'], '#a78bfa', ['get', 'custom'], '#38bdf8', '#e6e7ea'],
+            'circle-stroke-color': ['case', ['>', ['get', 'backlog'], 5], '#ff2d55', '#16171a'],
+            'circle-stroke-width': ['case', ['>', ['get', 'backlog'], 5], 3, 2],
+          },
+        },
+        before,
+      );
+    for (const id of ['sim-traffic', 'sim-queue']) map.setLayoutProperty(id, 'visibility', this.overlay ? 'visible' : 'none');
+  }
+
+  setOverlay(on: boolean) {
+    this.overlay = on;
+    for (const id of ['sim-traffic', 'sim-queue']) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    this.onChange();
+  }
+
+  /** Linien je Kante (mittlere Kfz-Spur) und Lage der Zufahrtspunkte (etwas vor dem Straßenende) */
+  private buildOverlay(net: Network) {
+    this.ensureLayers();
+    this.edgeLines = net.edges.map((e, i) => {
+      const car = e.lanes.filter((l) => l.cls === 'car');
+      const lane = car[Math.floor(car.length / 2)] ?? e.lanes.find((l) => l.cls !== 'ped') ?? e.lanes[0];
+      const shape = lane?.shape ?? [];
+      return { f: { type: 'Feature', properties: { i, level: 1, count: 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
+    });
+    this.markerAt.clear();
+    for (const n of net.nodes.values()) {
+      if (n.kind !== 'end') continue;
+      const e = net.edges.find((x) => x.from === n.id) ?? net.edges.find((x) => x.to === n.id);
+      const sh = e?.lanes[0]?.shape;
+      if (!e || !sh || sh.length < 2) continue;
+      const [a, b] = e.from === n.id ? [sh[0], sh[1]] : [sh[sh.length - 1], sh[sh.length - 2]];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      // vom Straßenende nach außen, auf die Straßenmitte
+      const out: Vec = [n.pos[0] - ((b[0] - a[0]) / l) * 8, n.pos[1] - ((b[1] - a[1]) / l) * 8];
+      this.markerAt.set(n.key, net.toLngLat(out));
+    }
+    this.setSource('sim-traffic', { type: 'FeatureCollection', features: this.edgeLines.map((x) => x.f) });
+    this.setSource('sim-queue', EMPTY);
+    this.drawAreas();
+  }
+
+  private setSource(id: string, data: FeatureCollection) {
+    (this.map.getSource(id) as GeoJSONSource | undefined)?.setData(data);
+  }
+
+  private updateOverlay() {
+    const net = this.net;
+    if (!net || !this.level || !this.queue) return;
+    const level = this.level, queue = this.queue;
+    if (this.overlay) {
+      const counts = this.lastCount;
+      this.edgeLines.forEach(({ f }, i) => {
+        f.properties!.level = Math.round(level[i] * 100) / 100;
+        f.properties!.count = counts?.[i] ?? (level[i] < 1 ? 1 : 0);
+      });
+      this.setSource('sim-traffic', { type: 'FeatureCollection', features: this.edgeLines.map((x) => x.f) });
+      // Rückstau: das letzte Stück der Spur vor der Haltlinie
+      const qs: Feature<LineString>[] = [];
+      this.edgeLines.forEach(({ shape }, i) => {
+        if (queue[i] < 6 || shape.length < 2) return;
+        const part = tail(shape, queue[i] + 2);
+        qs.push({ type: 'Feature', properties: { i, m: Math.round(queue[i]) }, geometry: { type: 'LineString', coordinates: part.map(net.toLngLat) } });
+      });
+      this.setSource('sim-queue', { type: 'FeatureCollection', features: qs });
+    }
+    const custom = this.settings().entries ?? {};
+    const pts: Feature<Point>[] = this.entries.map((e) => ({
+      type: 'Feature',
+      properties: { id: e.id, name: e.name, backlog: e.backlog, counted: e.counted, custom: custom[e.id]?.flow !== undefined },
+      geometry: { type: 'Point', coordinates: e.lngLat },
+    }));
+    this.setSource('sim-entries', { type: 'FeatureCollection', features: pts });
+  }
+
+  private lastCount: Uint16Array | null = null;
+  /** längste Rückstaus mit Straßennamen */
+  queues(n = 5): { name: string; m: number; i: number }[] {
+    if (!this.queue || !this.net) return [];
+    const out: { name: string; m: number; i: number }[] = [];
+    this.queue.forEach((m, i) => m >= 10 && out.push({ i, m, name: this.store.project.roads.find((r) => r.id === this.net!.edges[i].roadId)?.name || 'Straße' }));
+    return out.sort((a, b) => b.m - a.m).slice(0, n);
+  }
+}
+
+/** Kennung des Netzes: ändert sich nur bei Geometrie oder Verbindungen */
+function signatureOf(net: Network): string {
+  let h = 0;
+  const mix = (s: string) => {
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+  };
+  for (const e of net.edges) mix(`${e.id}|${e.lanes.length}|${e.lanes.map((l) => l.length.toFixed(1)).join(',')}|${e.speed}`);
+  for (const c of net.conns) mix(`${c.from}${c.fromLane}${c.to}${c.toLane}`);
+  for (const n of net.nodes.values()) mix(`${n.id}${n.kind}${n.control}${n.junctionKind}${n.ring ?? ''}`);
+  return `${net.edges.length}:${net.conns.length}:${h}`;
+}
+
+/** letztes Stück einer Linie (Länge d) */
+function tail(shape: Vec[], d: number): Vec[] {
+  const out: Vec[] = [shape[shape.length - 1]];
+  for (let i = shape.length - 1; i > 0 && d > 0; i--) {
+    const a = shape[i], b = shape[i - 1];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l >= d) {
+      out.push([a[0] + ((b[0] - a[0]) * d) / l, a[1] + ((b[1] - a[1]) * d) / l]);
+      break;
+    }
+    out.push(b);
+    d -= l;
+  }
+  return out.reverse();
 }
