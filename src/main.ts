@@ -213,6 +213,27 @@ map.on('load', () => {
   });
   renderRoads();
 
+  // Tests: Bild gerechnet, Speichern fertig, Karte ruht
+  if (import.meta.env.DEV)
+    (window as any).__streetlab.settled = async (timeout = 10000) => {
+      const end = performance.now() + timeout;
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      for (;;) {
+        await frame();
+        await frame();
+        await store.flush();
+        if (!pending && store.saveState !== 'dirty' && store.saveState !== 'saving') break;
+        if (performance.now() > end) return false;
+      }
+      // laufende Simulation zeichnet ständig
+      if (simView.running) return true;
+      return new Promise<boolean>((res) => {
+        const t = setTimeout(() => res(false), Math.max(0, end - performance.now()));
+        map.once('idle', () => (clearTimeout(t), res(true)));
+        map.triggerRepaint();
+      });
+    };
+
   // Größenänderung (Seitenleiste, Fenster) ist keine Bewegung
   let resized = false;
   map.on('resize', () => (resized = true));

@@ -53,6 +53,16 @@ node scripts/cluster-test.mjs                  # Kreuzungsbereiche aus mehreren 
 node scripts/levels-test.mjs                   # Brücken und Tunnel: Operationen, Kreuzen ohne Knoten, Format, Darstellung, Simulation, SUMO, OSM
 ```
 
+Bedientests (deterministisch, `scripts/e2e/`): startet bei Bedarf selbst einen Dev-Server auf `PORT` (Standard 5180), neue Seite je Test (1400×900), fester Zufall, feste Uhrzeit, leerer Speicher, kein Hintergrund; Overpass antwortet aus `scripts/fixtures`, Ortssuche fest, Kacheln leer, jede andere Fremdanfrage und jeder Konsolenfehler lässt den Test scheitern:
+
+```
+node scripts/e2e/run.mjs                       # alle scripts/e2e/*.test.mjs
+node scripts/e2e/run.mjs smoke --repeat 3      # Auswahl (Datei- oder Testname), dreimal: Endstände müssen gleich sein
+PORT=5181 node scripts/e2e/run.mjs --grep kreuz --out <ordner>   # paralleler Lauf, Bilder bei Fehlern in <ordner>
+```
+
+Testfall: `test('Name', [{ project, storage, timeout }], async ({ page, app, expect }) => …)`. `app` zeichnet und zieht in Metern um die Mitte (`draw`, `drag`, `click`, `tool`, `undo`, `reload`), liest den Stand (`counts`, `nodes`, `corridors`, `project`), wartet auf Ruhe (`settled`: Bild gerechnet, Speichern fertig) und prüft Netz und Darstellung (`expectHealthy` = `checkNet` + `scripts/checks.mjs`); `expect(…).toBe/toEqual/…`, `expect.poll(fn)`.
+
 Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`, anderer Port: `PORT=…`; anderer Browser: `BROWSER=chrome`). Kacheln, Schriften und Ortssuche leitet `scripts/offline.mjs` um:
 
 ```
