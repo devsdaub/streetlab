@@ -1,10 +1,12 @@
 /**
  * Fahrzeuge als eigene WebGL-Ebene in MapLibre: je Form ein Dreiecksnetz (aus den Draufsicht-
  * Symbolen), je Fahrzeug eine Instanz — Tausende Fahrzeuge in wenigen Zeichenaufrufen.
+ * Gekippt: Körper aus simbody, mit Tiefe.
  */
 import type { CustomLayerInterface, Map as MapLibre } from 'maplibre-gl';
 import type { Vec } from './geometry';
 import { bus, car, cyclist, tram, truck, van, type Shape } from './glyphs';
+import { SOLID_STRIDE, solidMesh } from './simbody';
 import { MESHES, PALETTE, STRIDE, groupSlice, mercator, type Frame, type MeshName } from './simframe';
 
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
@@ -131,6 +133,51 @@ precision mediump float;
 varying vec4 v_color;
 void main() { gl_FragColor = v_color; }`;
 
+/** Körper mit Höhe und Licht */
+const VS_SOLID = `
+attribute vec3 a_pos;
+attribute vec3 a_norm;
+attribute vec4 a_color;
+attribute float a_mode;
+attribute vec4 a_inst;
+attribute vec3 a_inst2;
+uniform mat4 u_matrix;
+uniform vec2 u_scale;
+uniform float u_grow;
+uniform float u_dt;
+uniform float u_alpha;
+uniform float u_night;
+uniform float u_lit;
+uniform float u_height;
+uniform vec4 u_palette[16];
+varying vec4 v_color;
+void main() {
+  vec3 p = a_pos * u_grow;
+  vec2 h = a_inst.zw;
+  vec2 r = vec2(p.x * h.x - p.y * h.y, p.x * h.y + p.y * h.x);
+  vec2 ahead = h * a_inst2.z * u_dt;
+  gl_Position = u_matrix * vec4(a_inst.xy + (r + ahead) * u_scale, p.z * u_height * abs(u_scale.x), 1.0);
+  vec4 c = a_color;
+  if (a_mode > 0.5 && a_mode < 1.5) {
+    int k = int(a_inst2.x + 0.5);
+    vec4 pc = u_palette[0];
+    for (int i = 0; i < 16; i++) if (i == k) pc = u_palette[i];
+    c = pc;
+  }
+  // Seiten dunkler als Dach
+  vec2 n = vec2(a_norm.x * h.x - a_norm.y * h.y, a_norm.x * h.y + a_norm.y * h.x);
+  float side = 0.66 + 0.22 * dot(n, vec2(-0.6, 0.8));
+  if (a_mode < 1.5) c.rgb *= mix(side, 1.0, clamp(a_norm.z, 0.0, 1.0));
+  if (a_mode > 1.5 && a_mode < 2.5) c = vec4(mix(vec3(0.45, 0.07, 0.07), vec3(1.0, 0.16, 0.12), max(a_inst2.y, 0.6 * u_night)), 1.0);
+  if (a_mode > 2.5 && a_mode < 3.5) c = vec4(1.0, 0.93, 0.72, 0.34 * u_night);
+  if (a_mode > 3.5) c = vec4(mix(vec3(0.84, 0.86, 0.88), vec3(1.0, 0.97, 0.85), u_night), 1.0);
+  if (a_mode < 1.5 && u_lit < 0.5) c.rgb *= 1.0 - 0.5 * u_night;
+  v_color = vec4(c.rgb * c.a, c.a) * u_alpha;
+}`;
+
+/** ab dieser Neigung (Grad) Körper statt Symbole */
+export const SOLID_PITCH = 3;
+
 interface Inst {
   divisor(loc: number, d: number): void;
   draw(count: number, instances: number): void;
@@ -156,24 +203,55 @@ function instancing(gl: GL): Inst | null {
   };
 }
 
+type Program = { prog: WebGLProgram; loc: Record<string, number>; uni: Record<string, WebGLUniformLocation | null> };
+const UNIFORMS = ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt', 'u_alpha', 'u_night', 'u_lit', 'u_height'];
+
+function program(gl: GL, vs: string, attrs: string[]): Program {
+  const sh = (type: number, src: string) => {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'Shader');
+    return s;
+  };
+  const p = gl.createProgram()!;
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'Programm');
+  const loc: Record<string, number> = {}, uni: Record<string, WebGLUniformLocation | null> = {};
+  for (const a of attrs) loc[a] = gl.getAttribLocation(p, a);
+  for (const u of UNIFORMS) uni[u] = gl.getUniformLocation(p, u);
+  return { prog: p, loc, uni };
+}
+
+const upload = (gl: GL, data: Float32Array) => {
+  const b = gl.createBuffer()!;
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  return b;
+};
+
 /**
  * Ebene je Gruppe: Tunnel (unter dem Gelände, gedämpft), Gelände, Brücke (über den Brücken).
- * `group` wie in simframe, `alpha` Deckkraft.
+ * `group` wie in simframe, `alpha` Deckkraft, `solid` = Körper in der Schrägansicht.
  */
 export class VehicleLayer implements CustomLayerInterface {
   readonly type = 'custom' as const;
-  readonly renderingMode = '2d' as const;
   private map: MapLibre | null = null;
-  private prog: WebGLProgram | null = null;
+  private flat: Program | null = null;
+  private solidProg: Program | null = null;
   private inst: Inst | null = null;
   private meshes: { shadow: WebGLBuffer; nShadow: number; body: WebGLBuffer; nBody: number }[] = [];
+  private solids: { flat: WebGLBuffer; nFlat: number; body: WebGLBuffer; nBody: number }[] = [];
   private instBuf: WebGLBuffer | null = null;
   private frame: Frame | null = null;
   private dirty = false;
-  private loc: Record<string, number> = {};
-  private uni: Record<string, WebGLUniformLocation | null> = {};
+  private palette = new Float32Array(PALETTE.flatMap((c) => rgba(c)));
   /** Anzahl gezeichneter Instanzen (für Tests) */
   drawn = 0;
+  /** zuletzt gezeichnet (für Tests) */
+  mode: 'off' | 'flat' | 'solid' = 'off';
   visible = true;
   /** Dunkelheit 0…1 (Tageszeit) */
   night = 0;
@@ -182,7 +260,17 @@ export class VehicleLayer implements CustomLayerInterface {
     readonly id = 'sim-vehicles',
     readonly group = 1,
     readonly alpha = 1,
+    readonly solid = true,
   ) {}
+
+  /** gekippt: Tiefe mit MapLibre teilen */
+  get renderingMode(): '2d' | '3d' {
+    return this.tilted() ? '3d' : '2d';
+  }
+
+  private tilted() {
+    return this.solid && !!this.map && this.map.getPitch() >= SOLID_PITCH;
+  }
 
   /** Ankunft des Bilds und Zeitraffer, um zwischen den Schritten weiterzurücken */
   private frameAt = 0;
@@ -199,52 +287,45 @@ export class VehicleLayer implements CustomLayerInterface {
   onAdd(map: MapLibre, gl: GL) {
     this.map = map;
     this.inst = instancing(gl);
-    const sh = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'Shader');
-      return s;
-    };
-    const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'Programm');
-    this.prog = p;
-    for (const a of ['a_pos', 'a_color', 'a_mode', 'a_inst', 'a_inst2']) this.loc[a] = gl.getAttribLocation(p, a);
-    for (const u of ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt', 'u_alpha', 'u_night', 'u_lit']) this.uni[u] = gl.getUniformLocation(p, u);
+    this.flat = program(gl, VS, ['a_pos', 'a_color', 'a_mode', 'a_inst', 'a_inst2']);
     this.meshes = MESHES.map((m) => {
       const { shadow, body } = meshOf(shapesOf(m));
-      const b1 = gl.createBuffer()!, b2 = gl.createBuffer()!;
-      gl.bindBuffer(gl.ARRAY_BUFFER, b1);
-      gl.bufferData(gl.ARRAY_BUFFER, shadow, gl.STATIC_DRAW);
-      gl.bindBuffer(gl.ARRAY_BUFFER, b2);
-      gl.bufferData(gl.ARRAY_BUFFER, body, gl.STATIC_DRAW);
-      return { shadow: b1, nShadow: shadow.length / 7, body: b2, nBody: body.length / 7 };
+      return { shadow: upload(gl, shadow), nShadow: shadow.length / 7, body: upload(gl, body), nBody: body.length / 7 };
     });
+    if (this.solid) {
+      this.solidProg = program(gl, VS_SOLID, ['a_pos', 'a_norm', 'a_color', 'a_mode', 'a_inst', 'a_inst2']);
+      this.solids = MESHES.map((m) => {
+        const { flat, body } = solidMesh(m);
+        return { flat: upload(gl, flat), nFlat: flat.length / SOLID_STRIDE, body: upload(gl, body), nBody: body.length / SOLID_STRIDE };
+      });
+    }
     this.instBuf = gl.createBuffer();
     this.dirty = true;
   }
 
   onRemove(_map: MapLibre, gl: GL) {
     for (const m of this.meshes) gl.deleteBuffer(m.shadow), gl.deleteBuffer(m.body);
+    for (const m of this.solids) gl.deleteBuffer(m.flat), gl.deleteBuffer(m.body);
     if (this.instBuf) gl.deleteBuffer(this.instBuf);
-    if (this.prog) gl.deleteProgram(this.prog);
+    for (const p of [this.flat, this.solidProg]) if (p) gl.deleteProgram(p.prog);
     this.meshes = [];
+    this.solids = [];
+    this.flat = this.solidProg = null;
     this.map = null;
   }
 
   render(gl: GL, matrix: ArrayLike<number>) {
     const f = this.frame;
     this.drawn = 0;
-    if (!f || !this.prog || !this.inst || !this.map || !this.visible) return;
+    this.mode = 'off';
+    if (!f || !this.flat || !this.inst || !this.map || !this.visible) return;
     const total = f.counts.reduce((a, b) => a + b, 0);
     const mine = groupSlice(f, this.group);
     if (!total || !mine.counts.some((n) => n)) return;
-    const inst = this.inst;
-    inst.unbindVao();
-    gl.useProgram(this.prog);
+    const solid = this.tilted() && !!this.solidProg;
+    const P = solid ? this.solidProg! : this.flat;
+    this.inst.unbindVao();
+    gl.useProgram(P.prog);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
     if (this.dirty) {
       gl.bufferData(gl.ARRAY_BUFFER, f.buf.subarray(0, total * STRIDE), gl.DYNAMIC_DRAW);
@@ -254,56 +335,109 @@ export class VehicleLayer implements CustomLayerInterface {
     const [rx, ry] = f.ref;
     const m = Array.from(matrix);
     for (let r = 0; r < 4; r++) m[12 + r] = matrix[r] * rx + matrix[4 + r] * ry + matrix[12 + r];
-    gl.uniformMatrix4fv(this.uni.u_matrix, false, new Float32Array(m));
+    const U = P.uni;
+    gl.uniformMatrix4fv(U.u_matrix, false, new Float32Array(m));
     // Meter → Mercator am Bezugspunkt
     const lat = 360 * Math.atan(Math.exp(((180 - ry * 360) * Math.PI) / 180)) / Math.PI - 90;
     const lng = rx * 360 - 180;
     const e = mercator(lng + 1 / (111320 * Math.cos((lat * Math.PI) / 180)), lat);
     const n = mercator(lng, lat + 1 / 111320);
-    gl.uniform2f(this.uni.u_scale, e[0] - rx, n[1] - ry);
+    gl.uniform2f(U.u_scale, e[0] - rx, n[1] - ry);
     // weit herausgezoomt: Fahrzeuge vergrößern, damit sie sichtbar bleiben
     const mpp = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
-    gl.uniform1f(this.uni.u_grow, Math.min(4, Math.max(1, (mpp * 5) / 4.5)));
-    gl.uniform1f(this.uni.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
-    gl.uniform4fv(this.uni.u_palette, new Float32Array(PALETTE.flatMap((c) => rgba(c))));
-    gl.uniform1f(this.uni.u_alpha, this.alpha);
-    gl.uniform1f(this.uni.u_night, this.night);
+    gl.uniform1f(U.u_grow, Math.min(4, Math.max(1, (mpp * 5) / 4.5)));
+    gl.uniform1f(U.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
+    gl.uniform4fv(U.u_palette, this.palette);
+    gl.uniform1f(U.u_alpha, this.alpha);
+    gl.uniform1f(U.u_night, this.night);
+    // beim Kippen wachsen die Körper
+    const k = Math.min(1, Math.max(0, (this.map.getPitch() - SOLID_PITCH) / 15));
+    gl.uniform1f(U.u_height, 0.3 + 0.7 * k * k * (3 - 2 * k));
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.CULL_FACE);
-    const L = this.loc;
+    gl.disable(gl.STENCIL_TEST);
+    const L = P.loc;
     const at = mine.at;
+    const inst = this.inst;
     const enable = (loc: number, div: number) => {
       gl.enableVertexAttribArray(loc);
       inst.divisor(loc, div);
     };
-    for (const pass of ['shadow', 'body'] as const)
-      this.meshes.forEach((mesh, i) => {
-        const nInst = mine.counts[i];
-        const nVert = pass === 'shadow' ? mesh.nShadow : mesh.nBody;
-        if (!nInst || !nVert) return;
-        // Ampeln leuchten auch nachts
-        gl.uniform1f(this.uni.u_lit, MESHES[i] === 'signal' ? 1 : 0);
-        gl.bindBuffer(gl.ARRAY_BUFFER, pass === 'shadow' ? mesh.shadow : mesh.body);
+    /** alle Instanzen einer Form zeichnen */
+    const draw = (i: number, buf: WebGLBuffer, nVert: number) => {
+      const nInst = mine.counts[i];
+      if (!nInst || !nVert) return;
+      // Ampeln leuchten auch nachts
+      gl.uniform1f(U.u_lit, MESHES[i] === 'signal' ? 1 : 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      if (solid) {
+        const S = SOLID_STRIDE * 4;
+        enable(L.a_pos, 0);
+        gl.vertexAttribPointer(L.a_pos, 3, gl.FLOAT, false, S, 0);
+        enable(L.a_norm, 0);
+        gl.vertexAttribPointer(L.a_norm, 3, gl.FLOAT, false, S, 12);
+        enable(L.a_color, 0);
+        gl.vertexAttribPointer(L.a_color, 4, gl.FLOAT, false, S, 24);
+        enable(L.a_mode, 0);
+        gl.vertexAttribPointer(L.a_mode, 1, gl.FLOAT, false, S, 40);
+      } else {
         enable(L.a_pos, 0);
         gl.vertexAttribPointer(L.a_pos, 2, gl.FLOAT, false, 28, 0);
         enable(L.a_color, 0);
         gl.vertexAttribPointer(L.a_color, 4, gl.FLOAT, false, 28, 8);
         enable(L.a_mode, 0);
         gl.vertexAttribPointer(L.a_mode, 1, gl.FLOAT, false, 28, 24);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
-        const off = at[i] * STRIDE * 4;
-        enable(L.a_inst, 1);
-        gl.vertexAttribPointer(L.a_inst, 4, gl.FLOAT, false, STRIDE * 4, off);
-        enable(L.a_inst2, 1);
-        gl.vertexAttribPointer(L.a_inst2, 3, gl.FLOAT, false, STRIDE * 4, off + 16);
-        inst.draw(nVert, nInst);
-        if (pass === 'body') this.drawn += nInst;
-      });
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
+      const off = at[i] * STRIDE * 4;
+      enable(L.a_inst, 1);
+      gl.vertexAttribPointer(L.a_inst, 4, gl.FLOAT, false, STRIDE * 4, off);
+      enable(L.a_inst2, 1);
+      gl.vertexAttribPointer(L.a_inst2, 3, gl.FLOAT, false, STRIDE * 4, off + 16);
+      inst.draw(nVert, nInst);
+    };
+    if (solid) {
+      // Fahrbahn: Tiefe prüfen, nicht schreiben
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(false);
+      this.solids.forEach((s, i) => draw(i, s.flat, s.nFlat));
+      // Körper mit Tiefe
+      gl.depthMask(true);
+      // Brückenfahrzeuge folgen: Tiefe danach zurücksetzen
+      const reset = this.group < 2 && groupSlice(f, 2).counts.some((c) => c);
+      if (reset) {
+        gl.stencilMask(0xff);
+        gl.clearStencil(0);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      }
+      this.solids.forEach((s, i) => draw(i, s.body, s.nBody));
+      if (reset) {
+        // nur sichtbare Körperpixel (Stencil) zurücksetzen
+        gl.colorMask(false, false, false, false);
+        gl.depthFunc(gl.ALWAYS);
+        gl.depthRange(1, 1);
+        gl.stencilFunc(gl.EQUAL, 1, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
+        this.solids.forEach((s, i) => draw(i, s.body, s.nBody));
+        gl.colorMask(true, true, true, true);
+        gl.disable(gl.STENCIL_TEST);
+        // Kachelmasken neu zeichnen lassen
+        const painter = (this.map as unknown as { painter?: { currentStencilSource?: string } }).painter;
+        if (painter) painter.currentStencilSource = undefined;
+      }
+    } else {
+      gl.disable(gl.DEPTH_TEST);
+      for (const pass of ['shadow', 'body'] as const) this.meshes.forEach((mesh, i) => draw(i, pass === 'shadow' ? mesh.shadow : mesh.body, pass === 'shadow' ? mesh.nShadow : mesh.nBody));
+    }
+    this.drawn = mine.counts.reduce((a, b) => a + b, 0);
+    this.mode = solid ? 'solid' : 'flat';
     // Zustand für MapLibre zurücksetzen
     for (const l of [L.a_inst, L.a_inst2]) inst.divisor(l, 0);
-    for (const l of Object.values(L)) gl.disableVertexAttribArray(l);
+    for (const l of Object.values(L)) if (l >= 0) gl.disableVertexAttribArray(l);
   }
 }

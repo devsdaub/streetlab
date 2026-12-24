@@ -55,9 +55,9 @@ export class SimView {
   importMsg = '';
   waveMsg = '';
 
-  /** Fahrzeuge im Gelände; im Tunnel (gedämpft, unter dem Gelände) und auf Brücken eigene Ebenen */
+  /** Fahrzeuge im Gelände; im Tunnel (gedämpft, unter dem Gelände, stets flach) und auf Brücken eigene Ebenen */
   readonly layer = new VehicleLayer('sim-vehicles', 1);
-  readonly layerDown = new VehicleLayer('sim-vehicles-down', 0, 0.45);
+  readonly layerDown = new VehicleLayer('sim-vehicles-down', 0, 0.45, false);
   readonly layerUp = new VehicleLayer('sim-vehicles-up', 2);
   private get layers() {
     return [this.layerDown, this.layer, this.layerUp];
