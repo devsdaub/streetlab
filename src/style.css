@@ -172,6 +172,8 @@ code { font: 11px/1.4 ui-monospace, Consolas, monospace; padding: 1px 5px; borde
 .mh-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .mh-text b { font-weight: 600; }
 .mh-text span { color: var(--muted); font-size: 12px; }
+.mh-controls { display: flex; align-items: center; gap: 8px; flex: none; }
+.mh-level { flex: none; width: 116px; }
 .mh-exit { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; font-size: 12px; }
 .mh-exit:hover { background: var(--surface-3); color: var(--text); }
 

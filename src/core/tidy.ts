@@ -11,6 +11,9 @@ import {
   corridorLength,
   corridorPoints,
   healNode,
+  levelAt,
+  levelAtEnd,
+  mapSpans,
   mergeNodes,
   moveNode,
   removeCorridor,
@@ -101,6 +104,7 @@ function pullBack(net: Net, cid: string, end: End, d: number): boolean {
   while (first + 1 < cross.length && cross[first + 1].at <= 0) first++;
   c.cross = cross.slice(first).filter((e) => e.at < 1);
   c.cross[0] = { ...c.cross[0], at: 0 };
+  mapSpans(net, cid, (at) => (at * L - off) / (L - d));
   moveNode(net, c[end], proj.inv(p) as LngLat);
   return true;
 }
@@ -120,6 +124,8 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
     if (arms.length !== 1 || keep?.(nodeId)) continue;
     const { c, end } = arms[0];
     const proj = localProjection(n.pos);
+    // Ende im Tunnel bzw. auf der Brücke: nur Straßen derselben Ebene zählen
+    const level = levelAtEnd(c, end);
     const near = () => {
       const here = proj.fwd(net.nodes[c[end]].pos);
       let best: { o: Corridor; d: number; at: number; p: Vec } | null = null;
@@ -132,7 +138,7 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
         if (all.every((x) => x[0] < lng - dLng) || all.every((x) => x[0] > lng + dLng) || all.every((x) => x[1] < lat - dLat) || all.every((x) => x[1] > lat + dLat)) continue;
         const pts = all.map(proj.fwd);
         const h = nearestOn(pts, here);
-        if (h.d < GAP && (!best || h.d < best.d)) best = { o, d: h.d, at: h.at, p: h.p };
+        if (h.d < GAP && levelAt(o, h.at) === level && (!best || h.d < best.d)) best = { o, d: h.d, at: h.at, p: h.p };
       }
       return best;
     };

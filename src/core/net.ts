@@ -8,7 +8,7 @@
  * abgeleitet.
  */
 import { localProjection, smoothWithIndex, type Vec } from '../geometry';
-import { defaultJunction, uid, type JunctionSettings, type LngLat, type Road, type Section, type Strip } from '../model';
+import { defaultJunction, normStructure, uid, type JunctionSettings, type LngLat, type Road, type RoadStructure, type Section, type Strip, type Structure } from '../model';
 
 export interface NetNode {
   id: string;
@@ -45,6 +45,14 @@ export interface Corridor {
   speed?: number;
   /** OSM-Wege, aus denen der Straßenzug entstand (Import) — erkennt doppelt Übernommenes */
   osm?: number[];
+  /** Bauwerke (Brücke, Tunnel) entlang der Lage, aufsteigend, ohne Überlappung */
+  structures?: Span[];
+}
+
+/** Bauwerk im Straßenzug zwischen den Lagen from < to (Anteil 0…1 der Länge) */
+export interface Span extends Structure {
+  from: number;
+  to: number;
 }
 
 export interface Net {
@@ -228,6 +236,69 @@ export function eventAt(c: Corridor, at: number): number {
   return k;
 }
 
+// ---- Bauwerke (Brücke, Tunnel) -----------------------------------------------------
+
+/** kürzestes Bauwerk (Anteil der Länge) */
+const SPAN_MIN = 1e-4;
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+/**
+ * Bauwerke ordnen und zuschneiden: gleiche Nachbarn (Art, Ebene) werden eins, bei Überlappung
+ * gilt das frühere. Leere Liste → undefined.
+ */
+export function cleanSpans(list: Span[] | undefined): Span[] | undefined {
+  if (!list?.length) return undefined;
+  const sorted = list
+    .map((x) => ({ ...normStructure(x), from: clamp01(x.from), to: clamp01(x.to) }))
+    .filter((x) => x.to - x.from > SPAN_MIN)
+    .sort((a, b) => a.from - b.from || b.to - a.to);
+  const out: Span[] = [];
+  for (const x of sorted) {
+    const last = out[out.length - 1];
+    if (last && last.kind === x.kind && last.layer === x.layer && x.from <= last.to + SPAN_MIN) {
+      last.to = Math.max(last.to, x.to);
+      continue;
+    }
+    if (last && x.from < last.to) {
+      x.from = last.to;
+      if (x.to - x.from <= SPAN_MIN) continue;
+    }
+    out.push(x);
+  }
+  return out.length ? out : undefined;
+}
+
+/** Bauwerke auf den Ausschnitt lo…hi beschränken und auf 0…1 umrechnen */
+function sliceSpans(list: Span[] | undefined, lo: number, hi: number): Span[] | undefined {
+  const w = hi - lo || 1;
+  return cleanSpans((list ?? []).filter((x) => x.to > lo && x.from < hi).map((x) => ({ ...x, from: (Math.max(x.from, lo) - lo) / w, to: (Math.min(x.to, hi) - lo) / w })));
+}
+
+/** Bauwerke mit einer Abbildung der Lage verschieben (z. B. Ende zurückgenommen) */
+export function mapSpans(net: Net, cid: string, f: (at: number) => number) {
+  const c = net.corridors[cid];
+  if (!c.structures) return;
+  touchCorridor(net, cid);
+  const next = cleanSpans(c.structures.map((x) => ({ ...x, from: f(x.from), to: f(x.to) })));
+  if (next) c.structures = next;
+  else delete c.structures;
+}
+
+/** Bauwerk an Lage `at` (innen, nicht genau auf der Grenze) */
+export function structureAt(c: Corridor, at: number): Span | undefined {
+  return c.structures?.find((x) => at > x.from + 1e-6 && at < x.to - 1e-6);
+}
+
+/** Ebene an Lage `at`: 0 = Gelände, Brücke > 0, Tunnel < 0 */
+export const levelAt = (c: Corridor, at: number) => structureAt(c, at)?.layer ?? 0;
+
+/** Ebene am Ende eines Straßenzugs (Bauwerk reicht bis ans Ende) */
+export function levelAtEnd(c: Corridor, end: End): number {
+  const x = end === 'a' ? c.structures?.[0] : c.structures?.[c.structures.length - 1];
+  if (!x) return 0;
+  return (end === 'a' ? x.from <= 1e-6 : x.to >= 1 - 1e-6) ? x.layer : 0;
+}
+
 /**
  * Lage (0…1) zu einer Bogenlänge auf der geglätteten Mittellinie — genaue Umkehrung der Ableitung,
  * die Ereignisse auf die geglättete Kurve legt.
@@ -266,6 +337,10 @@ function checkCorridor(net: Net, c: Corridor, errs: string[]) {
   for (let i = 1; i < c.cross.length; i++) if (!(c.cross[i].at > c.cross[i - 1].at) || c.cross[i].at > 1) errs.push(`Straßenzug ${c.id}: Querschnitte nicht aufsteigend`);
   for (const e of c.cross) if (!e.profile.length) errs.push(`Straßenzug ${c.id}: leerer Querschnitt`);
   if ([...c.shape].some((q) => !Number.isFinite(q[0]) || !Number.isFinite(q[1]))) errs.push(`Straßenzug ${c.id}: ungültiger Stützpunkt`);
+  (c.structures ?? []).forEach((x, i, l) => {
+    if (!(x.from >= 0 && x.to <= 1 && x.to - x.from > 0) || (i > 0 && x.from < l[i - 1].to - 1e-9)) errs.push(`Straßenzug ${c.id}: Bauwerke ungeordnet`);
+    if (!['bridge', 'tunnel', 'covered'].includes(x.kind) || !Number.isInteger(x.layer)) errs.push(`Straßenzug ${c.id}: Bauwerk ungültig`);
+  });
 }
 
 function checkNode(net: Net, n: NetNode, errs: string[], ends: number) {
@@ -371,6 +446,20 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     if (vertex) vertex.ev = k;
     else if (s > 0.01 && s < base.length - 0.01) items.push({ s, p: placeAt(ev.at), ref: { kind: 'event' }, ev: k });
   });
+  // Bauwerksgrenzen: vorhandener Punkt (±0,5 m) oder Hilfspunkt
+  const spanItems = (c.structures ?? []).map((x) =>
+    [x.from, x.to].map((at) => {
+      const s = at * base.length;
+      if (s <= 0.01) return items[0];
+      if (s >= base.length - 0.01) return items[corner.length - 1];
+      let best: Item | undefined;
+      for (const it of items) if (Math.abs(it.s - s) < 0.5 && (!best || Math.abs(it.s - s) < Math.abs(best.s - s))) best = it;
+      if (best) return best;
+      const it: Item = { s, p: placeAt(at), ref: { kind: 'event' } };
+      items.push(it);
+      return it;
+    }),
+  );
   // stabil sortieren: bei gleicher Lage der Stützpunkt vor dem Hilfspunkt
   items.sort((x, y) => x.s - y.s || (x.ref.kind === 'event' ? 1 : 0) - (y.ref.kind === 'event' ? 1 : 0));
   const sections: Section[] = [];
@@ -382,6 +471,11 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     sections.push({ index, profile: ev.profile, key, event: x.ev, ...(ev.transition ? { transition: ev.transition } : {}) });
     for (const [from, to] of Object.entries(ev.links ?? {})) links[`${key}|${from}`] = to;
   });
+  const structures: RoadStructure[] = [];
+  (c.structures ?? []).forEach((x, k) => {
+    const [from, to] = spanItems[k].map((it) => items.indexOf(it));
+    if (to > from) structures.push({ kind: x.kind, layer: x.layer, from, to });
+  });
   const road: Road = {
     id: c.id,
     name: c.name,
@@ -391,6 +485,7 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     nodes: { a: c.a, b: c.b },
     ...(sections.length ? { sections } : {}),
     ...(c.speed ? { speed: c.speed } : {}),
+    ...(structures.length ? { structures } : {}),
   };
   const [na, nb] = [net.nodes[c.a], net.nodes[c.b]];
   if (c.osm || na.osm || nb.osm) road.osm = { ...(na.osm ? { a: na.osm } : {}), ...(nb.osm ? { b: nb.osm } : {}), ...(c.osm ? { ways: c.osm } : {}) };
@@ -467,8 +562,17 @@ function remapArms(st: JunctionSettings, map: (key: string) => string | undefine
  */
 export function fromProject(p: LegacyRoads): Net {
   const net = emptyNet();
+  // Punkte im Inneren eines Bauwerks verbinden sich nur mit derselben Ebene — oder mit dem Ende
+  // einer anderen Straße (Rampe auf die Brücke)
+  const ends = new Set<string>();
+  for (const r of p.roads) if (r.points.length) ends.add(posKey(r.points[0])).add(posKey(r.points[r.points.length - 1]));
+  const keyOf = (r: Road, i: number) => {
+    const k = posKey(r.points[i]);
+    const x = ends.has(k) ? undefined : r.structures?.find((s) => s.layer !== 0 && s.from < i && i < s.to);
+    return x ? `${k}@${x.layer}` : k;
+  };
   const shared = new Map<string, Set<string>>();
-  for (const r of p.roads) for (const q of r.points) shared.set(posKey(q), (shared.get(posKey(q)) ?? new Set()).add(r.id));
+  for (const r of p.roads) r.points.forEach((_, i) => shared.set(keyOf(r, i), (shared.get(keyOf(r, i)) ?? new Set()).add(r.id)));
   const nodeAt = new Map<string, string>();
   /** je Knoten: alte Arm-ID → neue */
   const armMap = new Map<string, Map<string, string>>();
@@ -477,14 +581,13 @@ export function fromProject(p: LegacyRoads): Net {
     if (!m) armMap.set(node, (m = new Map()));
     if (!m.has(from)) m.set(from, to);
   };
-  const node = (q: LngLat, osm?: number) => {
-    const k = posKey(q);
+  const node = (q: LngLat, k: string, osm?: number) => {
     let id = nodeAt.get(k);
     if (!id) {
       id = uid();
       nodeAt.set(k, id);
       net.nodes[id] = { id, pos: [q[0], q[1]] };
-      if (p.junctions?.[k]) net.nodes[id].junction = structuredClone(p.junctions[k]);
+      if (p.junctions?.[posKey(q)]) net.nodes[id].junction = structuredClone(p.junctions[posKey(q)]);
     }
     if (osm && !net.nodes[id].osm) net.nodes[id].osm = osm;
     return id;
@@ -492,7 +595,7 @@ export function fromProject(p: LegacyRoads): Net {
   for (const r of p.roads) {
     if (r.points.length < 2) continue;
     const cuts = [0];
-    for (let i = 1; i < r.points.length - 1; i++) if ((shared.get(posKey(r.points[i]))?.size ?? 0) >= 2) cuts.push(i);
+    for (let i = 1; i < r.points.length - 1; i++) if ((shared.get(keyOf(r, i))?.size ?? 0) >= 2) cuts.push(i);
     cuts.push(r.points.length - 1);
     for (let k = 0; k < cuts.length - 1; k++) {
       const [i0, i1] = [cuts[k], cuts[k + 1]];
@@ -514,11 +617,16 @@ export function fromProject(p: LegacyRoads): Net {
         cross.push(ev);
       }
       if (cross.length > 1 && cross[1].at <= 0) cross.splice(1, 1);
-      const a = node(pts[0], k === 0 ? r.osm?.a : undefined);
-      const b = node(pts[pts.length - 1], k === cuts.length - 2 ? r.osm?.b : undefined);
+      const structures = cleanSpans(
+        (r.structures ?? [])
+          .filter((x) => x.to > i0 && x.from < i1)
+          .map((x) => ({ kind: x.kind, layer: x.layer, from: fractionOfVertex(pts, Math.max(x.from, i0) - i0), to: fractionOfVertex(pts, Math.min(x.to, i1) - i0) })),
+      );
+      const a = node(pts[0], keyOf(r, i0), k === 0 ? r.osm?.a : undefined);
+      const b = node(pts[pts.length - 1], keyOf(r, i1), k === cuts.length - 2 ? r.osm?.b : undefined);
       mapArm(a, `${r.id}:f`, armKey(id, 'a'));
       mapArm(b, `${r.id}:b`, armKey(id, 'b'));
-      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}) };
+      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}), ...(structures ? { structures } : {}) };
     }
   }
   for (const n of Object.values(net.nodes)) if (n.junction) remapArms(n.junction, (k) => armMap.get(n.id)?.get(k));
@@ -622,9 +730,9 @@ export type Anchor = { node: string } | { corridor: string; at: number } | { pos
 /**
  * Was liegt bei p im Netz (Abstand bis `tol` Meter)? Ein Knoten, eine Stelle auf einem Straßenzug
  * (als Lage), sonst nichts. `skipNode` / `skipCorridors` werden übergangen (z. B. der gerade
- * gezogene Knoten und seine Straßen).
+ * gezogene Knoten und seine Straßen); Stellen auf einer anderen Ebene als `level` zählen nicht.
  */
-export function anchorAt(net: Net, p: LngLat, tol = 0.05, skipNode?: string, skipCorridors?: Set<string>): Anchor {
+export function anchorAt(net: Net, p: LngLat, tol = 0.05, skipNode?: string, skipCorridors?: Set<string>, level = 0): Anchor {
   const proj = localProjection(p);
   const near = nearby(net, p, Math.max(tol, 0.5));
   for (const n of near.nodes) {
@@ -646,6 +754,8 @@ export function anchorAt(net: Net, p: LngLat, tol = 0.05, skipNode?: string, ski
           const at = (acc + t * l) / (total || 1);
           if (at * total < 0.5 && c.a !== skipNode) return { node: c.a };
           if ((1 - at) * total < 0.5 && c.b !== skipNode) return { node: c.b };
+          // andere Ebene (Brücke, Tunnel): kein Anschluss
+          if (levelAt(c, at) !== level) break;
           return { corridor: c.id, at };
         }
       }
@@ -757,10 +867,15 @@ export function splitCorridor(net: Net, cid: string, at: number): string {
     ...c.cross.filter((e) => e.at > cut).map((e) => ({ ...e, at: (e.at - cut) / (1 - cut) })),
   ];
   const far = c.b;
+  const spansA = sliceSpans(c.structures, 0, cut), spansB = sliceSpans(c.structures, cut, 1);
   net.corridors[secondId] = { ...structuredClone(c), id: secondId, a: nodeId, b: far, shape: second.slice(1, -1), cross: structuredClone(crossB) };
   c.b = nodeId;
   c.shape = first.slice(1, -1);
   c.cross = crossA;
+  if (spansA) c.structures = spansA;
+  else delete c.structures;
+  if (spansB) net.corridors[secondId].structures = spansB;
+  else delete net.corridors[secondId].structures;
   moveArm(net, far, armKey(cid, 'b'), armKey(secondId, 'b'));
   return nodeId;
 }
@@ -808,6 +923,7 @@ export function reverseCorridor(net: Net, cid: string) {
   [c.a, c.b] = [b, a];
   c.shape = c.shape.slice().reverse();
   c.cross = events;
+  if (c.structures) c.structures = cleanSpans(c.structures.map((x) => ({ ...x, from: 1 - x.to, to: 1 - x.from })))!;
   // Arm „a“ lag am alten Anfang und heißt jetzt „b“ (und umgekehrt)
   if (a === b) swapArms(net, a, armKey(cid, 'a'), armKey(cid, 'b'));
   else {
@@ -823,16 +939,29 @@ export function reverseCorridor(net: Net, cid: string) {
 export function healNode(net: Net, nodeId: string): boolean {
   const list = corridorsAt(net, nodeId);
   if (list.length !== 2 || net.nodes[nodeId].junction) return false;
-  let [x, y] = list;
+  const [x, y] = list;
   if (x === y || x.name !== y.name || x.smooth !== y.smooth || x.speed !== y.speed) return false;
   if ((x.a === nodeId) === (x.b === nodeId) || (y.a === nodeId) === (y.b === nodeId)) return false;
-  const xEnd = x.b === nodeId ? x.a : x.b, yEnd = y.a === nodeId ? y.b : y.a;
-  if (xEnd === yEnd) return false; // würde einen Ring ohne Knoten ergeben
   const xLast = x.b === nodeId ? x.cross[x.cross.length - 1].profile : x.cross[0].profile;
   const yFirst = y.a === nodeId ? y.cross[0].profile : y.cross[y.cross.length - 1].profile;
-  const flip = (prof: Strip[]) => prof.slice().reverse().map((s) => ({ ...s, dir: -s.dir as 1 | -1 }));
-  const xs = x.b === nodeId ? xLast : flip(xLast), ys = y.a === nodeId ? yFirst : flip(yFirst);
+  const xs = x.b === nodeId ? xLast : flipProfile(xLast), ys = y.a === nodeId ? yFirst : flipProfile(yFirst);
   if (!sameCross(xs, ys)) return false;
+  return joinAt(net, nodeId, x.id, y.id, true) !== null;
+}
+
+const flipProfile = (prof: Strip[]) => prof.slice().reverse().map((s) => ({ ...s, dir: -s.dir as 1 | -1 }));
+
+/**
+ * Zwei Straßenzüge am Knoten zu einem verbinden (der erste behält ID, Name und Tempo). Wechselt der
+ * Querschnitt dort, entsteht ein Ereignis. `drop`: Knoten danach entfernen (es hängt sonst nichts
+ * mehr daran). Gibt die Lage der alten Grenze im verbundenen Straßenzug zurück, null = nicht möglich.
+ */
+export function joinAt(net: Net, nodeId: string, xId: string, yId: string, drop: boolean): number | null {
+  let x = net.corridors[xId], y = net.corridors[yId];
+  if (!x || !y || x === y) return null;
+  if ((x.a === nodeId) === (x.b === nodeId) || (y.a === nodeId) === (y.b === nodeId)) return null;
+  const xEnd = x.b === nodeId ? x.a : x.b, yEnd = y.a === nodeId ? y.b : y.a;
+  if (xEnd === yEnd) return null; // würde einen Ring ohne Knoten ergeben
   // x endet am Knoten, y beginnt dort
   if (x.b !== nodeId) reverseCorridor(net, x.id);
   if (y.a !== nodeId) reverseCorridor(net, y.id);
@@ -840,23 +969,30 @@ export function healNode(net: Net, nodeId: string): boolean {
   touchCorridor(net, x.id);
   touchCorridor(net, y.id);
   touchNode(net, nodeId);
-  // y verliert seinen ersten Querschnitt: dessen Streifen heißen nun wie die von x
   const lastX = x.cross[x.cross.length - 1].profile;
+  const same = sameCross(lastX, y.cross[0].profile);
+  // gleicher Querschnitt: y verliert seinen ersten, dessen Streifen heißen nun wie die von x
   const ren = new Map<string, string>();
-  y.cross[0].profile.forEach((s, i) => lastX[i] && s.id !== lastX[i].id && ren.set(s.id, lastX[i].id));
+  if (same) y.cross[0].profile.forEach((s, i) => lastX[i] && s.id !== lastX[i].id && ren.set(s.id, lastX[i].id));
   const lx = corridorLength(net, x), ly = corridorLength(net, y), L = lx + ly || 1;
   const cut = lx / L;
-  const tail = y.cross.slice(1).map((e, i) => ({ ...e, at: cut + e.at * (1 - cut), ...(i === 0 && e.links ? { links: renameLinks(e.links, ren) } : {}) }));
+  const tail = (same ? y.cross.slice(1) : y.cross).map((e, i) => ({ ...e, at: cut + e.at * (1 - cut), ...(same && i === 0 && e.links ? { links: renameLinks(e.links, ren) } : {}) }));
   x.cross = [...x.cross.map((e) => ({ ...e, at: e.at * cut })), ...tail];
+  const spans = cleanSpans([...(x.structures ?? []).map((e) => ({ ...e, from: e.from * cut, to: e.to * cut })), ...(y.structures ?? []).map((e) => ({ ...e, from: cut + e.from * (1 - cut), to: cut + e.to * (1 - cut) }))]);
+  if (spans) x.structures = spans;
+  else delete x.structures;
+  x.smooth = x.smooth && y.smooth;
   x.shape = [...x.shape, net.nodes[nodeId].pos, ...y.shape];
   const far = y.b;
   x.b = far;
   delete net.corridors[y.id];
-  delete net.nodes[nodeId];
+  moveArm(net, nodeId, armKey(x.id, 'b'), null);
+  moveArm(net, nodeId, armKey(y.id, 'a'), null);
+  if (drop) delete net.nodes[nodeId];
   moveArm(net, far, armKey(y.id, 'b'), armKey(x.id, 'b'));
   // keine Verziehung dazwischen: am fernen Ende gelten jetzt die Streifen-IDs von x
-  if (y.cross.length === 1) renameStripsAt(net, far, ren);
-  return true;
+  if (same && y.cross.length === 1) renameStripsAt(net, far, ren);
+  return cut;
 }
 
 /** Kreuzungseinstellungen zweier Knoten zusammenführen (die von `into` haben Vorrang) */
@@ -1033,10 +1169,105 @@ export function setTransition(net: Net, boundary: string, length: number | undef
   else delete ev.transition;
 }
 
+/** Bauwerk zwischen den Lagen at0 < at1 setzen (null = ebenerdig); davor und danach bleibt alles */
+export function setStructure(net: Net, cid: string, at0: number, at1: number, st: Structure | null) {
+  const c = net.corridors[cid];
+  touchCorridor(net, cid);
+  if (at0 < 1e-4) at0 = 0;
+  if (at1 > 1 - 1e-4) at1 = 1;
+  const rest: Span[] = [];
+  for (const x of c.structures ?? []) {
+    if (x.to <= at0 + 1e-9 || x.from >= at1 - 1e-9) rest.push({ ...x });
+    else {
+      if (x.from < at0) rest.push({ ...x, to: at0 });
+      if (x.to > at1) rest.push({ ...x, from: at1 });
+    }
+  }
+  if (st) rest.push({ ...normStructure(st), from: at0, to: at1 });
+  const next = cleanSpans(rest);
+  if (next) c.structures = next;
+  else delete c.structures;
+}
+
+/** Richtung eines Arms vom Knoten weg (Sehne über die ersten 10 m, lokale Meter) */
+function armDir(net: Net, c: Corridor, end: End): Vec {
+  const pts = corridorPoints(net, c);
+  const line = end === 'a' ? pts : pts.slice().reverse();
+  const proj = localProjection(line[0]);
+  const q = line.map(proj.fwd);
+  let acc = 0, p = q[q.length - 1];
+  for (let i = 1; i < q.length; i++) {
+    const l = Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]);
+    if (acc + l >= 10) {
+      const t = (10 - acc) / (l || 1);
+      p = [q[i - 1][0] + (q[i][0] - q[i - 1][0]) * t, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * t];
+      break;
+    }
+    acc += l;
+  }
+  const l = Math.hypot(p[0], p[1]) || 1;
+  return [p[0] / l, p[1] / l];
+}
+
+/**
+ * Kreuzungen an den Enden der Bauwerke eines Straßenzugs auflösen: Endet eine Brücke oder ein Tunnel
+ * an einem Kreuzungsknoten mit vier Armen (je zwei gegenüber), laufen beide Straßen dort durch,
+ * der Knoten entfällt und das Bauwerk reicht über die gekreuzte Straße hinaus. Gibt die
+ * Straßenzüge zurück, die dabei verbunden wurden.
+ */
+export function liftCrossings(net: Net, cid: string): string[] {
+  const out: string[] = [];
+  for (let guard = 0; guard < 8; guard++) {
+    const c = net.corridors[cid];
+    if (!c) break;
+    let done = true;
+    for (const end of ['a', 'b'] as End[]) {
+      const level = levelAtEnd(c, end);
+      const nodeId = c[end];
+      if (!level || !net.nodes[nodeId]) continue;
+      const arms = armsAt(net, nodeId);
+      if (arms.length !== 4 || new Set(arms.map((x) => x.c.id)).size !== 4) continue;
+      const dirs = arms.map((x) => armDir(net, x.c, x.end));
+      const mine = arms.findIndex((x) => x.c.id === cid);
+      const cos = (i: number, j: number) => dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1];
+      const others = [0, 1, 2, 3].filter((i) => i !== mine);
+      const along = others.reduce((m, i) => (cos(mine, i) < cos(mine, m) ? i : m), others[0]);
+      const [o1, o2] = others.filter((i) => i !== along);
+      if (cos(mine, along) > -0.85 || cos(o1, o2) > -0.85) continue;
+      if (levelAtEnd(arms[o1].c, arms[o1].end) === level || levelAtEnd(arms[o2].c, arms[o2].end) === level) continue;
+      // Platz über der gekreuzten Straße: halbe Breite plus Rand
+      const half = Math.max(...[o1, o2].map((i) => {
+        const x = arms[i];
+        const prof = x.end === 'a' ? x.c.cross[0].profile : x.c.cross[x.c.cross.length - 1].profile;
+        return prof.reduce((w, s) => w + s.width, 0) / 2;
+      }));
+      const nextId = arms[along].c.id, oa = arms[o1].c.id, ob = arms[o2].c.id;
+      const cut = joinAt(net, nodeId, cid, nextId, false);
+      if (cut === null) continue;
+      if (joinAt(net, nodeId, oa, ob, true) === null) {
+        // gekreuzte Straße bleibt am Knoten (Ring) — Knoten behalten
+      }
+      const j = net.corridors[cid];
+      const L = corridorLength(net, j) || 1;
+      const ext = (half + 4) / L;
+      const span = j.structures?.find((x) => Math.abs(x.to - cut) < 1e-6 || Math.abs(x.from - cut) < 1e-6);
+      if (span) {
+        if (Math.abs(span.to - cut) < 1e-6) setStructure(net, cid, span.from, Math.min(1, cut + ext), span);
+        else setStructure(net, cid, Math.max(0, cut - ext), span.to, span);
+      }
+      out.push(cid, oa);
+      done = false;
+      break;
+    }
+    if (done) break;
+  }
+  return out;
+}
+
 /**
  * Kreuzungen eines (neu gezeichneten) Straßenzugs mit anderen: an jedem Schnittpunkt werden beide
  * geteilt und über einen gemeinsamen Knoten verbunden. Schnitte nahe einem Ende zählen nicht —
- * dort hat das Einrasten schon entschieden.
+ * dort hat das Einrasten schon entschieden — und ebenso wenig Schnitte verschiedener Ebenen.
  */
 export function connectCrossings(net: Net, cid: string): number {
   let made = 0;
@@ -1076,6 +1307,8 @@ export function connectCrossings(net: Net, cid: string): number {
             const sP = cumP[i - 1] + t * Math.hypot(r[0], r[1]), sQ = cumQ[j - 1] + u * Math.hypot(s[0], s[1]);
             // an den Enden (Einrasten) oder an einem gemeinsamen Knoten: keine neue Kreuzung
             if (sP < 1 || sP > LP - 1 || sQ < 1 || sQ > LQ - 1) continue;
+            // verschiedene Ebenen (Brücke, Tunnel) kreuzen ohne Knoten
+            if (levelAt(c, sP / LP) !== levelAt(o, sQ / LQ)) continue;
             hit = { mineId: id, other: o.id, atMine: sP / LP, atOther: sQ / LQ };
           }
         if (hit) break;

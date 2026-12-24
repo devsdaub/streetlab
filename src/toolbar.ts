@@ -2,11 +2,14 @@
 import type { Map as MapLibre } from 'maplibre-gl';
 import type { Editor, Mode } from './editor';
 import { icon, logo, toolIcon } from './icons';
-import { PRESETS, presetProfile } from './model';
+import { PRESETS, normStructure, presetProfile, type StructureKind } from './model';
 import { presetPicker, profileSvg } from './presets';
 import type { SimView } from './simview';
 import type { Store } from './store';
-import { h } from './ui';
+import { h, select } from './ui';
+
+/** Was „Abschnitt ziehen“ setzt: den Querschnitt oder ein Bauwerk (null = ebenerdig) */
+export type BrushTarget = 'profile' | 'ground' | 'bridge' | 'tunnel';
 
 /** Werkzeuge im Dock: Modus, Icon, Name, Taste, Kurzbeschreibung */
 export const TOOLS: { mode: Mode; label: string; key: string; hint: string }[] = [
@@ -24,6 +27,8 @@ const WITH_PRESET: Mode[] = ['draw', 'curve', 'section'];
 
 export class Toolbar {
   private drawPreset = 0;
+  /** Abschnitt ziehen: Querschnitt oder Bauwerk */
+  brushTarget: BrushTarget = 'profile';
   /** Verkehrssimulation (gesetzt von main) */
   sim: SimView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
@@ -75,6 +80,55 @@ export class Toolbar {
     this.editor.drawProfile = presetProfile(i);
     this.editor.onDraft();
     this.render();
+  }
+
+  /** Bauwerk für neue Straßen (null = ebenerdig) */
+  setDrawStructure(kind: Exclude<StructureKind, 'covered'> | null) {
+    this.editor.drawStructure = kind ? normStructure({ kind }) : null;
+    this.editor.onDraft();
+    this.hintKey = '';
+    this.render();
+  }
+
+  /** Was „Abschnitt ziehen“ setzt */
+  setBrushTarget(t: BrushTarget) {
+    this.brushTarget = t;
+    this.hintKey = '';
+    this.render();
+  }
+
+  /** Ebene neuer Straßen bzw. was der Abschnitt bekommt — schmale Auswahl im Hinweis */
+  private levelControl(mode: Mode) {
+    if (mode === 'section')
+      return h(
+        'div',
+        { class: 'mh-level', title: 'Was der gezogene Abschnitt bekommt' },
+        select<BrushTarget>(
+          [
+            { value: 'profile', label: 'Querschnitt' },
+            { value: 'bridge', label: 'Brücke' },
+            { value: 'tunnel', label: 'Tunnel' },
+            { value: 'ground', label: 'Gelände' },
+          ],
+          this.brushTarget,
+          (v) => this.setBrushTarget(v),
+          'brush-target',
+        ),
+      );
+    return h(
+      'div',
+      { class: 'mh-level', title: 'Ebene der neuen Straße: Brücken und Tunnel kreuzen ohne Knoten' },
+      select<string>(
+        [
+          { value: 'ground', label: 'Gelände' },
+          { value: 'bridge', label: 'Brücke' },
+          { value: 'tunnel', label: 'Tunnel' },
+        ],
+        this.editor.drawStructure?.kind ?? 'ground',
+        (v) => this.setDrawStructure(v === 'ground' ? null : (v as 'bridge' | 'tunnel')),
+        'draw-level',
+      ),
+    );
   }
 
   /** Galerie öffnen; die Wahl gilt für die nächste gezeichnete Straße */
@@ -202,7 +256,7 @@ export class Toolbar {
   }
 
   private renderHint(mode: Mode) {
-    const key = `${mode}|${this.drawPreset}`;
+    const key = `${mode}|${this.drawPreset}|${this.brushTarget}|${this.editor.drawStructure?.kind ?? ''}`;
     if (key === this.hintKey) return;
     this.hintKey = key;
     const t = TOOLS.find((x) => x.mode === mode);
@@ -211,10 +265,13 @@ export class Toolbar {
       this.hint.classList.remove('show');
       return;
     }
+    const controls = WITH_PRESET.includes(mode)
+      ? h('div', { class: 'mh-controls' }, ...(mode === 'section' && this.brushTarget !== 'profile' ? [] : [this.presetButton()]), this.levelControl(mode))
+      : null;
     this.hint.replaceChildren(
       h('span', { class: 'mh-ico' }, toolIcon(mode, 20)),
       h('div', { class: 'mh-text' }, h('b', {}, t.label), h('span', {}, t.hint)),
-      ...(WITH_PRESET.includes(mode) ? [this.presetButton()] : []),
+      ...(controls ? [controls] : []),
       h('button', { type: 'button', class: 'mh-exit', title: 'Werkzeug beenden', 'data-action': 'exit-tool', onclick: () => this.editor.cancel() }, h('kbd', {}, 'Esc'), 'Beenden'),
     );
     this.hint.classList.add('show');

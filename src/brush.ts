@@ -8,9 +8,11 @@ import type { Feature, Polygon } from 'geojson';
 import type { Editor } from './editor';
 import { band, localProjection, slicePolyline, smoothWithIndex, type Vec } from './geometry';
 import { EMPTY, setData } from './map';
-import { leftEdge, type LngLat, type Road, type Strip } from './model';
-import { corridorPoints, eventAt, fractionAtSmoothed, setCross, type Net } from './core/net';
+import { STRUCTURE_LABELS, leftEdge, normStructure, type LngLat, type Road, type Strip } from './model';
+import { corridorPoints, corridorsAt, eventAt, fractionAtSmoothed, liftCrossings, setCross, setStructure, type Net } from './core/net';
 import type { Store } from './store';
+import { toast } from './toast';
+import type { BrushTarget } from './toolbar';
 
 /** Mittellinie wie gezeichnet (geglättet) mit Bogenlängen — Grundlage für Lage und Treffer */
 export function roadLine(road: { points: LngLat[]; smooth: boolean }) {
@@ -70,9 +72,26 @@ export function applySection(net: Net, cid: string, a: number, b: number, profil
   return eventAt(c, at0 + 1e-9);
 }
 
+/**
+ * Bauwerk zwischen den Bogenlängen a < b setzen (null = ebenerdig); endet es an einer Kreuzung,
+ * wird sie aufgelöst. Gibt zurück, ob Kreuzungen aufgelöst wurden.
+ */
+export function applyStructure(net: Net, cid: string, a: number, b: number, target: Exclude<BrushTarget, 'profile'>): boolean {
+  const L = corridorLine(net, cid).length;
+  const c = net.corridors[cid];
+  // bis in den Kreuzungsbereich gezogen: Bauwerk reicht bis an den Knoten
+  const reach = (node: string) => Math.max(3, ...corridorsAt(net, node).filter((o) => o.id !== cid).map((o) => Math.max(...o.cross.map((e) => e.profile.reduce((w, s) => w + s.width, 0))) / 2));
+  const at0 = a <= reach(c.a) ? 0 : fractionAtSmoothed(net, cid, a);
+  const at1 = b >= L - reach(c.b) ? 1 : fractionAtSmoothed(net, cid, b);
+  setStructure(net, cid, at0, at1, target === 'ground' ? null : normStructure({ kind: target }));
+  return liftCrossings(net, cid).length > 0;
+}
+
 export class SectionBrush {
   /** Querschnitt, der aufgetragen wird, und sein Name (gesetzt von der Werkzeugleiste) */
   profile: () => { strips: Strip[]; name: string } = () => ({ strips: [], name: '' });
+  /** was der Abschnitt bekommt: Querschnitt oder Bauwerk (gesetzt von der Werkzeugleiste) */
+  target: () => BrushTarget = () => 'profile';
   private drag: { cid: string; from: number; to: number; line: ReturnType<typeof roadLine> } | null = null;
   private label: HTMLDivElement;
 
@@ -146,7 +165,9 @@ export class SectionBrush {
       const f: Feature<Polygon> = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
       setData(this.map, 'brush', { type: 'FeatureCollection', features: [f] });
     }
-    this.label.textContent = `${Math.round(len)} m · ${name} · weiter ziehen nimmt mehr`;
+    const t = this.target();
+    const what = t === 'profile' ? name : t === 'ground' ? 'ebenerdig' : STRUCTURE_LABELS[t];
+    this.label.textContent = `${Math.round(len)} m · ${what} · weiter ziehen nimmt mehr`;
     this.label.style.display = 'block';
     this.label.style.transform = `translate(${Math.round(at.x + 16)}px, ${Math.round(at.y + 14)}px)`;
   }
@@ -157,6 +178,13 @@ export class SectionBrush {
     this.reset();
     const [a, b] = [Math.min(from, to), Math.max(from, to)];
     if (b - a < 3 || !this.store.project.net.corridors[cid]) return; // nur geklickt
+    const t = this.target();
+    if (t !== 'profile') {
+      const lifted = this.store.edit((net) => applyStructure(net, cid, a, b, t), { reason: 'structure' });
+      if (lifted) toast('Kreuzung aufgelöst: die Straßen kreuzen jetzt ohne Knoten', { kind: 'success' });
+      this.editor.select(cid);
+      return;
+    }
     const k = this.store.edit((net) => applySection(net, cid, a, b, this.profile().strips), { reason: 'structure' });
     this.editor.select(cid, this.store.sectionOf(cid, k));
   }

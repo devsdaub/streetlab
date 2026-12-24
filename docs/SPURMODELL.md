@@ -55,8 +55,9 @@ Löschen entfernen den Arm. In der abgeleiteten Sicht heißen Grenzen `Knoten-ID
   und Knoten neu ab (Adjazenz- und Rasterindex `src/core/index.ts`) und legt einen
   Rückgängig-Schritt mit den Vorzuständen dieser Objekte an. Gleiche `merge`-Kennung fasst
   Schritte zusammen (Ziehen, Tippen).
-- Dateiformat `src/core/format.ts`: `{ format: 'streetlab', schema: 2, name, view, basemap,
-  markingStyle, traffic, net }`, ohne abgeleitete Straßen. `migrate()` liest alle älteren Stände.
+- Dateiformat `src/core/format.ts`: `{ format: 'streetlab', schema: 3, name, view, basemap,
+  markingStyle, traffic, net }`, ohne abgeleitete Straßen. `migrate()` liest alle älteren Stände
+  (Schema 2 ohne Bauwerke unverändert, beschädigte Bauwerke werden repariert).
 - Projekte im Browser (`src/library.ts`), verknüpfte Datei, Speicherzustand `store.saveState` /
   `store.onSaveState()`, Lesefehler → schreibgeschützt (`store.readonlyReason`).
 
@@ -126,3 +127,37 @@ wenn das Abstand bringt; liegt es auf einer anderen Straße und läuft daneben h
 Mittelstreifen, abgeschnittene Richtungsfahrbahn), entfällt der Straßenzug. Kreuzungsknoten unter
 8 m werden ein Knoten. Ein Querschnitt, der nur kurz (unter 30 m) zwischen zwei anderen gilt,
 übernimmt den ähnlicheren Nachbarn.
+
+## Bauwerke: Brücken und Tunnel
+
+Ein Straßenzug trägt Bauwerke als Lage-Bereiche (`Corridor.structures`: `{ from, to, kind, layer }`,
+Anteil 0…1 wie bei den Querschnitts-Ereignissen, aufsteigend, ohne Überlappung). Art `bridge`
+(Ebene 1…5), `tunnel` (−1…−5) oder `covered` (Überdachung, Ebene 0). Außerhalb eines Bauwerks
+liegt die Straße auf dem Gelände (Ebene 0). Ein Bauwerk ist unabhängig vom Querschnitt: Abschnitt
+ziehen setzt entweder einen Querschnitt oder ein Bauwerk.
+
+- **Operationen** (`src/core/net.ts`): `setStructure` (null = ebenerdig), Teilen und Zusammenfügen
+  rechnen die Bereiche um (`joinAt` verbindet zwei Straßenzüge auch mit verschiedenem Querschnitt),
+  Umdrehen spiegelt sie. `levelAt(c, at)` liefert die Ebene an einer Stelle.
+- **Kreuzen ohne Knoten**: `connectCrossings` und `anchorAt` (Fang, Einrasten beim Zeichnen) verbinden
+  nur Stellen derselben Ebene; der Fang im Editor rastet nicht im Inneren von Brücken und Tunneln
+  ein. `liftCrossings` löst eine Kreuzung auf, an der ein Bauwerk endet (vier Arme, je zwei
+  gegenüber): beide Straßen laufen durch, das Bauwerk reicht um die halbe Breite der gekreuzten
+  Straße plus 4 m darüber hinaus. Inspektor und Abschnitt-Ziehen rufen es nach dem Setzen auf.
+- **Import**: `bridge=*`, `tunnel=*` (`building_passage` = Überdachung), `covered=*` und `layer`
+  (allein: > 0 Brücke, < 0 Tunnel) werden zum Bauwerk der Straße (`structureFromTags` in
+  `src/osm.ts`); Wegstücke mit verschiedenem Bauwerk werden nicht verbunden. Beim Umrechnen in
+  Knoten (`fromProject`) verbinden sich Punkte im Inneren eines Bauwerks nur mit derselben Ebene —
+  oder mit dem Ende einer anderen Straße (Rampe). Die Nacharbeit (`tidyImport`) schließt offene
+  Enden nur an Straßen derselben Ebene an.
+- **Darstellung** (`src/render.ts`): Segmente werden an Bauwerksgrenzen geteilt (`st:Straße:i`),
+  jede Fläche trägt ihre Ebene (`lv`). Die Karte führt eigene Quellen je Ebene (`t`, `b1`, `b2` in
+  `src/map.ts`): Tunnel unter dem Gelände gedämpft (ein/aus: „Tunnel zeigen“), Brücken darüber mit
+  eigener Schattenebene. Brücke: Platte, Brüstung, Schlagschatten (wächst von den Widerlagern auf
+  volle Höhe), Widerlager-Flügel und Fuge an jedem Übergang ins Gelände. Tunnel: gestrichelte Wände,
+  Portale (ebenerdig) mit Kopf, Flügelmauern und dunkler Öffnung. Kreuzungen bekommen die Ebene,
+  wenn alle Arme darauf liegen. SVG-Export zeichnet in derselben Reihenfolge.
+- **Spurnetz und Simulation**: Kanten tragen ihre Ebene, Knoten die gemeinsame Ebene ihrer Kanten.
+  Zwischen Ebenen gibt es keine Verbindungen und damit keine Konflikte; Fahrzeuge werden je Ebene
+  gezeichnet (Tunnel gedämpft unter dem Gelände, Brücken obenauf). SUMO-Export: Knoten mit `z`,
+  Kanten im Inneren auf der Höhe der Ebene (6 m je Ebene) und `param layer`.

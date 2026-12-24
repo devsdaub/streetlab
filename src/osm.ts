@@ -4,7 +4,7 @@
  * Reine Umrechnung ohne DOM — der Prüfstand (scripts/osm-test.mjs) nutzt sie direkt.
  */
 import { localProjection, type Vec } from './geometry';
-import { defaultJunction, makeStrip, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Turn } from './model';
+import { defaultJunction, makeStrip, normStructure, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Structure, type Turn } from './model';
 import { mergeDualCarriageways } from './osmdual';
 
 /** west, süd, ost, nord */
@@ -201,6 +201,30 @@ export function profileFromTags(t: Tags, trees: { left: boolean; right: boolean 
   return [...outer('left'), ...back, ...fwd, ...outer('right')];
 }
 
+// ---- Bauwerke: bridge, tunnel, covered, layer -----------------------------------
+
+/**
+ * Bauwerk eines Wegs: Brücke (bridge=*), Tunnel (tunnel=*), Durchfahrt/Überdachung
+ * (tunnel=building_passage, covered=*), sonst nur nach layer (> 0 oben, < 0 unten); null = Gelände.
+ */
+export function structureFromTags(t: Tags): Structure | null {
+  const layer = num(t.layer);
+  const on = (v?: string) => !!v && v !== 'no';
+  if (t.tunnel === 'building_passage') return { kind: 'covered', layer: 0 };
+  if (on(t.bridge)) return normStructure({ kind: 'bridge', layer });
+  if (on(t.tunnel)) return normStructure({ kind: 'tunnel', layer });
+  if (on(t.covered)) return layer && layer < 0 ? normStructure({ kind: 'tunnel', layer }) : { kind: 'covered', layer: 0 };
+  if (layer && layer > 0) return normStructure({ kind: 'bridge', layer });
+  if (layer && layer < 0) return normStructure({ kind: 'tunnel', layer });
+  return null;
+}
+
+/** Schlüssel des Bauwerks (gleich = Wegstücke dürfen zu einer Straße werden) */
+const structureKey = (t: Tags) => {
+  const s = structureFromTags(t);
+  return s ? `${s.kind}${s.layer}` : '';
+};
+
 // ---- Umrechnung ---------------------------------------------------------------
 
 type Id = number | string;
@@ -322,8 +346,6 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     if (!CLASSES.includes(t.highway) || t.area === 'yes' || t.indoor === 'yes') return false;
     // Fußgängerzonen nur mit Namen — unbenannte „pedestrian“-Wege sind meist Park- und Platzwege
     if (t.highway === 'pedestrian' && !t.name) return false;
-    // Tunnel liegen unter der Oberfläche — im Lageplan nicht sichtbar
-    if (t.tunnel && t.tunnel !== 'no' && t.tunnel !== 'building_passage') return false;
     return w.nodes.every((id) => at.has(id));
   });
 
@@ -706,7 +728,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
         if (use.get(x) !== 2) break;
         let b: Piece | undefined;
         for (const c of byEnd.get(x) ?? []) {
-          if (c === a || (c.tags.name ?? '') !== (a.tags.name ?? '') || c.tags.maxspeed !== a.tags.maxspeed) continue;
+          if (c === a || (c.tags.name ?? '') !== (a.tags.name ?? '') || c.tags.maxspeed !== a.tags.maxspeed || structureKey(c.tags) !== structureKey(a.tags)) continue;
           const flip = c.ids[0] !== x;
           if ((flip ? signature(reverseProfile(c.profile)) : sig(c)) !== sig(a)) continue;
           if ((flip ? c.ids[0] : c.ids[c.ids.length - 1]) === a.ids[0]) continue; // würde eine Schleife schließen
@@ -861,6 +883,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     const speed = t.maxspeed === 'walk' || t.highway === 'living_street' ? 7 : num(t.maxspeed);
     const [a, b] = [ids[0], ids[ids.length - 1]];
     const osm = { ...(typeof a === 'number' ? { a } : {}), ...(typeof b === 'number' ? { b } : {}), ways: p.ways.slice() };
+    const st = structureFromTags(t);
     return {
       id: uid(),
       name: t.name ?? t.ref ?? (t.highway === 'pedestrian' ? 'Fußgängerzone' : 'Straße'),
@@ -870,6 +893,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       smooth: true,
       ...(speed ? { speed } : {}),
       osm,
+      ...(st ? { structures: [{ ...st, from: 0, to: pts.length - 1 }] } : {}),
     };
   });
 
@@ -881,9 +905,13 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     const [a, b] = [proj.fwd(from), proj.fwd(to)];
     return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
   };
+  // Inneres von Brücken und Tunneln verbindet sich nicht mit dem Gelände (außer Straßenenden dort)
+  const endKeys = new Set(roads.flatMap((r) => [nodeKey(r.points[0]), nodeKey(r.points[r.points.length - 1])]));
   roads.forEach((r) => {
+    const lifted = !!r.structures?.some((x) => x.layer !== 0);
     r.points.forEach((pt, i) => {
       const k = nodeKey(pt);
+      if (lifted && i > 0 && i < r.points.length - 1 && !endKeys.has(k)) return;
       const list = arms.get(k) ?? [];
       if (i < r.points.length - 1) list.push({ arm: `${r.id}:f`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i + 1]) });
       if (i > 0) list.push({ arm: `${r.id}:b`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i - 1]) });

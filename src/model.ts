@@ -57,6 +57,49 @@ export interface Road {
   osm?: { a?: number; b?: number; ways?: number[] };
   /** Knoten-IDs an Anfang und Ende (abgeleitete Straßen; fehlt = freie Enden, z. B. Vorschau) */
   nodes?: { a: string; b: string };
+  /** Bauwerke (Brücke, Tunnel) zwischen Stützpunkten, aufsteigend */
+  structures?: RoadStructure[];
+}
+
+// ---- Bauwerke: Brücke, Tunnel, Überdachung --------------------------------
+
+export type StructureKind = 'bridge' | 'tunnel' | 'covered';
+
+/** Bauwerk eines Abschnitts; Ebene wie OSM-layer (Brücke ≥ 1, Tunnel ≤ -1) */
+export interface Structure {
+  kind: StructureKind;
+  layer: number;
+}
+
+/** Bauwerk einer Straße zwischen den Stützpunkten from < to */
+export interface RoadStructure extends Structure {
+  from: number;
+  to: number;
+}
+
+export const STRUCTURE_LABELS: Record<StructureKind, string> = {
+  bridge: 'Brücke',
+  tunnel: 'Tunnel',
+  covered: 'Überdachung',
+};
+
+/** Ebene passend zur Art: Brücke oben, Tunnel unten, Überdachung ebenerdig */
+export function normStructure(s: { kind: StructureKind; layer?: number }): Structure {
+  const l = Math.round(Number.isFinite(s.layer) ? s.layer! : 0);
+  if (s.kind === 'bridge') return { kind: 'bridge', layer: Math.min(5, Math.max(1, l || 1)) };
+  if (s.kind === 'tunnel' || l < 0) return { kind: 'tunnel', layer: Math.max(-5, Math.min(-1, l || -1)) };
+  return { kind: 'covered', layer: 0 };
+}
+
+/** Ebene der Straße zwischen Stützpunkt i und i+1 (0 = Gelände) */
+export function levelOf(road: Road, i: number): number {
+  for (const s of road.structures ?? []) if (s.from <= i && i + 1 <= s.to) return s.layer;
+  return 0;
+}
+
+/** Bauwerk der Straße zwischen Stützpunkt i und i+1 */
+export function structureOf(road: Road, i: number): RoadStructure | undefined {
+  return road.structures?.find((s) => s.from <= i && i + 1 <= s.to);
 }
 
 export interface Section {

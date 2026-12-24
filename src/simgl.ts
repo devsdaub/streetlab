@@ -5,7 +5,7 @@
 import type { CustomLayerInterface, Map as MapLibre } from 'maplibre-gl';
 import type { Vec } from './geometry';
 import { bus, car, cyclist, tram, truck, van, type Shape } from './glyphs';
-import { MESHES, PALETTE, STRIDE, mercator, type Frame, type MeshName } from './simframe';
+import { MESHES, PALETTE, STRIDE, groupSlice, mercator, type Frame, type MeshName } from './simframe';
 
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
 
@@ -89,6 +89,7 @@ uniform mat4 u_matrix;
 uniform vec2 u_scale;
 uniform float u_grow;
 uniform float u_dt;
+uniform float u_alpha;
 uniform vec4 u_palette[16];
 varying vec4 v_color;
 void main() {
@@ -105,7 +106,7 @@ void main() {
     c = pc;
   }
   if (a_mode > 1.5) c.a *= a_inst2.y;
-  v_color = vec4(c.rgb * c.a, c.a);
+  v_color = vec4(c.rgb * c.a, c.a) * u_alpha;
 }`;
 const FS = `
 precision mediump float;
@@ -137,8 +138,11 @@ function instancing(gl: GL): Inst | null {
   };
 }
 
+/**
+ * Ebene je Gruppe: Tunnel (unter dem Gelände, gedämpft), Gelände, Brücke (über den Brücken).
+ * `group` wie in simframe, `alpha` Deckkraft.
+ */
 export class VehicleLayer implements CustomLayerInterface {
-  readonly id = 'sim-vehicles';
   readonly type = 'custom' as const;
   readonly renderingMode = '2d' as const;
   private map: MapLibre | null = null;
@@ -153,6 +157,12 @@ export class VehicleLayer implements CustomLayerInterface {
   /** Anzahl gezeichneter Instanzen (für Tests) */
   drawn = 0;
   visible = true;
+
+  constructor(
+    readonly id = 'sim-vehicles',
+    readonly group = 1,
+    readonly alpha = 1,
+  ) {}
 
   /** Ankunft des Bilds und Zeitraffer, um zwischen den Schritten weiterzurücken */
   private frameAt = 0;
@@ -183,7 +193,7 @@ export class VehicleLayer implements CustomLayerInterface {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'Programm');
     this.prog = p;
     for (const a of ['a_pos', 'a_color', 'a_mode', 'a_inst', 'a_inst2']) this.loc[a] = gl.getAttribLocation(p, a);
-    for (const u of ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt']) this.uni[u] = gl.getUniformLocation(p, u);
+    for (const u of ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt', 'u_alpha']) this.uni[u] = gl.getUniformLocation(p, u);
     this.meshes = MESHES.map((m) => {
       const { shadow, body } = meshOf(shapesOf(m));
       const b1 = gl.createBuffer()!, b2 = gl.createBuffer()!;
@@ -210,7 +220,8 @@ export class VehicleLayer implements CustomLayerInterface {
     this.drawn = 0;
     if (!f || !this.prog || !this.inst || !this.map || !this.visible) return;
     const total = f.counts.reduce((a, b) => a + b, 0);
-    if (!total) return;
+    const mine = groupSlice(f, this.group);
+    if (!total || !mine.counts.some((n) => n)) return;
     const inst = this.inst;
     inst.unbindVao();
     gl.useProgram(this.prog);
@@ -235,21 +246,21 @@ export class VehicleLayer implements CustomLayerInterface {
     gl.uniform1f(this.uni.u_grow, Math.min(4, Math.max(1, (mpp * 5) / 4.5)));
     gl.uniform1f(this.uni.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
     gl.uniform4fv(this.uni.u_palette, new Float32Array(PALETTE.flatMap((c) => rgba(c))));
+    gl.uniform1f(this.uni.u_alpha, this.alpha);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.CULL_FACE);
     const L = this.loc;
-    const at: number[] = [0];
-    for (let i = 1; i < f.counts.length; i++) at[i] = at[i - 1] + f.counts[i - 1];
+    const at = mine.at;
     const enable = (loc: number, div: number) => {
       gl.enableVertexAttribArray(loc);
       inst.divisor(loc, div);
     };
     for (const pass of ['shadow', 'body'] as const)
       this.meshes.forEach((mesh, i) => {
-        const nInst = f.counts[i];
+        const nInst = mine.counts[i];
         const nVert = pass === 'shadow' ? mesh.nShadow : mesh.nBody;
         if (!nInst || !nVert) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, pass === 'shadow' ? mesh.shadow : mesh.body);

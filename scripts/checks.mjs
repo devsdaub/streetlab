@@ -53,12 +53,14 @@ const DRIVE = new Set(['drive', 'bus', 'tram', 'bike', 'furt', 'parking', 'aspha
 export function checkRender(p) {
   const errs = [];
   const built = new RoadRenderer().build(p.roads, p.junctions);
-  const surf = built.surfaces.features.map((f) => ({ f, bb: bbox(f), t: surfaceType(f), morph: !!f.properties.transition }));
-  const under = (pt) => surf.filter((s) => inside(pt, s.f, s.bb));
+  // Ebenen (Brücke, Tunnel) getrennt: nur Flächen derselben Ebene liegen „darunter“
+  const lvOf = (f) => f.properties.lv ?? 0;
+  const surf = built.surfaces.features.map((f) => ({ f, bb: bbox(f), t: surfaceType(f), morph: !!f.properties.transition, lv: lvOf(f) }));
+  const under = (pt, lv = 0) => surf.filter((s) => s.lv === lv && inside(pt, s.f, s.bb));
   for (const m of built.markings.features) {
     const k = m.properties.kind;
     if (!k || k === 'crossing') continue;
-    const c = centroid(m), u = under(c);
+    const c = centroid(m), u = under(c, lvOf(m));
     const bad = u.find((s) => WALK.has(s.t));
     if (bad) errs.push(`${k} auf ${bad.t}`);
     if ((k === 'zebra' || k === 'stopline') && u.some((s) => s.morph)) errs.push(`${k} in Verziehung`);
@@ -87,7 +89,7 @@ export function checkRender(p) {
   }
   for (const d of built.decor.features) {
     if (d.properties.kind !== 'sign') continue;
-    const bad = under(centroid(d)).find((s) => DRIVE.has(s.t));
+    const bad = under(centroid(d), lvOf(d)).find((s) => DRIVE.has(s.t));
     if (bad) errs.push(`Schild/Ampel auf ${bad.t}`);
   }
   return { errs, built };
@@ -134,17 +136,17 @@ export function checkQuality(p, built, strict = false) {
     if (per > 3 && (2 * a) / per < 0.3) errs.push(`Splitterfläche (${surfaceType(f)}, ${per.toFixed(0)} m Umfang)`);
   }
   // Schilder (Tempo, Vorfahrt, Ampel) nie auf Fahrbahn oder Kreuzungsfläche
-  const drive = built.surfaces.features.filter((f) => DRIVE.has(surfaceType(f))).map((f) => ({ f, bb: bbox(f) }));
+  const drive = built.surfaces.features.filter((f) => DRIVE.has(surfaceType(f))).map((f) => ({ f, bb: bbox(f), lv: f.properties.lv ?? 0 }));
   for (const d of built.decor.features) {
     if (d.properties.kind !== 'sign') continue;
     const c = centroid(d);
-    const hit = drive.find((x) => inside(c, x.f, x.bb));
+    const hit = drive.find((x) => x.lv === (d.properties.lv ?? 0) && inside(c, x.f, x.bb));
     if (hit) errs.push(`Schild auf ${surfaceType(hit.f)}${d.properties.node ? '' : ' (Tempo)'}`);
   }
   const { segments } = networkGraph(p.roads);
   const degree = new Map();
   for (const s of segments) for (const k of [s.start, s.end]) degree.set(k, (degree.get(k) ?? 0) + 1);
-  const isJunction = (k) => !k.startsWith('end:') && !k.startsWith('sec:') && !k.startsWith('ev:') && (degree.get(k) ?? 0) >= 3;
+  const isJunction = (k) => !k.startsWith('end:') && !k.startsWith('sec:') && !k.startsWith('ev:') && !k.startsWith('st:') && (degree.get(k) ?? 0) >= 3;
   // offenes Straßenende dicht neben einer anderen Straße: Lücke im Netz (sollte verbunden sein)
   {
     const toM = (o) => { const k = Math.cos((o[1] * Math.PI) / 180); return (q) => [(q[0] - o[0]) * 111320 * k, (q[1] - o[1]) * 111320]; };
@@ -153,7 +155,8 @@ export function checkQuality(p, built, strict = false) {
         if (!key.startsWith('end:')) continue;
         const f = toM(q);
         for (const o of segments) {
-          if (o === s || o.road === s.road) continue;
+          // andere Ebene (Tunnel unter, Brücke über der Straße): keine Lücke
+          if (o === s || o.road === s.road || (o.level ?? 0) !== (s.level ?? 0)) continue;
           const pts = o.center.map(f);
           let d = Infinity;
           for (let i = 1; i < pts.length; i++) {
@@ -186,6 +189,9 @@ export function checkQuality(p, built, strict = false) {
   return errs;
 }
 
+/** Straße, auf der ein Fahrzeug gerade fährt (Spur oder Fahrweg durch den Knoten) */
+const roadOf = (v) => v.track.lane?.edge.roadId ?? v.track.conn?.from.roadId;
+
 export function checkSim(p, built, steps = 6000) {
   const errs = [];
   const net = buildNetwork(p, built.junctions);
@@ -211,6 +217,8 @@ export function checkSim(p, built, steps = 6000) {
       for (let b = a + 1; b < body.length; b++) {
         const A = body[a], B = body[b];
         if (A.h[0] * B.h[0] + A.h[1] * B.h[1] < 0.5) continue; // nur gleiche Fahrtrichtung (Auffahren)
+        // verschiedene Ebenen (Brücke darüber, Tunnel darunter) — außer auf derselben Straße (Rampe)
+        if (sim.levelOf && sim.levelOf(A.v) !== sim.levelOf(B.v) && roadOf(A.v) !== roadOf(B.v)) continue;
         const dmin = Math.min(...A.pts.flatMap((x) => B.pts.map((y) => Math.hypot(x[0] - y[0], x[1] - y[1]))));
         if (dmin < 1.0) once(`c${A.v.id}-${B.v.id}`, `Zusammenstoß ${A.v.kind}/${B.v.kind} bei t=${sim.time.toFixed(0)} s (${A.v.track.id} / ${B.v.track.id})`);
       }

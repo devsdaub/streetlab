@@ -21,6 +21,7 @@ npm run dev        # http://localhost:5173
 - Kurve (K): Kreisbogen mit festem Radius, tangential aus dem Straßenende, Anzeige Länge · Radius · Winkel zur Zielstraße
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
 - Kreisverkehr aufziehen (R): auf eine Kreuzung drücken und den Radius ziehen, unter 10 m Mini-Kreisel (`src/roundabout.ts`)
+- Brücken und Tunnel: Bauwerk je Abschnitt mit Ebene (Brücke 1–3, Tunnel −1…−3, Überdachung) im Inspektor, beim Zeichnen (Hinweis: Gelände/Brücke/Tunnel) und beim Abschnitt-Ziehen; Straßen auf verschiedenen Ebenen kreuzen ohne Knoten, endet ein Bauwerk an einer Kreuzung, wird sie aufgelöst. Brücke mit Platte, Brüstung, Schlagschatten und Widerlagern über allem, Tunnel gedämpft darunter mit Portalen („Tunnel zeigen“), Fahrzeuge je Ebene, SUMO mit Höhen; OSM `bridge`, `tunnel`, `covered`, `layer` (siehe [docs/SPURMODELL.md](docs/SPURMODELL.md#bauwerke-brücken-und-tunnel))
 - Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme mit Grüner Welle, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
 - Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand (Klick öffnet „Projekte“), Zählern, Zoom und Simulations-Uhrzeit (`src/statusbar.ts`), Projektbefehle in der Palette (Neu, Herunterladen, Hochladen, Verknüpfen, andere Projekte öffnen), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
 
@@ -44,6 +45,7 @@ Ohne Browser:
 node scripts/core-test.mjs                     # Netz, Umschlüsselung, Rückgängig, Migration, Darstellung inkrementell = vollständig
 node scripts/bench-net.mjs                     # 5.000 Straßenzüge: Laden < 2 s, Änderungen < 50 ms
 node scripts/cluster-test.mjs                  # Kreuzungsbereiche aus mehreren Knoten: Fläche, Spurverbindungen, Spurnetz, Einstellungen
+node scripts/levels-test.mjs                   # Brücken und Tunnel: Operationen, Kreuzen ohne Knoten, Format, Darstellung, Simulation, SUMO, OSM
 ```
 
 Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`, anderer Port: `PORT=…`; anderer Browser: `BROWSER=chrome`). Kacheln, Schriften und Ortssuche leitet `scripts/offline.mjs` um:
@@ -65,6 +67,7 @@ node scripts/curve-tool.mjs <ordner>           # Kurven-Werkzeug
 node scripts/section-brush.mjs <ordner>        # Abschnitt entlang einer Straße ziehen
 node scripts/roundabout-tool.mjs <ordner>      # Kreisverkehr aufziehen
 node scripts/cluster-ui.mjs <ordner>           # Kreuzungsbereich: Inspektor, Regelung, Spurverbindungen, Kreisverkehr
+node scripts/levels.mjs <ordner>               # Brücken und Tunnel: Darstellung, Inspektor, Zeichnen, Fang, Auflösen, Export, Fahrzeuge
 node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Kacheln, Abbrechen, Fortsetzen, Zwischenspeicher)
 node scripts/sim.mjs <ordner>                  # Simulation: Start, Zeitraffer, Umbau während der Fahrt
 node scripts/sim-ui.mjs <ordner>               # Simulation: Uhr, Nachfrage, Zählwerte, Zufahrten, Signalprogramm, Grüne Welle

@@ -29,10 +29,13 @@ import {
   type LineStyle,
   type LngLat,
   type MarkingStyle,
+  levelOf,
   profileAt,
   sectionAt,
+  structureOf,
   type Road,
   type Strip,
+  type StructureKind,
 } from './model';
 
 type Marking = Exclude<LineStyle, 'auto'> | 'center';
@@ -123,8 +126,8 @@ export interface TransitionInfo {
 /** gleicher Punkt (abgeleitete Straßen teilen am Knoten exakt dieselbe Koordinate) */
 const samePoint = (p: LngLat, q: LngLat) => Math.abs(p[0] - q[0]) < 1e-10 && Math.abs(p[1] - q[1]) < 1e-10;
 
-/** Grenze innerhalb einer Straße (Querschnitts-Ereignis), kein Knoten */
-const isBoundary = (key: string) => key.startsWith('ev:') || key.startsWith('sec:');
+/** Grenze innerhalb einer Straße (Querschnitts-Ereignis, Bauwerksgrenze), kein Knoten */
+const isBoundary = (key: string) => key.startsWith('ev:') || key.startsWith('sec:') || key.startsWith('st:');
 
 type Proj = ReturnType<typeof localProjection>;
 
@@ -419,6 +422,9 @@ interface Segment {
   section: number;
   start?: string;
   end?: string;
+  /** Ebene (0 = Gelände, Brücke > 0, Tunnel < 0) und Bauwerk */
+  level: number;
+  kind?: StructureKind;
 }
 
 /** Schlüssel einer reinen Abschnittsgrenze (kein Knoten mit anderen Straßen) */
@@ -477,13 +483,15 @@ function segmentRoad(road: Road, isNode: (k: string) => boolean): Segment[] {
   const n = road.points.length;
   if (n < 2) return [];
   const secStarts = new Set((road.sections ?? []).map((x) => x.index));
+  const stBounds = new Set((road.structures ?? []).flatMap((x) => [x.from, x.to]));
   const cuts = [0];
-  for (let i = 1; i < n - 1; i++) if (secStarts.has(i)) cuts.push(i);
+  for (let i = 1; i < n - 1; i++) if (secStarts.has(i) || stBounds.has(i)) cuts.push(i);
   cuts.push(n - 1);
   const keyAt = (i: number) => {
     if (i === 0 && road.nodes && isNode(road.nodes.a)) return road.nodes.a;
     if (i === n - 1 && road.nodes && isNode(road.nodes.b)) return road.nodes.b;
-    return secStarts.has(i) ? sectionKey(road, i) : undefined;
+    if (secStarts.has(i)) return sectionKey(road, i);
+    return stBounds.has(i) && i > 0 && i < n - 1 ? `st:${road.id}:${i}` : undefined;
   };
   const segs: Segment[] = [];
   for (let c = 0; c < cuts.length - 1; c++) {
@@ -496,6 +504,8 @@ function segmentRoad(road: Road, isNode: (k: string) => boolean): Segment[] {
       section: sectionAt(road, a),
       start: keyAt(a),
       end: keyAt(b),
+      level: levelOf(road, a),
+      ...(structureOf(road, a) ? { kind: structureOf(road, a)!.kind } : {}),
     });
   }
   return segs;
@@ -636,11 +646,15 @@ function chainFeatures(
   trims: Trims,
   junctions: Record<string, JunctionSettings>,
   opts: RenderOptions,
+  /** Ebene der Kreuzungen an Anfang und Ende (fehlt = kein Knoten) */
+  endLevels: [number | undefined, number | undefined] = [undefined, undefined],
 ): { feats: RoadFeatures; transitions: TransitionInfo[] } {
   const { style } = opts;
   const out = emptyFeatures();
   const transitions: TransitionInfo[] = [];
-  const addAll = (f: RoadFeatures) => {
+  /** Ebene als Eigenschaft `lv` (fehlt = Gelände) */
+  const addAll = (f: RoadFeatures, lv = 0) => {
+    for (const list of [f.surfaces, f.markings, f.decor]) if (lv) for (const x of list) x.properties!.lv = lv;
     for (const x of f.surfaces) out.surfaces.push(x);
     for (const x of f.markings) out.markings.push(x);
     for (const x of f.decor) out.decor.push(x);
@@ -703,7 +717,7 @@ function chainFeatures(
         const ph = Math.max(0, p0) - t0;
         // an der Straßengrenze knapp überlappend (keine Haarfuge)
         const end = q < cuts.length - 2 ? p1 + 0.02 : p1;
-        addAll(stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, end)), c.proj, ph, ko, opts, no));
+        addAll(stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, end)), c.proj, ph, ko, opts, no), owner.seg.level);
       }
     }
     if (zOut > 0) {
@@ -728,10 +742,104 @@ function chainFeatures(
       // der Straße, auf der die Mitte der Verziehung liegt
       const owner = zs + zOut / 2 < b ? part.seg : c.parts[k + 1].seg;
       const [from, to] = [Math.max(0, zs - OVERLAP), Math.min(c.length, ze + OVERLAP)];
-      addAll(morphFeatures(owner.road.id, owner.section, tKey, morph, slicePolyline(c.center, from, to), from, zs, zOut, c.proj, from - t0, style));
+      addAll(morphFeatures(owner.road.id, owner.section, tKey, morph, slicePolyline(c.center, from, to), from, zs, zOut, c.proj, from - t0, style), owner.level);
     }
   });
+  addAll(structureFeatures(c, t0, t1, endLevels));
   return { feats: out, transitions };
+}
+
+/** Farben der Bauwerke */
+const CONCRETE = '#9c9890';
+const PARAPET = '#c4bfb5';
+const WALL = '#868279';
+
+/**
+ * Bauwerke eines Zugs: Brücke mit Fahrbahnplatte, Brüstung, Schlagschatten und Widerlagern an den
+ * Enden; Tunnel mit gestrichelten Wänden und Portalen (ebenerdig, immer sichtbar); Überdachung als
+ * Dach. Jede Fläche trägt ihre Ebene (`lv`); `pass` = Klicks gehen hindurch.
+ */
+function structureFeatures(c: Chain, t0: number, t1: number, endLevels: [number | undefined, number | undefined]): RoadFeatures {
+  const out = emptyFeatures();
+  const last = c.parts.length - 1;
+  const add = (list: Feature<Polygon>[], pts: Vec[], props: Record<string, unknown>) => {
+    if (pts.length >= 4) list.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [pts.map(c.proj.inv)] } });
+  };
+  const slice = (a: number, b: number) => slicePolyline(c.center, Math.max(0, a), Math.min(c.length, b));
+  for (let k = 0; k <= last; ) {
+    const seg = c.parts[k].seg;
+    if (!seg.kind) {
+      k++;
+      continue;
+    }
+    let j = k;
+    while (j < last && c.parts[j + 1].seg.kind === seg.kind && c.parts[j + 1].seg.level === seg.level) j++;
+    const lv = seg.level, kind = seg.kind, roadId = seg.road.id;
+    const s0 = Math.max(k === 0 ? t0 : 0, c.bounds[k]), s1 = Math.min(j === last ? c.length - t1 : c.length, c.bounds[j + 1]);
+    // Übergang ins Gelände: im Zug, am freien Ende oder an einer Kreuzung auf anderer Ebene
+    const open0 = k > 0 || !c.start || endLevels[0] !== lv, open1 = j < last || !c.end || endLevels[1] !== lv;
+    // an einer Kreuzung: ohne Flügel (sie lägen in der Kreuzungsfläche)
+    const wings0 = k > 0 || !c.start, wings1 = j < last || !c.end;
+    const first = k;
+    k = j + 1;
+    if (s1 - s0 < 0.5) continue;
+    // Hüllkurve der Querschnitte im Bauwerk
+    let L = -Infinity, R = Infinity;
+    for (let i = first; i <= j; i++) {
+      const prof = c.profiles[i];
+      const l = leftEdge(prof);
+      L = Math.max(L, l);
+      R = Math.min(R, l - prof.reduce((w, x) => w + x.width, 0));
+    }
+    const run = slice(s0, s1);
+    if (kind === 'bridge') {
+      const h = Math.min(lv, 3);
+      const sh: Vec = [1.6 * h, -2.4 * h];
+      const deck = band(run, L + 0.6, R - 0.6);
+      // Schatten wächst von den Widerlagern (Höhe 0) auf volle Höhe nach etwa 12 m
+      const cum = cumulativeLength(run), len = cum[cum.length - 1];
+      const rise = (d: number) => Math.min(1, d / 12);
+      const lifted = run.map((p, i) => {
+        const f = Math.min(open0 ? rise(cum[i]) : 1, open1 ? rise(len - cum[i]) : 1);
+        return [p[0] + sh[0] * f, p[1] + sh[1] * f] as Vec;
+      });
+      add(out.surfaces, band(lifted, L + 0.6, R - 0.6), { kind: 'shadow', color: 'rgba(0,0,0,0.34)', rank: -30, lv, pass: true });
+      add(out.surfaces, deck, { roadId, kind: 'deck', color: CONCRETE, rank: -20, lv });
+      // Brüstung je Seite: außen (Plattenrand) dunkle Kante, innen helle Kante; s = Richtung nach außen
+      for (const [o, s] of [[L + 0.6, 1], [R - 0.6, -1]]) {
+        const i = o - s * 0.45;
+        add(out.decor, band(run, Math.max(o, i), Math.min(o, i)), { roadId, kind: 'railing', color: PARAPET, rank: 40, lv });
+        add(out.decor, band(run, Math.max(o, o - s * 0.1), Math.min(o, o - s * 0.1)), { roadId, kind: 'railing', color: '#3d3f43', rank: 41, lv });
+        add(out.decor, band(run, Math.max(i, i + s * 0.06), Math.min(i, i + s * 0.06)), { roadId, kind: 'railing', color: '#ece8df', rank: 41, lv });
+      }
+      // Widerlager: Flügel neben der Fahrbahn, Fuge quer
+      for (const [s, open, dir, wings] of [[s0, open0, 1, wings0], [s1, open1, -1, wings1]] as [number, boolean, number, boolean][]) {
+        if (!open) continue;
+        const wing = wings ? (dir > 0 ? slice(s - 3, s + 1.5) : slice(s - 1.5, s + 3)) : dir > 0 ? slice(s, s + 1.5) : slice(s - 1.5, s);
+        add(out.surfaces, band(wing, L + 1.7, L + 0.6), { roadId, kind: 'abutment', color: WALL, rank: -25, lv });
+        add(out.surfaces, band(wing, R - 0.6, R - 1.7), { roadId, kind: 'abutment', color: WALL, rank: -25, lv });
+        const joint = dir > 0 ? slice(s + 0.1, s + 0.35) : slice(s - 0.35, s - 0.1);
+        if (joint.length >= 2) add(out.markings, band(joint, L + 0.2, R - 0.2), { roadId, color: '#3a3b3e', lv });
+      }
+    } else if (kind === 'tunnel') {
+      for (const off of [L + 0.3, R - 0.3])
+        for (const poly of linePolygons(offsetPolyline(run, off), 0.3, [3, 2])) add(out.markings, poly, { roadId, color: '#efe9dd', lv });
+      // Portale ebenerdig: Kopf quer, Flügelmauern, dunkle Öffnung
+      for (const [s, open, dir, wings] of [[s0, open0, 1, wings0], [s1, open1, -1, wings1]] as [number, boolean, number, boolean][]) {
+        if (!open) continue;
+        const inner = (a: number, b: number) => (dir > 0 ? slice(s + a, s + b) : slice(s - b, s - a));
+        add(out.surfaces, band(inner(0, 1.2), L + 0.9, R - 0.9), { roadId, kind: 'portal', color: WALL, rank: 30 });
+        add(out.surfaces, band(inner(1.2, Math.min(9, s1 - s0)), L + 0.3, R - 0.3), { kind: 'mouth', color: 'rgba(8,8,10,0.55)', rank: 29, pass: true });
+        if (wings) for (const [a, b] of [[L + 0.9, L + 0.3], [R - 0.3, R - 0.9]]) add(out.surfaces, band(inner(-6, 1.2), a, b), { roadId, kind: 'portal', color: WALL, rank: 30 });
+      }
+    } else {
+      // Überdachung: Dach halb durchsichtig, Ränder gestrichelt
+      add(out.decor, band(run, L + 0.5, R - 0.5), { kind: 'roof', color: 'rgba(36,36,40,0.42)', rank: 80, pass: true });
+      for (const off of [L + 0.5, R - 0.5])
+        for (const poly of linePolygons(offsetPolyline(run, off), 0.25, [2, 2])) add(out.decor, poly, { kind: 'roof', color: '#cfc9bd', rank: 81, pass: true });
+    }
+  }
+  return out;
 }
 
 /** befahrene Flächen — dort steht nie ein Schild */
@@ -798,10 +906,11 @@ function speedSigns(road: Road, beyond: { a: boolean; b: boolean }, trimAt: { a:
     // Querversatz gilt in Zeichenrichtung; vom Ende her ist links und rechts vertauscht
     const o = from === 'start' ? off : -off;
     const c: Vec = [p[0] + n[0] * o, p[1] + n[1] * o];
+    const lv = levelOf(road, from === 'start' ? 0 : pts.length - 2);
     groups.push(
       sign.map((sh) => ({
         type: 'Feature' as const,
-        properties: { roadId: road.id, color: sh.color, rank: sh.rank ?? 6, kind: 'sign', sid: `${road.id}:${from}` },
+        properties: { roadId: road.id, color: sh.color, rank: sh.rank ?? 6, kind: 'sign', sid: `${road.id}:${from}`, ...(lv ? { lv } : {}) },
         geometry: { type: 'Polygon' as const, coordinates: [sh.pts.map(([x, y]) => proj.inv([c[0] + t[0] * x + n[0] * y, c[1] + t[1] * x + n[1] * y]))] },
       })),
     );
@@ -1337,6 +1446,10 @@ export class RoadRenderer {
       if (hit && hit.sig === sig) res = hit.res;
       else {
         res = buildJunction(key, center, inputs, st, opts.style);
+        // Kreuzung auf einer Brücke bzw. im Tunnel: alle Arme auf derselben Ebene
+        const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
+        const lv = lvs.size === 1 ? [...lvs][0] : 0;
+        if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
         this.junctionRes.set(key, { sig, res });
         this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members });
       }
@@ -1382,10 +1495,11 @@ export class RoadRenderer {
       const trims = this.trimOf.get(c.id) ?? NO_TRIMS;
       const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
       const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
-      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}`;
+      const endLevels: [number | undefined, number | undefined] = [this.nodeLevel(c.start), this.nodeLevel(c.end)];
+      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}`;
       const old = this.chainFeat.get(c.id);
       if (old && old.key === key && this.items.has(`c:${c.id}`)) continue;
-      const { feats, transitions } = chainFeatures(c, trims, junctions, opts);
+      const { feats, transitions } = chainFeatures(c, trims, junctions, opts, endLevels);
       for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
       for (const t of transitions) this.transitionInfo.set(t.key, t);
       this.chainFeat.set(c.id, { key, transitions });
@@ -1406,6 +1520,15 @@ export class RoadRenderer {
     this.dropSignsOnRoad();
 
     return this.result();
+  }
+
+  /** Ebene einer Kreuzung: alle Arme auf derselben, sonst Gelände; undefined = kein Knoten */
+  private nodeLevel(k: string | undefined): number | undefined {
+    if (!k || isBoundary(k) || !this.nodeOn.has(k)) return undefined;
+    const lvs = new Set<number>();
+    for (const m of this.members.get(this.clusterOf.get(k) ?? k) ?? [k])
+      for (const { c, atStart } of this.armsAt(m)) lvs.add((atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level);
+    return lvs.size === 1 ? [...lvs][0] : 0;
   }
 
   /** Streifen-Zuordnungen an den Grenzen eines Zugs */
@@ -1561,7 +1684,8 @@ export class RoadRenderer {
       if (!it || !sg) continue;
       const drop = new Set<Feature<Polygon>>();
       for (const g of sg.groups) {
-        const onRoad = [...(this.drivenCells.get(g.cell) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => inside(g.center, (f.geometry as Polygon).coordinates[0])));
+        const lv = g.feats[0]?.properties?.lv ?? 0;
+        const onRoad = [...(this.drivenCells.get(g.cell) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => (f.properties?.lv ?? 0) === lv && inside(g.center, (f.geometry as Polygon).coordinates[0])));
         if (onRoad) for (const f of g.feats) drop.add(f);
       }
       const decor = drop.size ? sg.decor.filter((f) => !drop.has(f)) : sg.decor;
@@ -1611,6 +1735,8 @@ export interface GraphSegment {
   end: string;
   /** (geglättete) Mittellinie in Zeichenrichtung */
   center: LngLat[];
+  /** Ebene (0 = Gelände, Brücke > 0, Tunnel < 0) */
+  level: number;
 }
 
 /** Straßennetz als Folge von Segmenten zwischen Knoten — Grundlage für Simulation und Export. */
@@ -1628,6 +1754,7 @@ export function networkGraph(roads: Road[]): { segments: GraphSegment[]; junctio
         start: s.start ?? `end:${s.id}:a`,
         end: s.end ?? `end:${s.id}:b`,
         center: local.map(proj.inv),
+        level: s.level,
       };
     }),
   );
