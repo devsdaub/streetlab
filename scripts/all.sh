@@ -36,4 +36,5 @@ for area in "osm-stuttgart.json 9.1650,48.7760,9.1760,48.7830" "osm-echterdingen
   set -- $area
   echo "== osm-test.mjs $1"; NOSIM=1 node scripts/osm-test.mjs "scripts/fixtures/$1" "$2" 2>&1 | grep -v notice | sed -n '/Regelverstöße/,$p'
 done
+echo "== osm-tiles-test.mjs"; node scripts/osm-tiles-test.mjs 2>&1 | grep -v notice | grep -v "^ok   \(von innen\|umgekehrt\|zufällig\)" | tail -26
 echo "== invariants.mjs"; node scripts/invariants.mjs 20 2>&1 | grep -v notice | sed -n '/Szenen ohne/,$p'

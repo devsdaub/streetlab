@@ -95,7 +95,8 @@ function pullBack(net: Net, cid: string, end: End, d: number): boolean {
   return true;
 }
 
-export function tidyImport(net: Net, ids: Iterable<string>): string[] {
+/** `keep`: offene Enden, die bleiben (z. B. Naht zu einer noch fehlenden Kachel) */
+export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: string) => boolean): string[] {
   const mine = new Set([...ids].filter((id) => net.corridors[id]));
   const imported = new Set(mine);
   const touched = new Set<string>(mine);
@@ -106,7 +107,7 @@ export function tidyImport(net: Net, ids: Iterable<string>): string[] {
   for (const nodeId of nodesOf()) {
     const n = net.nodes[nodeId];
     const arms = n ? armsAt(net, nodeId) : [];
-    if (arms.length !== 1) continue;
+    if (arms.length !== 1 || keep?.(nodeId)) continue;
     const { c, end } = arms[0];
     const proj = localProjection(n.pos);
     const near = () => {

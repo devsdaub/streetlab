@@ -5,7 +5,6 @@
  */
 import { localProjection, type Vec } from './geometry';
 import { defaultJunction, makeStrip, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Turn } from './model';
-import { nodeKey } from './core/legacy';
 import { mergeDualCarriageways } from './osmdual';
 
 /** west, süd, ost, nord */
@@ -18,6 +17,14 @@ export interface OsmData { elements: { type: string }[] }
 export interface OsmImport {
   roads: Road[];
   junctions: Record<string, JunctionSettings>;
+  /** Vorfahrt je Knoten nach Armrichtung (Grad) */
+  arms?: Record<string, { deg: number; role: ArmRole }[]>;
+  /** Nahtstellen an Kachelgrenzen (Knotenschlüssel) */
+  seams?: string[];
+  /** Teilschlüssel je Straße */
+  keys?: string[];
+  /** Teile, die noch auf Daten warten */
+  pending?: number;
   stats: { roads: number; trees: number; signals: number; roundabouts: number };
 }
 
@@ -34,42 +41,6 @@ export function overpassQuery([w, s, e, n]: BBox): string {
     `node["natural"="tree"]${b};way["natural"="tree_row"]${b};` +
     `node["highway"~"^(traffic_signals|mini_roundabout|crossing)$"]${b};);out body;>;out skel qt;`
   );
-}
-
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-
-/**
- * Daten des Ausschnitts holen — bei Ausfall des Hauptservers vom Spiegel.
- * `onBytes` meldet laufend die empfangene Datenmenge (Overpass nennt vorab keine Größe).
- */
-export async function fetchOsm(bbox: BBox, signal?: AbortSignal, onBytes?: (n: number) => void): Promise<OsmData> {
-  let last: unknown = new Error('kein Overpass-Server erreichbar');
-  for (const url of OVERPASS) {
-    try {
-      const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: overpassQuery(bbox) }), signal });
-      if (res.ok) {
-        if (!res.body || !onBytes) return await res.json();
-        const reader = res.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let n = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          onBytes((n += value.length));
-        }
-        const all = new Uint8Array(n);
-        let o = 0;
-        for (const c of chunks) all.set(c, (o += c.length) - c.length);
-        return JSON.parse(new TextDecoder().decode(all));
-      }
-      last = new Error(`${new URL(url).host}: HTTP ${res.status}`);
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      last = e;
-    }
-  }
-  throw last;
 }
 
 // ---- Querschnitt aus den Tags ------------------------------------------------
@@ -232,47 +203,119 @@ export function profileFromTags(t: Tags, trees: { left: boolean; right: boolean 
 
 // ---- Umrechnung ---------------------------------------------------------------
 
-interface Piece {
+type Id = number | string;
+
+interface Raw {
   tags: Tags;
-  /** Knoten-IDs (OSM-Zahl, Randpunkt oder Kreisverkehrsmitte als Text) */
-  ids: (number | string)[];
+  /** Knoten-IDs: OSM-Zahl oder Hilfspunkt (Text) */
+  ids: Id[];
+  /** OSM-Wege, aus denen das Stück besteht */
+  ways: number[];
+}
+
+interface Piece extends Raw {
   pts: LngLat[];
   profile: Strip[];
+  /** Bereich, dessen Daten das Ergebnis bestimmen */
+  dep: BBox;
+  /** Abhängigkeit je Teilstrecke (nach dem Verbinden) */
+  seg?: BBox[];
 }
+
+const unite = (a: BBox, b: BBox): BBox => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
 /** Wie stark sich zwei Querschnitte gleichen müssen, damit Wegstücke zu einer Straße werden */
 const signature = (p: Strip[]) => JSON.stringify(p.map((s) => [s.type, s.width.toFixed(2), s.dir, s.turn, s.planting, s.parkAngle, s.lineRight]));
 
+/** Knotenschlüssel wie in render.ts */
+const nodeKey = (p: LngLat) => `${p[0].toFixed(8)},${p[1].toFixed(8)}`;
+
 /** Umgrenzendes Rechteck eines Vielecks */
 export function bboxOf(ring: LngLat[]): BBox {
-  const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of ring) (w = Math.min(w, x)), (s = Math.min(s, y)), (e = Math.max(e, x)), (n = Math.max(n, y));
+  return [w, s, e, n];
 }
+
+// ---- Kachelraster ---------------------------------------------------------------
+
+/** Kantenlänge der Import-Kacheln (m) */
+export const TILE_M = 500;
+export interface Grid {
+  dLon: number;
+  dLat: number;
+}
+export type TileId = [number, number];
+
+/** Festes Raster, überall gleich ausgerichtet */
+export function gridAt(lat: number): Grid {
+  const dLat = TILE_M / 111320;
+  return { dLat, dLon: dLat / Math.cos((Math.round(lat) * Math.PI) / 180) };
+}
+
+export const tileOf = (g: Grid, p: LngLat): TileId => [Math.floor(p[0] / g.dLon), Math.floor(p[1] / g.dLat)];
+
+/** Kachel-Rechteck, optional mit Rand (m) */
+export function tileBox(g: Grid, [i, j]: TileId, margin = 0): BBox {
+  const my = margin / 111320, mx = my * (g.dLon / g.dLat);
+  return [i * g.dLon - mx, j * g.dLat - my, (i + 1) * g.dLon + mx, (j + 1) * g.dLat + my];
+}
+
+export interface ConvertOpts {
+  /** an Kachelgrenzen in Teile zerlegen */
+  grid?: Grid;
+  /** Teil endgültig? `dep` samt Wirkabstand */
+  final?: (dep: BBox) => boolean;
+  /** schon übernommene Teile (Schlüssel aus `keys`) */
+  skip?: Set<string>;
+}
+
+/** Rand um jede Kachel bei der Abfrage (m) */
+export const TILE_MARGIN = 60;
+/** Wirkabstand einer Entscheidung (m) */
+export const REACH = 45;
 
 /**
  * Umrechnen. `area` ist das Rechteck oder ein beliebiges Vieleck (Lasso) — Straßen werden an
- * seinem Rand abgeschnitten.
+ * seinem Rand abgeschnitten. Mit Raster nur endgültige Teile.
  */
-export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
+export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOpts = {}): OsmImport {
   const ring: LngLat[] =
     typeof area[0] === 'number'
       ? (([w, s, e, n]) => [[w, s], [e, s], [e, n], [w, n]] as LngLat[])(area as BBox)
       : (area as LngLat[]).slice();
   if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
   const bbox = bboxOf(ring);
+  const grid = opts.grid;
   const nodes = new Map<number, OsmNode>();
-  const ways: OsmWay[] = [];
+  const wayById = new Map<number, OsmWay>();
   for (const e of data.elements) {
     // Overpass liefert Knoten teils doppelt (mit Tags und als Skelett ohne) — die Tags behalten
     if (e.type === 'node') {
       const n = e as OsmNode;
       if (n.tags || !nodes.has(n.id)) nodes.set(n.id, n);
-    } else if (e.type === 'way') ways.push(e as OsmWay);
+    } else if (e.type === 'way') {
+      const w = e as OsmWay;
+      if (w.tags || !wayById.has(w.id)) wayById.set(w.id, w);
+    }
   }
+  // feste Reihenfolge, unabhängig vom Zusammensetzen
+  const ways = [...wayById.values()].sort((a, b) => a.id - b.id);
   const center: LngLat = [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2];
-  const proj = localProjection(center);
-  const at = new Map<number | string, LngLat>();
+  // Bezugspunkt: Mitte des Bereichs
+  const origin: LngLat = center;
+  const proj = localProjection(origin);
+  const at = new Map<Id, LngLat>();
   for (const n of nodes.values()) at.set(n.id, [n.lon, n.lat]);
+  const dist = (a: Id, b: Id) => {
+    const [p, q] = [proj.fwd(at.get(a)!), proj.fwd(at.get(b)!)];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]);
+  };
+  const lenOf = (ids: Id[]) => {
+    let l = 0;
+    for (let i = 1; i < ids.length; i++) l += dist(ids[i - 1], ids[i]);
+    return l;
+  };
 
   const roadWays = ways.filter((w) => {
     const t = w.tags ?? {};
@@ -287,28 +330,50 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
   // ---- Kreisverkehre: Ring zu einem Knoten zusammenziehen ----
   const ringWays = roadWays.filter((w) => w.tags!.junction === 'roundabout' || w.tags!.junction === 'circular');
   const ringOf = new Map<number, string>();
+  /** Kreisverkehrsmitte → Rechteck des Rings */
+  const ringBox = new Map<string, BBox>();
   const junctions: Record<string, JunctionSettings> = {};
-  let roundabouts = 0;
+  const rbKeys = new Set<string>();
   {
     // zusammenhängende Ringstücke gruppieren
-    const groups: Set<number>[] = [];
-    for (const w of ringWays) {
-      const hit = groups.filter((g) => w.nodes.some((id) => g.has(id)));
-      const merged = new Set<number>(w.nodes);
-      for (const g of hit) for (const id of g) merged.add(id);
-      for (const g of hit) groups.splice(groups.indexOf(g), 1);
-      groups.push(merged);
+    const parent = new Map<number, number>();
+    const find = (x: number): number => {
+      let r = x;
+      while (parent.get(r) !== r) r = parent.get(r)!;
+      while (parent.get(x) !== r) {
+        const nx = parent.get(x)!;
+        parent.set(x, r);
+        x = nx;
+      }
+      return r;
+    };
+    for (const w of ringWays) for (const id of w.nodes) if (!parent.has(id)) parent.set(id, id);
+    for (const w of ringWays) for (const id of w.nodes) parent.set(find(id), find(w.nodes[0]));
+    const groups = new Map<number, number[]>();
+    for (const id of parent.keys()) {
+      const r = find(id);
+      const g = groups.get(r);
+      if (g) g.push(id);
+      else groups.set(r, [id]);
     }
-    groups.forEach((g, i) => {
-      const pts = [...g].map((id) => proj.fwd(at.get(id)!));
+    const lanes = new Map<number, number>();
+    for (const w of ringWays) {
+      const r = find(w.nodes[0]);
+      lanes.set(r, Math.max(lanes.get(r) ?? 1, num(w.tags!.lanes) ?? 1));
+    }
+    for (const [root, g] of groups) {
+      g.sort((a, b) => a - b);
+      const pts = g.map((id) => proj.fwd(at.get(id)!));
       const c: Vec = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
       const r = pts.reduce((s, p) => s + Math.hypot(p[0] - c[0], p[1] - c[1]), 0) / pts.length;
-      if (r > 40) return; // großer Platz mit Kreisverkehr: als einzelne Straßen belassen
-      const id = `rb${i}`;
+      if (r > 40) continue; // großer Platz mit Kreisverkehr: als einzelne Straßen belassen
+      // Name aus kleinster Knoten-ID
+      const id = `rb${g[0]}`;
       const ll = proj.inv(c);
       at.set(id, ll);
+      ringBox.set(id, bboxOf(g.map((n) => at.get(n)!)));
       for (const n of g) ringOf.set(n, id);
-      const twoLanes = ringWays.some((w) => w.nodes.some((n) => g.has(n)) && (num(w.tags!.lanes) ?? 1) >= 2);
+      const twoLanes = (lanes.get(root) ?? 1) >= 2;
       const rbLane = twoLanes ? 8.5 : 6.5;
       junctions[nodeKey(ll)] = {
         ...defaultJunction(),
@@ -318,12 +383,13 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
         rbLanes: twoLanes ? 2 : 1,
         rbRadius: clamp(r + rbLane / 2, 10, 40),
       };
-      roundabouts++;
-    });
+      rbKeys.add(nodeKey(ll));
+    }
   }
 
   // ---- Wege auf den Ausschnitt zuschneiden ----
   const inside = ([x, y]: LngLat) => {
+    if (x < bbox[0] || x > bbox[2] || y < bbox[1] || y > bbox[3]) return false;
     let c = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const [xi, yi] = ring[i], [xj, yj] = ring[j];
@@ -349,39 +415,36 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
   const lerp = (a: LngLat, b: LngLat, t: number): LngLat => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   /** Schnittpunkt der Strecke a (innen) – b (außen) mit dem Rand: der erste von a aus */
   const exitPoint = (a: LngLat, b: LngLat): LngLat => lerp(a, b, cuts(a, b)[0] ?? 1);
-  let edgeId = 0;
-  const raw: { tags: Tags; ids: (number | string)[] }[] = [];
+  const isEdge = (id: Id) => typeof id === 'string' && id.startsWith('e');
+  const raw: Raw[] = [];
   for (const w of roadWays) {
     if (ringOf.has(w.nodes[0]) && w.nodes.every((n) => ringOf.has(n))) continue; // Ringstück selbst
-    let run: (number | string)[] = [];
+    // Randpunkte je Weg nummeriert
+    let ek = 0;
+    const edge = (p: LngLat) => {
+      const id = `e${w.id}.${ek++}`;
+      at.set(id, p);
+      return id;
+    };
+    let run: Id[] = [];
     const flush = () => {
-      if (run.length >= 2) raw.push({ tags: w.tags!, ids: run });
+      if (run.length >= 2) raw.push({ tags: w.tags!, ids: run, ways: [w.id] });
       run = [];
     };
+    const ins = w.nodes.map((id) => inside(at.get(id)!));
     w.nodes.forEach((id, i) => {
       const p = at.get(id)!;
       const prev = i > 0 ? at.get(w.nodes[i - 1])! : null;
-      if (inside(p)) {
-        if (prev && !inside(prev)) {
-          const eid = `edge${edgeId++}`;
-          at.set(eid, exitPoint(p, prev));
-          run.push(eid);
-        }
+      if (ins[i]) {
+        if (prev && !ins[i - 1]) run.push(edge(exitPoint(p, prev)));
         run.push(ringOf.get(id) ?? id);
-      } else if (prev && inside(prev)) {
-        const eid = `edge${edgeId++}`;
-        at.set(eid, exitPoint(prev, p));
-        run.push(eid);
+      } else if (prev && ins[i - 1]) {
+        run.push(edge(exitPoint(prev, p)));
         flush();
       } else if (prev) {
         // beide Enden draußen, die Strecke läuft aber quer durch den Bereich
         const c = cuts(prev, p);
-        for (let k = 0; k + 1 < c.length; k += 2) {
-          const ids = [`edge${edgeId++}`, `edge${edgeId++}`];
-          at.set(ids[0], lerp(prev, p, c[k]));
-          at.set(ids[1], lerp(prev, p, c[k + 1]));
-          raw.push({ tags: w.tags!, ids });
-        }
+        for (let k = 0; k + 1 < c.length; k += 2) raw.push({ tags: w.tags!, ids: [edge(lerp(prev, p, c[k])), edge(lerp(prev, p, c[k + 1]))], ways: [w.id] });
       }
     });
     flush();
@@ -390,63 +453,54 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
   // Zufahrten zum Kreisverkehr: Punkte im Ring entfallen, doppelte Mitte zusammenfassen
   for (const r of raw) {
     r.ids = r.ids.filter((id, i, a) => i === 0 || id !== a[i - 1]);
-    const ring = r.ids.find((id) => typeof id === 'string' && id.startsWith('rb')) as string | undefined;
-    if (!ring) continue;
-    const st = junctions[nodeKey(at.get(ring)!)];
-    const c = proj.fwd(at.get(ring)!);
-    r.ids = r.ids.filter((id) => id === ring || Math.hypot(...(proj.fwd(at.get(id)!).map((v, k) => v - c[k]) as Vec)) > st.rbRadius + 1);
+    const rb = r.ids.find((id) => typeof id === 'string' && id.startsWith('rb')) as string | undefined;
+    if (!rb) continue;
+    const st = junctions[nodeKey(at.get(rb)!)];
+    r.ids = r.ids.filter((id) => id === rb || dist(id, rb) > st.rbRadius + 1);
   }
 
   // geschlossene Wege (Schleifen) in zwei Hälften teilen — Anfang und Ende wären sonst derselbe Punkt
-  const pieces0: { tags: Tags; ids: (number | string)[] }[] = [];
+  let pieces0: Raw[] = [];
   for (const r of raw) {
     if (r.ids.length < 2) continue;
     if (r.ids[0] === r.ids[r.ids.length - 1] && r.ids.length > 3) {
       const m = Math.floor(r.ids.length / 2);
-      pieces0.push({ tags: r.tags, ids: r.ids.slice(0, m + 1) }, { tags: r.tags, ids: r.ids.slice(m) });
+      pieces0.push({ ...r, ids: r.ids.slice(0, m + 1) }, { ...r, ids: r.ids.slice(m) });
     } else pieces0.push(r);
   }
 
   // ---- Stummel am Rand des Bereichs: unter 20 m zwischen Rand und Knoten zerlegen die Kreuzung ----
-  {
-    const isEdge = (id: number | string) => typeof id === 'string' && id.startsWith('edge');
-    const lenM = (ids: (number | string)[]) => {
-      let l = 0;
-      for (let i = 1; i < ids.length; i++) {
-        const [a, b] = [proj.fwd(at.get(ids[i - 1])!), proj.fwd(at.get(ids[i])!)];
-        l += Math.hypot(b[0] - a[0], b[1] - a[1]);
-      }
-      return l;
-    };
-    for (let i = pieces0.length - 1; i >= 0; i--) {
-      const ids = pieces0[i].ids;
-      if ((isEdge(ids[0]) || isEdge(ids[ids.length - 1])) && lenM(ids) < 20) pieces0.splice(i, 1);
-    }
-  }
+  pieces0 = pieces0.filter((r) => !((isEdge(r.ids[0]) || isEdge(r.ids[r.ids.length - 1])) && lenOf(r.ids) < 20));
 
   // ---- versetzte Kreuzungen: Kreuzungsknoten dichter als 8 m zu einem Knoten zusammenführen ----
   // (in OSM treffen sich Straßen oft an zwei Punkten wenige Meter auseinander — zwei Mini-Kreuzungen
   // mit Splittern dazwischen sähen kaputt aus; getrennte Richtungsfahrbahnen liegen weiter auseinander)
+  // je Runde nächste Paare zuerst, jeder Knoten einmal
   for (let round = 0; round < 20; round++) {
-    const arms = new Map<number | string, number>();
+    const arms = new Map<Id, number>();
     for (const r of pieces0) r.ids.forEach((id, i) => arms.set(id, (arms.get(id) ?? 0) + (i === 0 || i === r.ids.length - 1 ? 1 : 2)));
-    const isJunction = (id: number | string) => (arms.get(id) ?? 0) >= 3 && typeof id === 'number';
-    let pair: [number | string, number | string] | null = null;
-    for (const r of pieces0) {
-      for (let i = 1; i < r.ids.length && !pair; i++) {
+    const isJunction = (id: Id): id is number => typeof id === 'number' && (arms.get(id) ?? 0) >= 3;
+    const cand: { a: number; b: number; d: number }[] = [];
+    for (const r of pieces0)
+      for (let i = 1; i < r.ids.length; i++) {
         const [a, b] = [r.ids[i - 1], r.ids[i]];
         if (a === b || !isJunction(a) || !isJunction(b)) continue;
-        const [pa, pb] = [proj.fwd(at.get(a)!), proj.fwd(at.get(b)!)];
-        if (Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 8) pair = [a, b];
+        const d = dist(a, b);
+        if (d < 8) cand.push({ a: Math.min(a, b), b: Math.max(a, b), d });
       }
-      if (pair) break;
+    if (!cand.length) break;
+    cand.sort((x, y) => x.d - y.d || x.a - y.a || x.b - y.b);
+    const taken = new Set<number>();
+    const repl = new Map<Id, Id>();
+    for (const { a, b } of cand) {
+      if (taken.has(a) || taken.has(b)) continue;
+      taken.add(a).add(b);
+      const [pa, pb] = [at.get(a)!, at.get(b)!];
+      at.set(a, [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2]);
+      repl.set(b, a);
     }
-    if (!pair) break;
-    const [a, b] = pair;
-    const [pa, pb] = [at.get(a)!, at.get(b)!];
-    at.set(a, [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2]);
-    for (const r of pieces0) r.ids = r.ids.map((id) => (id === b ? a : id)).filter((id, i, l) => i === 0 || id !== l[i - 1]);
-    for (let i = pieces0.length - 1; i >= 0; i--) if (pieces0[i].ids.length < 2) pieces0.splice(i, 1);
+    for (const r of pieces0) r.ids = r.ids.map((id) => repl.get(id) ?? id).filter((id, i, l) => i === 0 || id !== l[i - 1]);
+    pieces0 = pieces0.filter((r) => r.ids.length >= 2);
   }
 
   // ---- Bäume: Einzelbäume und Baumreihen (alle 8 m ein Baum) ----
@@ -461,14 +515,28 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
       for (let s = 0; s < l; s += 8) treePts.push([a[0] + ((b[0] - a[0]) * s) / l, a[1] + ((b[1] - a[1]) * s) / l]);
     }
   }
+  const CELL = 32;
+  const treeCells = new Map<string, Vec[]>();
+  for (const q of treePts) {
+    const k = `${Math.floor(q[0] / CELL)},${Math.floor(q[1] / CELL)}`;
+    const c = treeCells.get(k);
+    if (c) c.push(q);
+    else treeCells.set(k, [q]);
+  }
   const treesBeside = (pts: Vec[], profile: Strip[]) => {
     const cw = profile.filter((s) => ['drive', 'bus', 'bike', 'parking'].includes(s.type)).reduce((s, x) => s + x.width, 0) / 2;
     let len = 0;
-    const count = { left: 0, right: 0 };
-    const [minX, minY, maxX, maxY] = pts.reduce(([a, b, c, d], p) => [Math.min(a, p[0]), Math.min(b, p[1]), Math.max(c, p[0]), Math.max(d, p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
     for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    for (const q of treePts) {
-      if (q[0] < minX - 20 || q[0] > maxX + 20 || q[1] < minY - 20 || q[1] > maxY + 20) continue;
+    // Kandidaten aus Gitterzellen entlang der Strecken
+    const near = new Set<Vec>();
+    const R = cw + 9;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      for (let x = Math.floor((Math.min(a[0], b[0]) - R) / CELL); x <= Math.floor((Math.max(a[0], b[0]) + R) / CELL); x++)
+        for (let y = Math.floor((Math.min(a[1], b[1]) - R) / CELL); y <= Math.floor((Math.max(a[1], b[1]) + R) / CELL); y++) for (const q of treeCells.get(`${x},${y}`) ?? []) near.add(q);
+    }
+    const count = { left: 0, right: 0 };
+    for (const q of near) {
       let best: { d: number; off: number } | null = null;
       for (let i = 1; i < pts.length; i++) {
         const [a, b] = [pts[i - 1], pts[i]];
@@ -490,51 +558,68 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
   let pieces: Piece[] = pieces0.map((r) => {
     const pts = r.ids.map((id) => at.get(id)!);
     const trees = treesBeside(pts.map(proj.fwd), profileFromTags(r.tags));
-    return { tags: r.tags, ids: r.ids, pts, profile: profileFromTags(r.tags, trees) };
+    let dep = bboxOf(pts);
+    for (const id of r.ids) if (ringBox.has(id as string)) dep = unite(dep, ringBox.get(id as string)!);
+    return { ...r, pts, profile: profileFromTags(r.tags, trees), dep };
   });
 
   // ---- getrennte Richtungsfahrbahnen: Gegenfahrbahn gleichen Namens links daneben → innen kein Gehweg ----
-  const local = pieces.map((p) => p.pts.map(proj.fwd));
-  pieces.forEach((p, i) => {
-    const t = p.tags;
-    if (!isOneway(t, t.highway) || !t.name || t.junction) return;
-    const pts = local[i];
-    const m = Math.floor((pts.length - 1) / 2);
-    const [a, b] = [pts[m], pts[m + 1]];
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (l < 0.1) return;
-    // Fahrtrichtung (gegen die Wegrichtung bei oneway=-1) und Mitte des Stücks
-    const s = t.oneway === '-1' ? -1 : 1;
-    const d: Vec = [((b[0] - a[0]) / l) * s, ((b[1] - a[1]) / l) * s];
-    const c: Vec = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const twin = pieces.some((q, j) => {
-      if (j === i || q.tags.name !== t.name || !isOneway(q.tags, q.tags.highway)) return false;
-      const qs = q.tags.oneway === '-1' ? -1 : 1;
-      const qp = local[j];
-      for (let k = 1; k < qp.length; k++) {
-        const [u, v] = [qp[k - 1], qp[k]];
-        const e: Vec = [v[0] - u[0], v[1] - u[1]];
-        const el = Math.hypot(...e);
-        if (el < 0.1) continue;
-        const tt = clamp(((c[0] - u[0]) * e[0] + (c[1] - u[1]) * e[1]) / (el * el), 0, 1);
-        const near: Vec = [u[0] + e[0] * tt - c[0], u[1] + e[1] * tt - c[1]];
-        const dist = Math.hypot(...near);
-        const left = d[0] * near[1] - d[1] * near[0] > 0;
-        const opposite = (e[0] * qs * d[0] + e[1] * qs * d[1]) / el < -0.7;
-        if (dist < 40 && left && opposite) return true;
-      }
-      return false;
+  {
+    const local = pieces.map((p) => p.pts.map(proj.fwd));
+    const boxes = local.map((q) => bboxOf(q as unknown as LngLat[]));
+    const byName = new Map<string, number[]>();
+    pieces.forEach((p, i) => {
+      if (!p.tags.name || !isOneway(p.tags, p.tags.highway)) return;
+      const l = byName.get(p.tags.name);
+      if (l) l.push(i);
+      else byName.set(p.tags.name, [i]);
     });
-    if (!twin) return;
-    // links in Fahrtrichtung = Anfang des Querschnitts (bei oneway=-1 das Ende)
-    const prof = s === 1 ? p.profile : p.profile.slice().reverse();
-    while (prof[0]?.type === 'sidewalk') prof.shift();
-    p.profile = s === 1 ? prof : prof.reverse();
-  });
+    for (const list of byName.values()) {
+      for (const i of list) {
+        const p = pieces[i], t = p.tags;
+        if (t.junction) continue;
+        const pts = local[i];
+        const m = Math.floor((pts.length - 1) / 2);
+        const [a, b] = [pts[m], pts[m + 1]];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (l < 0.1) continue;
+        // Fahrtrichtung (gegen die Wegrichtung bei oneway=-1) und Mitte des Stücks
+        const s = t.oneway === '-1' ? -1 : 1;
+        const d: Vec = [((b[0] - a[0]) / l) * s, ((b[1] - a[1]) / l) * s];
+        const c: Vec = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const twin = list.some((j) => {
+          if (j === i) return false;
+          const bb = boxes[j];
+          if (c[0] < bb[0] - 40 || c[0] > bb[2] + 40 || c[1] < bb[1] - 40 || c[1] > bb[3] + 40) return false;
+          const q = pieces[j];
+          const qs = q.tags.oneway === '-1' ? -1 : 1;
+          const qp = local[j];
+          for (let k = 1; k < qp.length; k++) {
+            const [u, v] = [qp[k - 1], qp[k]];
+            const e: Vec = [v[0] - u[0], v[1] - u[1]];
+            const el = Math.hypot(...e);
+            if (el < 0.1) continue;
+            const tt = clamp(((c[0] - u[0]) * e[0] + (c[1] - u[1]) * e[1]) / (el * el), 0, 1);
+            const near: Vec = [u[0] + e[0] * tt - c[0], u[1] + e[1] * tt - c[1]];
+            const dd = Math.hypot(...near);
+            const left = d[0] * near[1] - d[1] * near[0] > 0;
+            const opposite = (e[0] * qs * d[0] + e[1] * qs * d[1]) / el < -0.7;
+            if (dd < 40 && left && opposite) return true;
+          }
+          return false;
+        });
+        if (!twin) continue;
+        // links in Fahrtrichtung = Anfang des Querschnitts (bei oneway=-1 das Ende)
+        const prof = s === 1 ? p.profile : p.profile.slice().reverse();
+        while (prof[0]?.type === 'sidewalk') prof.shift();
+        p.profile = s === 1 ? prof : prof.reverse();
+      }
+    }
+  }
 
   // ---- Richtungsfahrbahnen (zwei parallele Einbahnstraßen) zu einer Straße mit Mittelstreifen ----
   // vor dem Angleichen und Verbinden, damit auch die zusammengeführten Straßen davon profitieren
-  pieces = mergeDualCarriageways(pieces, at, center);
+  pieces = mergeDualCarriageways(pieces, at, origin) as Piece[];
 
   // ---- kurze Stücke derselben Straße an die Nachbarn angleichen ----
   // OSM-Wege derselben Straße sind oft stückweise unterschiedlich erfasst (Gehweg hier ja, dort
@@ -542,29 +627,30 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
   // Verziehungen hintereinander („Hantel“) — es übernimmt den Querschnitt der Nachbarn, behält aber
   // seine Fahrstreifen-Aufteilung samt Abbiegepfeilen.
   {
-    const lenOf = (pc: Piece) => {
-      const q = pc.pts.map(proj.fwd);
-      let l = 0;
-      for (let i = 1; i < q.length; i++) l += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]);
-      return l;
-    };
     const lanesSig = (prof: Strip[]) => prof.filter((x) => x.type === 'drive' || x.type === 'bus' || x.type === 'tram').map((x) => x.type + x.dir).join(',');
     const sameStreet = (x: Piece, y: Piece) => (x.tags.name ?? '') === (y.tags.name ?? '') && x.tags.highway === y.tags.highway;
-    const ends = new Map<number | string, Piece[]>();
-    for (const pc of pieces) for (const id of [pc.ids[0], pc.ids[pc.ids.length - 1]]) ends.set(id, [...(ends.get(id) ?? []), pc]);
-    const useAt = new Map<number | string, number>();
+    const ends = new Map<Id, Piece[]>();
+    for (const pc of pieces)
+      for (const id of [pc.ids[0], pc.ids[pc.ids.length - 1]]) {
+        const l = ends.get(id);
+        if (l) l.push(pc);
+        else ends.set(id, [pc]);
+      }
+    const useAt = new Map<Id, number>();
     for (const pc of pieces) for (const id of pc.ids) useAt.set(id, (useAt.get(id) ?? 0) + 1);
     /** Nachbar über einen Durchgangspunkt an diesem Ende, Querschnitt in Richtung von pc */
-    const neighbour = (pc: Piece, atStart: boolean): Strip[] | null => {
+    const neighbour = (pc: Piece, atStart: boolean): { prof: Strip[]; o: Piece } | null => {
       const id = atStart ? pc.ids[0] : pc.ids[pc.ids.length - 1];
       if (useAt.get(id) !== 2) return null;
       const o = (ends.get(id) ?? []).find((x) => x !== pc);
       if (!o || !sameStreet(o, pc)) return null;
       // gleiche Laufrichtung, wenn der Nachbar dort endet, wo pc beginnt (bzw. umgekehrt)
       const sameDir = atStart ? o.ids[o.ids.length - 1] === id : o.ids[0] === id;
-      return sameDir ? o.profile : reverseProfile(o.profile);
+      return { prof: sameDir ? o.profile : reverseProfile(o.profile), o };
     };
-    const adopt = (pc: Piece, from: Strip[]) => {
+    const adopt = (pc: Piece, from: Strip[], o: Piece) => {
+      // hängt jetzt auch am Nachbarn
+      pc.dep = unite(pc.dep, o.dep);
       const turns = pc.profile.filter((x) => x.type === 'drive' || x.type === 'bus').map((x) => x.turn);
       let k = 0;
       pc.profile = from.map((x) => {
@@ -577,46 +663,73 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
         return c;
       });
     };
-    for (const pc of pieces.slice().sort((x, y) => lenOf(x) - lenOf(y))) {
-      const l = lenOf(pc);
+    const lens = new Map(pieces.map((pc) => [pc, lenOf(pc.ids)]));
+    for (const pc of pieces.slice().sort((x, y) => lens.get(x)! - lens.get(y)!)) {
+      const l = lens.get(pc)!;
       if (l >= 40) break;
-      const [a, b] = [neighbour(pc, true), neighbour(pc, false)];
+      const [na, nb] = [neighbour(pc, true), neighbour(pc, false)];
+      const [a, b] = [na?.prof ?? null, nb?.prof ?? null];
+      // liest beide Nachbarn
+      for (const n of [na, nb]) if (n) pc.dep = unite(pc.dep, n.o.dep);
       const mine = lanesSig(pc.profile);
       // zwischen zwei gleichen Nachbarn: übernehmen; unter 15 m auch bei anderer Fahrstreifenzahl
       // (eine echte Abbiegespur ist nie so kurz — das ist Erfassungsrauschen)
-      if (a && b && signature(a) === signature(b) && (lanesSig(a) === mine || l < 15)) adopt(pc, a);
-      else if (l < 25 && (a ?? b) && !(a && b) && lanesSig((a ?? b)!) === mine) adopt(pc, (a ?? b)!);
+      if (a && b && signature(a) === signature(b) && (lanesSig(a) === mine || l < 15)) adopt(pc, a, na!.o);
+      else if (l < 25 && (a ?? b) && !(a && b) && lanesSig((a ?? b)!) === mine) adopt(pc, (a ?? b)!, (na ?? nb)!.o);
     }
   }
 
   // ---- Wegstücke mit gleichem Querschnitt zu durchgehenden Straßen verbinden ----
   const uses = () => {
-    const m = new Map<number | string, number>();
+    const m = new Map<Id, number>();
     for (const p of pieces) for (const id of p.ids) m.set(id, (m.get(id) ?? 0) + 1);
     return m;
   };
-  for (let changed = true; changed; ) {
-    changed = false;
+  {
     const use = uses();
-    outer: for (const a of pieces) {
-      const x = a.ids[a.ids.length - 1];
-      if (use.get(x) !== 2) continue;
-      for (const b of pieces) {
-        if (b === a || (b.ids[0] !== x && b.ids[b.ids.length - 1] !== x)) continue;
-        if ((b.tags.name ?? '') !== (a.tags.name ?? '') || b.tags.maxspeed !== a.tags.maxspeed) continue;
+    /** Stücke je Endpunkt */
+    const byEnd = new Map<Id, Set<Piece>>();
+    const link = (p: Piece, id: Id) => {
+      const s = byEnd.get(id);
+      if (s) s.add(p);
+      else byEnd.set(id, new Set([p]));
+    };
+    for (const p of pieces) link(p, p.ids[0]), link(p, p.ids[p.ids.length - 1]);
+    for (const p of pieces) p.seg = new Array(p.ids.length - 1).fill(p.dep);
+    const gone = new Set<Piece>();
+    const sigOf = new Map<Piece, string>();
+    const sig = (p: Piece) => sigOf.get(p) ?? (sigOf.set(p, signature(p.profile)), sigOf.get(p)!);
+    for (const a of pieces) {
+      if (gone.has(a)) continue;
+      for (;;) {
+        const x = a.ids[a.ids.length - 1];
+        if (use.get(x) !== 2) break;
+        let b: Piece | undefined;
+        for (const c of byEnd.get(x) ?? []) {
+          if (c === a || (c.tags.name ?? '') !== (a.tags.name ?? '') || c.tags.maxspeed !== a.tags.maxspeed) continue;
+          const flip = c.ids[0] !== x;
+          if ((flip ? signature(reverseProfile(c.profile)) : sig(c)) !== sig(a)) continue;
+          if ((flip ? c.ids[0] : c.ids[c.ids.length - 1]) === a.ids[0]) continue; // würde eine Schleife schließen
+          b = c;
+          break;
+        }
+        if (!b) break;
         const flip = b.ids[0] !== x;
-        const bProfile = flip ? reverseProfile(b.profile) : b.profile;
-        if (signature(bProfile) !== signature(a.profile)) continue;
         const ids = flip ? b.ids.slice().reverse() : b.ids;
         const pts = flip ? b.pts.slice().reverse() : b.pts;
-        if (ids[ids.length - 1] === a.ids[0]) continue; // würde eine Schleife schließen
+        byEnd.get(x)!.delete(a);
+        byEnd.get(x)!.delete(b);
+        byEnd.get(ids[ids.length - 1])?.delete(b);
         a.ids.push(...ids.slice(1));
         a.pts.push(...pts.slice(1));
-        pieces = pieces.filter((p) => p !== b);
-        changed = true;
-        break outer;
+        a.seg!.push(...(flip ? b.seg!.slice().reverse() : b.seg!));
+        a.ways = [...new Set([...a.ways, ...b.ways])];
+        use.set(x, 1);
+        link(a, a.ids[a.ids.length - 1]);
+        gone.add(b);
       }
     }
+    pieces = pieces.filter((p) => !gone.has(p));
   }
 
   // ---- vereinfachen: Zwischenpunkte, die kaum von der Geraden abweichen, entfallen ----
@@ -626,6 +739,14 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
     const keep = new Array(local.length).fill(false);
     keep[0] = keep[local.length - 1] = true;
     p.ids.forEach((id, i) => (use.get(id) ?? 0) >= 2 && (keep[i] = true));
+    // Abhängigkeit je Abschnitt zwischen festen Punkten
+    const fixed = keep.flatMap((k, i) => (k ? [i] : []));
+    const spanDep: BBox[] = [];
+    for (let f = 1; f < fixed.length; f++) {
+      let d = p.seg?.[fixed[f - 1]] ?? p.dep;
+      for (let i = fixed[f - 1]; i < fixed[f]; i++) d = unite(d, p.seg?.[i] ?? p.dep);
+      for (let i = fixed[f - 1]; i < fixed[f]; i++) spanDep[i] = d;
+    }
     const dp = (i: number, j: number) => {
       if (j - i < 2) return;
       const [a, b] = [local[i], local[j]];
@@ -644,73 +765,161 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
     // zwischen fest zu haltenden Punkten (Knoten) jeweils einzeln vereinfachen
     let last = 0;
     for (let i = 1; i < local.length; i++) if (keep[i]) (dp(last, i), (last = i));
+    p.seg = keep.flatMap((k, i) => (k && i < keep.length - 1 ? [spanDep[i]] : []));
     p.ids = p.ids.filter((_, i) => keep[i]);
     p.pts = p.pts.filter((_, i) => keep[i]);
   }
   pieces = pieces.filter((p) => p.pts.length >= 2 && Math.hypot(...(proj.fwd(p.pts[0]).map((v, k) => v - proj.fwd(p.pts[p.pts.length - 1])[k]) as Vec)) > 1);
   // kurze Stummel mit freiem Ende (Reste nach dem Zusammenführen naher Knoten) entfallen
   for (let changed = true; changed; ) {
-    changed = false;
     const count = uses();
-    const lenM = (pc: Piece) => {
-      const q = pc.pts.map(proj.fwd);
-      let l = 0;
-      for (let i = 1; i < q.length; i++) l += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]);
-      return l;
-    };
     const before = pieces.length;
     pieces = pieces.filter((pc) => {
       const free = count.get(pc.ids[0]) === 1 || count.get(pc.ids[pc.ids.length - 1]) === 1;
-      const edge = [pc.ids[0], pc.ids[pc.ids.length - 1]].some((id) => typeof id === 'string' && id.startsWith('edge'));
-      return !(free && !edge && lenM(pc) < 6);
+      const edge = isEdge(pc.ids[0]) || isEdge(pc.ids[pc.ids.length - 1]);
+      return !(free && !edge && lenOf(pc.ids) < 6);
     });
     changed = pieces.length < before;
   }
 
-  const roads: Road[] = pieces.map((p) => {
+  // ---- Raster: Schnittpunkte mit Kachelgrenzen einfügen ----
+  const gridIds = new Set<Id>();
+  const isGrid = (id: Id) => gridIds.has(id);
+  if (grid) {
+    /** Schnittpunkte der Strecke u–v mit Rasterlinien, in Richtung u → v */
+    const crossings = (u: Id, v: Id): Id[] => {
+      // feste Richtung: exakt dieselben Zahlen
+      const flip = String(u) > String(v);
+      const [cu, cv] = flip ? [v, u] : [u, v];
+      const [A, B] = [at.get(cu)!, at.get(cv)!];
+      const hits: { t: number; id: string; p: LngLat }[] = [];
+      for (const axis of [0, 1] as const) {
+        const step = axis === 0 ? grid.dLon : grid.dLat;
+        const [lo, hi] = [Math.min(A[axis], B[axis]), Math.max(A[axis], B[axis])];
+        for (let i = Math.ceil(lo / step); i * step < hi; i++) {
+          const L = i * step;
+          if (L <= lo) continue;
+          const t = (L - A[axis]) / (B[axis] - A[axis]);
+          const p: LngLat = axis === 0 ? [L, A[1] + t * (B[1] - A[1])] : [A[0] + t * (B[0] - A[0]), L];
+          hits.push({ t, id: `g|${cu}|${cv}|${axis}${i}`, p });
+        }
+      }
+      hits.sort((x, y) => x.t - y.t);
+      const out: Id[] = [];
+      let last: LngLat | null = null;
+      for (const h of hits) {
+        // Ecke: ein Punkt genügt
+        if (last && Math.hypot(...(proj.fwd(h.p).map((x, k) => x - proj.fwd(last!)[k]) as Vec)) < 0.05) continue;
+        at.set(h.id, h.p);
+        gridIds.add(h.id);
+        out.push(h.id);
+        last = h.p;
+      }
+      return flip ? out.reverse() : out;
+    };
+    for (const p of pieces) {
+      const ids: Id[] = [p.ids[0]], pts: LngLat[] = [p.pts[0]], seg: BBox[] = [];
+      for (let i = 1; i < p.ids.length; i++) {
+        const d = p.seg?.[i - 1] ?? p.dep;
+        for (const g of crossings(p.ids[i - 1], p.ids[i])) ids.push(g), pts.push(at.get(g)!), seg.push(d);
+        ids.push(p.ids[i]), pts.push(p.pts[i]), seg.push(d);
+      }
+      Object.assign(p, { ids, pts, seg });
+    }
+  }
+
+  // ---- Teile an Rasterpunkten, nur Endgültiges ausgeben ----
+  const reachY = REACH / 111320, reachX = reachY / Math.cos((origin[1] * Math.PI) / 180);
+  const parts: { p: Piece; ids: Id[]; pts: LngLat[]; mine: boolean; key: string }[] = [];
+  const seen = new Set<string>();
+  for (const p of pieces) {
+    let s = 0;
+    let d: BBox | null = null;
+    for (let i = 1; i < p.ids.length; i++) {
+      const sd = p.seg?.[i - 1] ?? p.dep;
+      d = d ? unite(d, sd) : sd;
+      if (i < p.ids.length - 1 && !isGrid(p.ids[i])) continue;
+      const ids = p.ids.slice(s, i + 1), pts = p.pts.slice(s, i + 1);
+      s = i;
+      // Schlüssel aus Knoten-IDs, Richtung egal
+      const fw = ids.join('>'), bw = ids.slice().reverse().join('>');
+      const key = fw < bw ? fw : bw;
+      // doppelte Knotenfolge nur einmal
+      if (seen.has(key)) {
+        d = null;
+        continue;
+      }
+      seen.add(key);
+      const mine = !opts.skip?.has(key) && (!opts.final || opts.final([d[0] - reachX, d[1] - reachY, d[2] + reachX, d[3] + reachY]));
+      parts.push({ p, ids, pts, mine, key });
+      d = null;
+    }
+  }
+
+  const roads: Road[] = parts.map(({ p, ids, pts }, i) => {
     const t = p.tags;
     const speed = t.maxspeed === 'walk' || t.highway === 'living_street' ? 7 : num(t.maxspeed);
+    const [a, b] = [ids[0], ids[ids.length - 1]];
+    const osm = { ...(typeof a === 'number' ? { a } : {}), ...(typeof b === 'number' ? { b } : {}), ways: p.ways.slice() };
     return {
       id: uid(),
       name: t.name ?? t.ref ?? (t.highway === 'pedestrian' ? 'Fußgängerzone' : 'Straße'),
-      points: p.pts.map(([x, y]) => [x, y] as LngLat),
-      profile: p.profile,
+      points: pts.map(([x, y]) => [x, y] as LngLat),
+      // je Teil eigene Streifen-IDs
+      profile: i > 0 && parts[i - 1].p === p ? p.profile.map((s) => ({ ...s, id: uid() })) : p.profile,
       smooth: true,
       ...(speed ? { speed } : {}),
+      osm,
     };
   });
 
   // ---- Kreuzungen: Regelung aus Ampeln, Klassen und Querungen ----
-  const rankOf = new Map(roads.map((r, i) => [r.id, (RANK[baseClass(pieces[i].tags.highway)] ?? 1) + (pieces[i].tags.priority_road === 'designated' ? 0.5 : 0)]));
-  const arms = new Map<string, { arm: string; rank: number }[]>();
+  const rankOf = new Map(roads.map((r, i) => [r.id, (RANK[baseClass(parts[i].p.tags.highway)] ?? 1) + (parts[i].p.tags.priority_road === 'designated' ? 0.5 : 0)]));
+  type ArmInfo = { arm: string; rank: number; deg: number };
+  const arms = new Map<string, ArmInfo[]>();
+  const bearing = (from: LngLat, to: LngLat) => {
+    const [a, b] = [proj.fwd(from), proj.fwd(to)];
+    return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
+  };
   roads.forEach((r) => {
     r.points.forEach((pt, i) => {
       const k = nodeKey(pt);
       const list = arms.get(k) ?? [];
-      if (i < r.points.length - 1) list.push({ arm: `${r.id}:f`, rank: rankOf.get(r.id)! });
-      if (i > 0) list.push({ arm: `${r.id}:b`, rank: rankOf.get(r.id)! });
+      if (i < r.points.length - 1) list.push({ arm: `${r.id}:f`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i + 1]) });
+      if (i > 0) list.push({ arm: `${r.id}:b`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i - 1]) });
       arms.set(k, list);
     });
   });
   const crossings = [...arms].filter(([k, a]) => a.length >= 3 && !junctions[k]).map(([k, a]) => ({ k, a, p: proj.fwd(k.split(',').map(Number) as LngLat) }));
+  // Kreuzungen im Gitter
+  const crossCells = new Map<string, (typeof crossings)[number][]>();
+  for (const c of crossings) {
+    const k = `${Math.floor(c.p[0] / CELL)},${Math.floor(c.p[1] / CELL)}`;
+    const l = crossCells.get(k);
+    if (l) l.push(c);
+    else crossCells.set(k, [c]);
+  }
   const nearest = (q: Vec, max: number) => {
     let best: (typeof crossings)[number] | null = null, bd = max;
-    for (const c of crossings) {
-      const d = Math.hypot(c.p[0] - q[0], c.p[1] - q[1]);
-      if (d < bd) (bd = d), (best = c);
-    }
+    for (let x = Math.floor((q[0] - max) / CELL); x <= Math.floor((q[0] + max) / CELL); x++)
+      for (let y = Math.floor((q[1] - max) / CELL); y <= Math.floor((q[1] + max) / CELL); y++)
+        for (const c of crossCells.get(`${x},${y}`) ?? []) {
+          const d = Math.hypot(c.p[0] - q[0], c.p[1] - q[1]);
+          // gleich weit: kleinerer Schlüssel
+          if (d < bd || (d === bd && best && c.k < best.k)) (bd = d), (best = c);
+        }
     return best;
   };
   const signalled = new Set<string>();
   const crossingAt = new Map<string, Crossing>();
-  let signals = 0;
-  for (const n of nodes.values()) {
+  // Knoten in fester Reihenfolge
+  for (const n of [...nodes.values()].sort((a, b) => a.id - b.id)) {
     const hw = n.tags?.highway;
     if (!hw) continue;
     const q = proj.fwd([n.lon, n.lat]);
     if (hw === 'traffic_signals') {
       const c = nearest(q, 30);
-      if (c && !signalled.has(c.k)) (signalled.add(c.k), signals++);
+      if (c) signalled.add(c.k);
     } else if (hw === 'crossing') {
       const c = nearest(q, 20);
       const kind = n.tags!.crossing;
@@ -720,6 +929,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
       if (c) junctions[c.k] = { ...defaultJunction(), kind: 'mini', control: 'none', rbRadius: 10, rbLane: 6.5 };
     }
   }
+  const armRoles: Record<string, { deg: number; role: ArmRole }[]> = {};
   for (const { k, a } of crossings) {
     if (junctions[k]) continue;
     const top = Math.max(...a.map((x) => x.rank)), low = Math.min(...a.map((x) => x.rank));
@@ -729,10 +939,39 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[]): OsmImport {
       if (st.crossing === 'none') st.crossing = 'furt';
     } else if (top > low) {
       st.control = 'priority';
-      st.roles = Object.fromEntries(a.map((x) => [x.arm, (x.rank === top ? 'main' : 'yield') as ArmRole]));
+      const role = (x: ArmInfo): ArmRole => (x.rank === top ? 'main' : 'yield');
+      // mit Raster: Vorfahrt nach Armrichtung
+      if (grid) armRoles[k] = a.map((x) => ({ deg: x.deg, role: role(x) }));
+      else st.roles = Object.fromEntries(a.map((x) => [x.arm, role(x)]));
     } else st.control = top <= 1 ? 'none' : 'stoplines';
     junctions[k] = st;
   }
 
-  return { roads, junctions, stats: { roads: roads.length, trees: treePts.length, signals, roundabouts } };
+  // ---- Ausgabe: eigene Teile und ihre Knoten ----
+  const own = roads.filter((_, i) => parts[i].mine);
+  const keysOut = parts.filter((x) => x.mine).map((x) => x.key);
+  const seams = new Set<string>();
+  parts.forEach(({ ids, pts, mine }) => {
+    if (!mine) return;
+    if (isGrid(ids[0])) seams.add(nodeKey(pts[0]));
+    if (isGrid(ids[ids.length - 1])) seams.add(nodeKey(pts[pts.length - 1]));
+  });
+  const keys = new Set(own.flatMap((r) => r.points.map(nodeKey)));
+  const outJ: Record<string, JunctionSettings> = {};
+  for (const [k, st] of Object.entries(junctions)) if (keys.has(k)) outJ[k] = st;
+  const outArms: Record<string, { deg: number; role: ArmRole }[]> = {};
+  for (const [k, list] of Object.entries(armRoles)) if (keys.has(k)) outArms[k] = list;
+  // mit Raster: Baumstreifen der Teile
+  const ownTrees = grid ? own.reduce((n, r) => n + r.profile.filter((s) => s.planting === 'trees').length, 0) : treePts.length;
+  return {
+    roads: own,
+    junctions: outJ,
+    ...(grid ? { arms: outArms, seams: [...seams], keys: keysOut, pending: parts.filter((x) => !x.mine && !opts.skip?.has(x.key)).length } : {}),
+    stats: {
+      roads: own.length,
+      trees: ownTrees,
+      signals: Object.values(outJ).filter((s) => s.control === 'signals').length,
+      roundabouts: [...rbKeys].filter((k) => keys.has(k)).length,
+    },
+  };
 }

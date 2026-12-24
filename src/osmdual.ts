@@ -13,7 +13,20 @@ export interface DualPiece {
   ids: Id[];
   pts: LngLat[];
   profile: Strip[];
+  /** OSM-Wege des Stücks */
+  ways?: number[];
+  /** Abhängigkeitsbereich (west, süd, ost, nord) */
+  dep?: [number, number, number, number];
 }
+
+type Box = [number, number, number, number];
+const unite = (a: Box | undefined, b: Box | undefined): Box | undefined =>
+  !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+const boxOf = (pts: LngLat[]): Box => {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of pts) (w = Math.min(w, x)), (s = Math.min(s, y)), (e = Math.max(e, x)), (n = Math.max(n, y));
+  return [w, s, e, n];
+};
 
 const drives = (p: Strip[]) => p.filter((s) => s.type === 'drive' || s.type === 'bus' || s.type === 'tram');
 /** Einbahn-Stück: alle Fahrstreifen in einer Richtung */
@@ -79,6 +92,7 @@ function widths(p: Strip[]) {
   return { cw, inner };
 }
 
+/** Paare zusammenführen; `dep` wächst um alles Gelesene */
 export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat>, origin: LngLat): DualPiece[] {
   const proj = localProjection(origin);
   let pieces = input.map((p) => (oneDir(p.profile) && drives(p.profile)[0].dir === -1 ? flip(p) : p));
@@ -93,17 +107,21 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
   const hasPrev = new Set<DualPiece>();
   for (const p of oneway) {
     const nx = startsAt.get(p.ids[p.ids.length - 1]) ?? [];
-    if (use.get(p.ids[p.ids.length - 1]) === 2 && nx.length === 1 && nx[0].tags.name === p.tags.name) hasPrev.add(nx[0]);
+    const end = p.ids[p.ids.length - 1];
+    if (use.get(end) === 2 && nx.length === 1 && nx[0].tags.name === p.tags.name) hasPrev.add(nx[0]);
   }
-  const stretches: Stretch[] = [];
+  /** alle Ketten, auch zu kurze */
+  const chains: Stretch[] = [];
   for (const first of oneway) {
     if (hasPrev.has(first)) continue;
     const list = [first];
+    const inList = new Set(list);
     for (let cur = first; ; ) {
       const end = cur.ids[cur.ids.length - 1];
       const nx = startsAt.get(end) ?? [];
-      if (use.get(end) !== 2 || nx.length !== 1 || nx[0].tags.name !== cur.tags.name || list.includes(nx[0])) break;
+      if (use.get(end) !== 2 || nx.length !== 1 || nx[0].tags.name !== cur.tags.name || inList.has(nx[0])) break;
       list.push((cur = nx[0]));
+      inList.add(cur);
     }
     const pts = list.flatMap((p, i) => (i ? p.pts.slice(1) : p.pts));
     const line = pts.map(proj.fwd);
@@ -111,8 +129,9 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
     const ends: number[] = [];
     let n = 0;
     for (const p of list) ends.push(cum[(n += p.pts.length - 1)]);
-    if (cum[cum.length - 1] >= 20) stretches.push({ pieces: list, line, cum, ends });
+    chains.push({ pieces: list, line, cum, ends });
   }
+  const stretches = chains.filter((S) => S.cum[S.cum.length - 1] >= 20);
 
   // ---- Paare: gleicher Name, Gegenrichtung, zu ≥ 75 % in 2,5…40 m Abstand parallel ----
   const cover = (A: Stretch, B: Stretch) => {
@@ -136,13 +155,70 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
   };
   const paired = new Set<Stretch>();
   const pairs: { S: Stretch; T: Stretch; sep: number }[] = [];
+  const group = (list: Stretch[]) => {
+    const m = new Map<string, Stretch[]>();
+    for (const S of list) {
+      const l = m.get(S.pieces[0].tags.name);
+      if (l) l.push(S);
+      else m.set(S.pieces[0].tags.name, [S]);
+    }
+    return m;
+  };
+  const byName = group(stretches);
+  const near = (x: Vec, y: Vec) => Math.hypot(x[0] - y[0], x[1] - y[1]) < 45;
+
+  // ---- Abhängigkeiten: Ketten, Partner, Knotengruppen ----
+  if (pieces.some((p) => p.dep)) {
+    const ends = (S: Stretch) => [S.line[0], S.line[S.line.length - 1]];
+    const endIds = (S: Stretch) => [S.pieces[0].ids[0], S.pieces[S.pieces.length - 1].ids[S.pieces[S.pieces.length - 1].ids.length - 1]];
+    const allByName = group(chains);
+    const rivals = (S: Stretch) => allByName.get(S.pieces[0].tags.name)!.filter((T) => T !== S && ends(S).some((x) => ends(T).some((y) => near(x, y))));
+    const boxS = new Map(chains.map((S) => [S, boxOf(S.pieces.flatMap((p) => p.pts))]));
+    // mögliche Knotengruppen über die Kettenenden
+    const up = new Map<Id, Id>();
+    const root = (x: Id): Id => {
+      let r = x;
+      while (up.has(r)) r = up.get(r)!;
+      return r;
+    };
+    const link = (a: Id, b: Id) => {
+      const [ra, rb] = [root(a), root(b)];
+      if (ra !== rb) up.set(ra, rb);
+    };
+    for (const list of allByName.values())
+      for (const S of list)
+        for (const T of list) {
+          if (S === T) continue;
+          const [es, et] = [ends(S), ends(T)], [is, it] = [endIds(S), endIds(T)];
+          for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) if (near(es[i], et[j])) link(is[i], it[j]);
+        }
+    const groupCtx = new Map<Id, Box>();
+    for (const S of chains) {
+      let ctx = boxS.get(S);
+      for (const T of rivals(S)) {
+        ctx = unite(ctx, boxS.get(T));
+        for (const U of rivals(T)) ctx = unite(ctx, boxS.get(U));
+      }
+      for (const p of S.pieces) p.dep = unite(p.dep, ctx);
+      for (const id of endIds(S)) groupCtx.set(root(id), unite(groupCtx.get(root(id)), ctx)!);
+    }
+    const inGroup = new Set<Id>();
+    for (const S of chains) for (const id of endIds(S)) inGroup.add(id);
+    for (const p of pieces) for (const id of p.ids) if (inGroup.has(id)) p.dep = unite(p.dep, groupCtx.get(root(id)));
+    // Ketten hängen an ihren Endgruppen
+    for (const S of chains) {
+      let g: Box | undefined;
+      for (const id of endIds(S)) g = unite(g, groupCtx.get(root(id)));
+      for (const p of S.pieces) p.dep = unite(p.dep, g);
+    }
+  }
+
   /** beste Gegenfahrbahn einer Strecke (kleinster Abstand), ohne schon vergebene */
   const bestFor = (S: Stretch): { T: Stretch; sep: number } | null => {
     let best: { T: Stretch; sep: number } | null = null;
-    for (const T of stretches) {
-      if (T === S || paired.has(T) || T.pieces[0].tags.name !== S.pieces[0].tags.name) continue;
+    for (const T of byName.get(S.pieces[0].tags.name)!) {
+      if (T === S || paired.has(T)) continue;
       // die Enden beider Fahrbahnen müssen zueinander passen (sie werden zu je einem Knoten)
-      const near = (x: Vec, y: Vec) => Math.hypot(x[0] - y[0], x[1] - y[1]) < 45;
       if (!near(S.line[0], T.line[T.line.length - 1]) || !near(S.line[S.line.length - 1], T.line[0])) continue;
       const a = cover(S, T), b = cover(T, S);
       if (a.share >= 0.75 && b.share >= 0.75 && (!best || a.sep < best.sep)) best = { T, sep: (a.sep + b.sep) / 2 };
@@ -161,22 +237,33 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
   if (!pairs.length) return pieces;
 
   // ---- Paare zusammenführen ----
+  /** Knoten → verschmolzener Knoten */
   const replace = new Map<Id, Id>();
+  const resolve = (x: Id): Id => {
+    let r = x;
+    while (replace.has(r)) r = replace.get(r)!;
+    while (x !== r) {
+      const nx = replace.get(x)!;
+      replace.set(x, r);
+      x = nx;
+    }
+    return r;
+  };
   const removed = new Set<DualPiece>();
   const added: DualPiece[] = [];
-  let k = 0;
   /** zwei Knoten zu einem in der Mitte */
   const join = (a: Id, b: Id): Id => {
-    const ra = replace.get(a) ?? a, rb = replace.get(b) ?? b;
+    const ra = resolve(a), rb = resolve(b);
     if (ra === rb) return ra;
     const [pa, pb] = [coords.get(ra)!, coords.get(rb)!];
-    const id = `dual${k++}`;
+    const id = `d(${[String(ra), String(rb)].sort().join('+')})`;
     coords.set(id, [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2]);
-    for (const [x, y] of replace) if (y === ra || y === rb) replace.set(x, id);
-    replace.set(ra, id).set(rb, id).set(a, id).set(b, id);
+    replace.set(ra, id).set(rb, id);
     return id;
   };
   for (const { S, T, sep } of pairs) {
+    const key = `${S.pieces[0].ids[0]}~${S.pieces[S.pieces.length - 1].ids[S.pieces[S.pieces.length - 1].ids.length - 1]}`;
+    const dep = [...S.pieces, ...T.pieces].reduce<Box | undefined>((b, p) => unite(b, p.dep), undefined);
     const LS = S.cum[S.cum.length - 1];
     // Mittellinie entlang S (Fahrtrichtung von S), alle 3 m
     const mid: Vec[] = [];
@@ -201,7 +288,10 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
     // das letzte Stück reicht immer bis ans Ende (ein Wechsel kurz davor geht im Ende auf)
     if (fr[fr.length - 1] < 1) fr[fr.length - 1] = fr.length > 1 ? 1 : (fr.push(1), 0);
     if (fr[fr.length - 1] !== 1) fr[fr.length - 1] = 1;
-    const pieceAtS = (St: Stretch, s: number) => St.pieces[Math.min(St.pieces.length - 1, St.ends.findIndex((e) => e >= s))];
+    const pieceAtS = (St: Stretch, s: number) => {
+      const i = St.ends.findIndex((e) => e >= s);
+      return St.pieces[i < 0 ? St.pieces.length - 1 : i];
+    };
     // Mittelstreifen: Abstand der Linien minus halbe Fahrbahnen und innere Seitenräume
     const wS = widths(S.pieces[0].profile), wT = widths(T.pieces[0].profile);
     const median = Math.max(0.5, Math.min(30, sep - wS.cw / 2 - wT.cw / 2 - wS.inner - wT.inner));
@@ -225,14 +315,14 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
       const profile = [...reverseProfile(own(tp.profile)), strip, ...own(sp.profile)].map((s) => ({ ...s, id: uid() }));
       const a = fr[i] * LM, b = fr[i + 1] * LM;
       const seg = mid.filter((_, j) => midCum[j] > a + 0.01 && midCum[j] < b - 0.01);
-      const endId: Id = i === fr.length - 2 ? end : `dualm${k++}`;
+      const endId: Id = i === fr.length - 2 ? end : `dm(${key}@${i})`;
       if (endId !== end) coords.set(endId, proj.inv(at(mid, midCum, b)));
-      const ids = [prevId, ...seg.map(() => `dualp${k++}`), endId];
+      const ids = [prevId, ...seg.map((_, j) => `dp(${key}@${i}.${j})`), endId];
       const pts = [coords.get(prevId)!, ...seg.map(proj.inv), coords.get(endId)!];
       ids.slice(1, -1).forEach((id, j) => coords.set(id, pts[j + 1]));
       const tags = { ...sp.tags };
       delete tags.oneway;
-      added.push({ tags, ids, pts, profile });
+      added.push({ tags, ids, pts, profile, ways: [...new Set([...(sp.ways ?? []), ...(tp.ways ?? [])])], ...(dep ? { dep } : {}) });
       prevId = endId;
     }
     for (const p of [...S.pieces, ...T.pieces]) removed.add(p);
@@ -242,7 +332,7 @@ export function mergeDualCarriageways(input: DualPiece[], coords: Map<Id, LngLat
   // auch die neuen Straßen: ein Knoten kann später (vom nächsten Paar) noch einmal verschmolzen worden sein
   for (const p of [...pieces, ...added]) {
     if (removed.has(p)) continue;
-    const ids = p.ids.map((id) => replace.get(id) ?? id).filter((id, i, l) => i === 0 || id !== l[i - 1]);
+    const ids = p.ids.map(resolve).filter((id, i, l) => i === 0 || id !== l[i - 1]);
     if (ids.length < 2) continue;
     out.push({ ...p, ids, pts: ids.map((id) => coords.get(id)!) });
   }

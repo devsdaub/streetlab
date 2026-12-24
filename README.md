@@ -16,7 +16,7 @@ npm run dev        # http://localhost:5173
 - Speichern: mehrere Projekte im Browser, Projektdatei verknüpfen oder herunterladen
   (`.streetlab.json`, Format `src/core/format.ts`), Rückgängig je Objekt
 - Export: PNG gekachelt bis 100 MP, SVG (1 Einheit = 1 m)
-- Bestand übernehmen (Taste B): Bereich mit dem Lasso umfahren, Straßen aus OpenStreetMap mit Spuren, Abbiegepfeilen, Parken, Radwegen, Gehwegen, Bäumen, Ampeln und Kreisverkehren nachbauen (`src/osm.ts`, Prüfung: `node scripts/osm-test.mjs`)
+- Bestand übernehmen (Taste B): Bereich mit dem Lasso umfahren, Straßen aus OpenStreetMap mit Spuren, Abbiegepfeilen, Parken, Radwegen, Gehwegen, Bäumen, Ampeln und Kreisverkehren nachbauen (`src/osm.ts`, Prüfung: `node scripts/osm-test.mjs`). Beliebig große Bereiche: Laden in Kacheln (~500 m) mit Pausen und Spiegel-Servern, Zwischenspeicher je Kachel, Umrechnung im Hintergrund (`src/osmtiles.ts`, `src/osmworker.ts`); fertige Teile erscheinen sofort, Abbrechen behält sie (Prüfung: `node scripts/osm-tiles-test.mjs`)
 - Fang beim Zeichnen: Verlängerung, 90°/45°, parallel/rechtwinklig zu Nachbarstraßen, exakter Anschluss am Schnittpunkt, Länge in ganzen Metern; Zielstraße wird blau umrandet; G schaltet an/aus, Alt kehrt um
 - Kurve (K): Kreisbogen mit festem Radius, tangential aus dem Straßenende, Anzeige Länge · Radius · Winkel zur Zielstraße
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
@@ -62,5 +62,5 @@ node scripts/curve-tool.mjs <ordner>           # Kurven-Werkzeug
 node scripts/section-brush.mjs <ordner>        # Abschnitt entlang einer Straße ziehen
 node scripts/roundabout-tool.mjs <ordner>      # Kreisverkehr aufziehen
 node scripts/cluster-ui.mjs <ordner>           # Kreuzungsbereich: Inspektor, Regelung, Spurverbindungen, Kreisverkehr
-node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Fortschritt, Abbrechen)
+node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Kacheln, Abbrechen, Fortsetzen, Zwischenspeicher)
 ```
