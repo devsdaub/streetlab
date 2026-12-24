@@ -661,7 +661,8 @@ function chainFeatures(
   };
   const [t0, t1, k0, k1, m0, m1] = trims;
   const last = c.parts.length - 1;
-  const pks = c.profiles.map((p) => JSON.stringify(p));
+  // Querschnitt ohne Streifen-IDs vergleichen
+  const pks = c.profiles.map((p) => JSON.stringify(p.map(({ id: _id, ...s }) => s)));
   /** Grenze zwischen Teil k und k+1: Abschnittsgrenze (ev:…) oder Durchgangsknoten */
   const boundary = (k: number) => {
     const p = c.parts[k];
