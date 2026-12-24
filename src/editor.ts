@@ -1001,7 +1001,7 @@ export class Editor {
   /** Vorschau-Linie: Bogen, oder gerade Linie, solange die Richtung noch gewählt wird */
   private curveLine(): LngLat[] | null {
     if (this.arc) return this.arc.pts;
-    return this.curve && this.hover ? [this.curve.start, this.hover] : null;
+    return this.curve && !this.curve.dir && this.hover ? [this.curve.start, this.hover] : null;
   }
 
   /** Bogen vom Anfang bis `end` mit Beschriftung: Länge · Radius · Winkel zur Zielstraße */
