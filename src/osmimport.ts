@@ -34,6 +34,8 @@ interface Job {
   before: number;
   /** schon etwas übernommen (Undo-Schritt da) */
   committed: boolean;
+  /** Straßen aus der Umrechnung (auch schon vorhandene) */
+  received: number;
   signals: number;
   roundabouts: number;
   /** Hinweis vom Server (Wartezeit, Spiegel) */
@@ -234,6 +236,7 @@ export class OsmImporter {
       session: newSession(),
       before: Object.keys(this.store.project.net.corridors).length,
       committed: false,
+      received: 0,
       signals: 0,
       roundabouts: 0,
       note: '',
@@ -253,7 +256,7 @@ export class OsmImporter {
         this.enqueue(job, m.res as OsmImport, !!m.final);
         if (m.tile) job.state.set(tk(m.tile), 'done');
       }
-      if (m.type === 'error' || m.final) finished?.();
+      if (m.final || (m.type === 'error' && !m.tile)) finished?.();
       this.update();
     };
     worker.onerror = (e) => {
@@ -333,14 +336,18 @@ export class OsmImporter {
   private commit(job: Job, res: OsmImport) {
     if (!res.roads.length) return;
     const net = this.store.project.net;
-    if (!job.committed) {
+    job.received += res.roads.length;
+    // Undo-Punkt erst vor der ersten echten Änderung
+    const before = () => {
+      if (job.committed) return;
       this.store.checkpoint();
       job.committed = true;
-    }
-    const { roads, changed, touched, seams } = prepareTile(net, res);
+    };
+    const { roads, changed, touched, seams } = prepareTile(net, res, before);
     job.signals += res.stats.signals;
     job.roundabouts += res.stats.roundabouts;
     if (!roads.length && !changed.size) return;
+    before();
     this.store.addImported(withoutWays(roads), res.junctions, (ids) => {
       restoreWays(net, roads, ids);
       return [...changed, ...finishTile(net, res, job.session, touched, seams)];
@@ -375,7 +382,7 @@ export class OsmImporter {
     const roads = Object.keys(this.store.project.net.corridors).length - job.before;
     const done = [...job.state.values()].filter((s) => s === 'done').length;
     const failed = [...job.state.values()].filter((s) => s === 'error').length;
-    if (!job.committed && !failed && !cancelled) {
+    if (!job.received && !failed && !cancelled) {
       // nichts gefunden: zurück zum Dialog mit Hinweis
       this.editor.setMode('import');
       this.ring = this.lastRing;
@@ -398,7 +405,9 @@ export class OsmImporter {
           { class: 'me-sub' },
           cancelled
             ? `${done} von ${job.tiles.length} Kacheln übernommen. Rückgängig mit Strg+Z.`
-            : `${job.signals} Ampelkreuzungen · ${job.roundabouts} Kreisverkehre. Rückgängig mit Strg+Z.`,
+            : !job.committed
+              ? 'Alle Straßen dieses Bereichs waren schon im Projekt.'
+              : `${job.signals} Ampelkreuzungen · ${job.roundabouts} Kreisverkehre. Rückgängig mit Strg+Z.`,
         ),
         failed ? h('div', { class: 'me-sub', 'data-status': 'error' }, `${failed} ${failed === 1 ? 'Kachel konnte' : 'Kacheln konnten'} nicht geladen werden (Server überlastet oder nicht erreichbar).`) : null,
         failed || cancelled ? h('div', { class: 'row' }, button(cancelled ? 'Fortsetzen' : 'Erneut versuchen', retry, { kind: 'primary', action: 'osm-retry' })) : null,

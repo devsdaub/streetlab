@@ -235,7 +235,7 @@ function splitAtNodes(roads: Road[], nodeAt: Map<string, string>): Road[] {
 }
 
 /** Vor dem Übernehmen: Dubletten weg, an gemeinsamen Punkten teilen */
-export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed: Set<string>; touched: Set<string>; seams: string[] } {
+export function prepareTile(net: Net, res: OsmImport, beforeChange?: () => void): { roads: Road[]; changed: Set<string>; touched: Set<string>; seams: string[] } {
   const changed = new Set<string>(), touched = new Set<string>();
   if (!res.roads.length || !Object.keys(net.corridors).length) return { roads: res.roads, changed, touched, seams: [] };
   const idx = corridorIndex(net, res.roads[0].points[0]);
@@ -300,6 +300,7 @@ export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed:
     .map(trim)
     .filter((r): r is Road => !!r);
   const split = (cid: string, k: string) => {
+    beforeChange?.();
     const { node, parts } = splitAtShape(net, cid, k);
     nodeAt.set(k, node);
     for (const id of parts) {
@@ -327,6 +328,7 @@ export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed:
       if (!seams.has(k) || nodeAt.has(k)) continue;
       const hit = idx.near(end, 0.05).find((id) => net.corridors[id]);
       if (!hit) continue;
+      beforeChange?.();
       const node = splitCorridor(net, hit, fractionNear(net, hit, end));
       net.nodes[node].pos = [end[0], end[1]];
       nodeAt.set(k, node);
