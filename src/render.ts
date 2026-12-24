@@ -454,10 +454,19 @@ interface Chain {
   bounds: number[];
   /** Fingerabdruck: Teile, Straßen-Stände, Enden — gleich = gleiche Geometrie und Querschnitte */
   geomKey: string;
+  /** Umriss der Rohlage */
+  box: Box;
+  /** Länge der Rohlage (m) — die geglättete ist nie kürzer */
+  rawLen: number;
 }
+
+/** Zug kürzer als L? Erst über die Rohlage, die Glättung nur wenn nötig */
+const shorter = (c: Chain, L: number) => c.rawLen < L + 1e-6 && c.length < L;
 
 /** fortlaufende Nummer je Objekt: neues Objekt = neuer Stand (abgeleitete Straßen sind unveränderlich) */
 const objIds = new WeakMap<object, number>();
+/** Knoten an den Enden einer Straße */
+const roadEnds = (r: Road | undefined) => (r?.nodes && r.points.length >= 2 ? [r.nodes.a, r.nodes.b] : []);
 let nextObjId = 1;
 const idOf = (o: object | undefined) => {
   if (!o) return 0;
@@ -552,8 +561,16 @@ function chainGeometry(parts: Part[], start: string | undefined, end: string | u
   const smooth = parts.every((p) => p.seg.road.smooth);
   const proj = localProjection(raw[0]);
   const local = raw.map(proj.fwd);
-  const { pts, idx } = smooth ? smoothWithIndex(local) : { pts: local, idx: local.map((_, i) => i) };
-  const cum = cumulativeLength(pts);
+  let rawLen = 0;
+  for (let i = 1; i < local.length; i++) rawLen += Math.hypot(local[i][0] - local[i - 1][0], local[i][1] - local[i - 1][1]);
+  // geglättete Lage erst bei Bedarf (Ausschnitt, kurze Züge)
+  let geo: { center: Vec[]; length: number; bounds: number[] } | null = null;
+  const calc = () => {
+    if (geo) return geo;
+    const { pts, idx } = smooth ? smoothWithIndex(local) : { pts: local, idx: local.map((_, i) => i) };
+    const cum = cumulativeLength(pts);
+    return (geo = { center: dedupe(pts), length: cum[cum.length - 1], bounds: rawBounds.map((i) => cum[idx[i]]) });
+  };
   return {
     id: parts.map((p) => p.seg.id).join('+'),
     parts,
@@ -561,10 +578,18 @@ function chainGeometry(parts: Part[], start: string | undefined, end: string | u
     start,
     end,
     proj,
-    center: dedupe(pts),
-    length: cum[cum.length - 1],
-    bounds: rawBounds.map((i) => cum[idx[i]]),
+    get center() {
+      return calc().center;
+    },
+    get length() {
+      return calc().length;
+    },
+    get bounds() {
+      return calc().bounds;
+    },
     geomKey,
+    box: boxOf(raw),
+    rawLen,
   };
 }
 
@@ -948,7 +973,97 @@ export interface RenderItem {
   /** Straßen und Knoten, zu denen der Eintrag gehört */
   roads: string[];
   nodes: string[];
+  /** Umriss [w, s, o, n] (Ausschnitt, Verdrängen) */
+  box?: Box;
 }
+
+/** seit dem letzten Aufbau geänderte Straßen und Knoten, mit Zugriff auf den neuen Stand */
+export interface BuildHint {
+  roads: Iterable<string>;
+  nodes: Iterable<string>;
+  road: (id: string) => Road | undefined;
+}
+
+/** Rechteck in Länge/Breite: [West, Süd, Ost, Nord] */
+export type Box = [number, number, number, number];
+
+/** Ausschnitt, für den Flächen gebaut werden: null = alles, 'none' = nichts (Übersicht) */
+export type RenderView = { rect: Box; keep: Box; center: LngLat } | 'none' | null;
+
+const boxOf = (pts: Iterable<LngLat>): Box => {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < w) w = x;
+    if (x > e) e = x;
+    if (y < s) s = y;
+    if (y > n) n = y;
+  }
+  return [w, s, e, n];
+};
+const overlaps = (a: Box, b: Box) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+/** Abstand² eines Umrisses zur Mitte (Grad, grob) */
+const dist2 = (b: Box, c: LngLat) => {
+  const dx = Math.max(b[0] - c[0], 0, c[0] - b[2]), dy = Math.max(b[1] - c[1], 0, c[1] - b[3]);
+  return dx * dx * 0.43 + dy * dy;
+};
+
+/** Kreuzungsdaten: einzelne bei Bedarf bauen, Aufzählen baut alle */
+class LazyMap<V> extends Map<string, V> {
+  constructor(
+    private src: Map<string, V>,
+    private one: (k: string) => void,
+    private all: () => void,
+  ) {
+    super();
+  }
+  get(k: string) {
+    this.one(k);
+    return this.src.get(k);
+  }
+  has(k: string) {
+    this.one(k);
+    return this.src.has(k);
+  }
+  get size() {
+    this.all();
+    return this.src.size;
+  }
+  keys() {
+    this.all();
+    return this.src.keys();
+  }
+  values() {
+    this.all();
+    return this.src.values();
+  }
+  entries() {
+    this.all();
+    return this.src.entries();
+  }
+  [Symbol.iterator]() {
+    return this.entries();
+  }
+  forEach(fn: (v: V, k: string, m: Map<string, V>) => void) {
+    this.all();
+    this.src.forEach((v, k) => fn(v, k, this));
+  }
+}
+
+/** Dev-Zähler der Darstellung */
+export interface RenderStats {
+  items: number;
+  /** gebaute Einträge seit dem Zurücksetzen */
+  built: number;
+  /** größter Neuaufbau je Aufruf seit dem Zurücksetzen */
+  maxPerRender: number;
+  renders: number;
+  backlog: number;
+  lastMs: number;
+  topoMs: number;
+}
+
+/** so viele Folgen einer Bearbeitung werden sofort gebaut, mehr nach Abstand mit Budget */
+const URGENT_MAX = 400;
 
 /** Zahl der Pakete, auf die die Darstellung verteilt wird */
 export const RENDER_CHUNKS = 16;
@@ -1016,6 +1131,34 @@ export class RoadRenderer {
   /** beim letzten Aufbau geänderte Einträge */
   changed = new Set<string>();
 
+  // ---- Ausschnitt: Flächen nur in der Umgebung der Ansicht, nach Abstand, mit Zeitbudget
+  private view: RenderView = null;
+  /** noch zu bauen: Kreuzungen (Bereichsschlüssel), Züge, Schilder (Straßen) */
+  private staleJ = new Set<string>();
+  private staleC = new Set<string>();
+  private staleS = new Set<string>();
+  /** gerechnet, aber nicht angezeigt (außerhalb des Ausschnitts) */
+  private hiddenJ = new Set<string>();
+  /** in diesem Aufruf veraltet (Folge der Bearbeitung): zuerst und ohne Budget */
+  private urgent = new Set<string>();
+  /** Warteschlange nach Abstand (null = neu bilden) */
+  private queue: string[] | null = null;
+  private lastRoads: Road[] | null = null;
+  private lastJunctions: Record<string, JunctionSettings> = {};
+  private lastOpts: RenderOptions = { style: 'de', traffic: false };
+  /** Einträge im Speicher, ab denen weit entfernte verdrängt werden */
+  maxItems = 6000;
+  private stat = { built: 0, maxPerRender: 0, renders: 0, lastMs: 0, topoMs: 0 };
+  /** in build (Änderungen landen in changed) bzw. beim Abarbeiten der Warteschlange */
+  private building = false;
+  private draining = false;
+  /** außerhalb von build geänderte Einträge (kommen mit dem nächsten build) */
+  private late = new Set<string>();
+  /** Zählung der Kreuzungsbereiche (großes Netz): Bereiche mit drei Armen, seither geänderte */
+  private counted = new Set<string>();
+  private countDirty = new Set<string>();
+  private countAll = true;
+
   private reset() {
     this.roads.clear();
     this.settingIds.clear();
@@ -1043,6 +1186,17 @@ export class RoadRenderer {
     this.transitionInfo.clear();
     this.clusterOf.clear();
     this.members.clear();
+    this.staleJ.clear();
+    this.staleC.clear();
+    this.staleS.clear();
+    this.hiddenJ.clear();
+    this.urgent.clear();
+    this.queue = null;
+    this.lastRoads = null;
+    this.counted.clear();
+    this.countDirty.clear();
+    this.countAll = true;
+    this.jCenter.clear();
   }
 
   /** Züge, die an einem Knoten enden, mit ihrem Ende dort */
@@ -1062,7 +1216,7 @@ export class RoadRenderer {
 
   /** Verbindungsstück innerhalb eines Bereichs */
   private isInner(c: Chain, inside: Set<string>) {
-    return !!c.start && !!c.end && c.start !== c.end && inside.has(c.start) && inside.has(c.end) && c.length < CLUSTER_MAX;
+    return !!c.start && !!c.end && c.start !== c.end && inside.has(c.start) && inside.has(c.end) && shorter(c, CLUSTER_MAX);
   }
 
   /** Platzbedarf eines Knotens entlang des Zugs c (m): halbe Fahrbahn der Querstraßen plus Eckradius */
@@ -1139,7 +1293,7 @@ export class RoadRenderer {
       if (!isCand(k)) continue;
       for (const { c } of this.armsAt(k)) {
         const o = c.start === k ? c.end : c.start;
-        if (o && o !== k && c.length < CLUSTER_MAX && isCand(o)) stack.push(o);
+        if (o && o !== k && shorter(c, CLUSTER_MAX) && isCand(o)) stack.push(o);
       }
     }
     const links: { c: Chain; a: string; b: string }[] = [];
@@ -1148,7 +1302,7 @@ export class RoadRenderer {
       for (const { c, atStart } of this.armsAt(k)) {
         const o = c.end;
         if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || kindOf(k) !== kindOf(o)) continue;
-        if (c.length < Math.min(CLUSTER_MAX, this.need(k, c, junctions) + this.need(o, c, junctions) + 3)) links.push({ c, a: k, b: o });
+        if (shorter(c, CLUSTER_MAX) && c.length < Math.min(CLUSTER_MAX, this.need(k, c, junctions) + this.need(o, c, junctions) + 3)) links.push({ c, a: k, b: o });
       }
     }
     links.sort((x, y) => x.c.length - y.c.length || (x.c.id < y.c.id ? -1 : x.c.id > y.c.id ? 1 : 0));
@@ -1200,6 +1354,10 @@ export class RoadRenderer {
       if (o && !fresh.has(o)) {
         this.junctionRes.delete(o);
         this.members.delete(o);
+        this.staleJ.delete(o);
+        this.hiddenJ.delete(o);
+        this.countDirty.add(o);
+        this.jCenter.delete(o);
         this.setItem(`j:${o}`, null);
       }
       if (!this.clusterOf.has(k)) this.junctionInfo.delete(k);
@@ -1227,31 +1385,71 @@ export class RoadRenderer {
     junctions: Record<string, JunctionSettings> = {},
     withJunctions = true,
     opts: RenderOptions = { style: 'de', traffic: false },
+    /** Zeit (ms) für Offenes außerhalb der Bearbeitung; Rest folgt beim nächsten Aufruf */
+    budget = Infinity,
+    /** seit dem letzten Aufruf geänderte Straßen und Knoten (spart den Vergleich der ganzen Liste) */
+    hint?: BuildHint,
   ): Built {
+    const t0 = performance.now();
     const optKey = `${opts.style}${opts.traffic ? '+t' : ''}`;
-    this.changed = new Set();
+    this.building = true;
+    this.changed = this.late;
+    this.late = new Set();
     if (!this.ready || optKey !== this.optKey || withJunctions !== this.withJunctions) {
       this.reset();
       this.optKey = optKey;
       this.withJunctions = withJunctions;
       this.ready = true;
     }
-
-    // 1. geänderte Straßen (neues Objekt = neuer Stand)
-    const next = new Map<string, Road>();
-    /** Reihenfolge der Straßen — bestimmt Anfang und Richtung der Züge wie beim vollständigen Aufbau */
-    const order = new Map<string, number>();
-    for (const r of roads) {
-      next.set(r.id, r);
-      order.set(r.id, order.size);
+    this.lastJunctions = junctions;
+    this.lastOpts = opts;
+    // gleiche Straßenliste = nichts bearbeitet: nur Offenes bauen
+    if (roads !== this.lastRoads) {
+      this.topology(roads, junctions, this.lastRoads ? hint : undefined);
+      this.lastRoads = roads;
     }
+    this.stat.topoMs = performance.now() - t0;
+    this.flush(t0 + budget);
+    this.building = false;
+    this.stat.lastMs = performance.now() - t0;
+    return this.result();
+  }
+
+  /** Lage und Verkettung für geänderte Straßen nachführen, Betroffenes zum Bauen vormerken */
+  private topology(roads: Road[], junctions: Record<string, JunctionSettings>, hint?: BuildHint) {
+    const withJunctions = this.withJunctions;
+    // 1. geänderte Straßen (neues Objekt = neuer Stand)
     const dirtyRoads = new Set<string>();
-    for (const [id, r] of next) if (this.roads.get(id) !== r) dirtyRoads.add(id);
-    for (const id of this.roads.keys()) if (!next.has(id)) dirtyRoads.add(id);
+    let next: Map<string, Road> | null = null;
+    let nextOf: (id: string) => Road | undefined;
+    /** Reihenfolge der Straßen — bestimmt Anfang und Richtung der Züge wie beim vollständigen Aufbau */
+    let orderOf: (r: Road) => number;
+    if (hint) {
+      for (const id of hint.roads) if (this.roads.get(id) !== hint.road(id)) dirtyRoads.add(id);
+      nextOf = hint.road;
+      // Stelle in der Liste nur für die neu zu verkettenden Straßen
+      const at = new Map<Road, number>();
+      orderOf = (r) => {
+        let i = at.get(r);
+        if (i === undefined) at.set(r, (i = Math.max(0, roads.indexOf(r))));
+        return i;
+      };
+    } else {
+      const all = (next = new Map<string, Road>());
+      const order = new Map<string, number>();
+      for (const r of roads) {
+        all.set(r.id, r);
+        order.set(r.id, order.size);
+      }
+      for (const [id, r] of all) if (this.roads.get(id) !== r) dirtyRoads.add(id);
+      for (const id of this.roads.keys()) if (!all.has(id)) dirtyRoads.add(id);
+      nextOf = (id) => all.get(id);
+      orderOf = (r) => order.get(r.id) ?? 0;
+    }
 
     // 2. Knotengrad nachführen; Knoten, die zur Kreuzung werden oder es nicht mehr sind
     const touchedNodes = new Set<string>();
-    const ends = (r: Road | undefined) => (r?.nodes && r.points.length >= 2 ? [r.nodes.a, r.nodes.b] : []);
+    const ends = roadEnds;
     for (const id of dirtyRoads) {
       for (const k of ends(this.roads.get(id))) {
         const m = this.nodeRoads.get(k);
@@ -1261,7 +1459,7 @@ export class RoadRenderer {
         }
         touchedNodes.add(k);
       }
-      const r = next.get(id);
+      const r = nextOf(id);
       ends(r).forEach((k, i) => {
         let m = this.nodeRoads.get(k);
         if (!m) this.nodeRoads.set(k, (m = new Map()));
@@ -1303,7 +1501,7 @@ export class RoadRenderer {
       }
       for (const k of keysOf(old)) chainsAtKey(k);
       for (const s of old ?? []) for (const k of [s.start, s.end]) if (k) this.removeEnd(k, s);
-      const r = next.get(id);
+      const r = nextOf(id);
       const fresh = r ? segmentRoad(r, (k) => this.nodeOn.has(k)) : [];
       if (fresh.length) this.segs.set(id, fresh);
       else this.segs.delete(id);
@@ -1313,10 +1511,17 @@ export class RoadRenderer {
       }
       for (const k of keysOf(fresh)) chainsAtKey(k);
     }
-    this.roads = next;
+    if (next) this.roads = next;
+    else
+      for (const id of dirtyRoads) {
+        const r = nextOf(id);
+        if (r) this.roads.set(id, r);
+        else this.roads.delete(id);
+      }
     // Segmente, die neu zu Zügen verkettet werden
     const pending = new Map<string, Segment>();
     const chainEndKeys = new Set<string>();
+    const dissolved: string[] = [];
     const dissolve = (c: Chain) => {
       for (const p of c.parts) {
         if (this.chainOf.get(p.seg.id) === c) this.chainOf.delete(p.seg.id);
@@ -1327,6 +1532,8 @@ export class RoadRenderer {
       if (c.start) chainEndKeys.add(c.start);
       if (c.end) chainEndKeys.add(c.end);
       this.dropChainItem(c.id);
+      this.staleC.delete(c.id);
+      dissolved.push(c.id);
     };
     for (const c of affected) dissolve(c);
     for (const id of dirtyRoads) for (const s of this.segs.get(id) ?? []) pending.set(s.id, s);
@@ -1353,7 +1560,7 @@ export class RoadRenderer {
     };
     const fresh: Chain[] = [];
     const used = new Set<string>();
-    const rank = (seg: Segment) => (order.get(seg.road.id) ?? 0) * 1e4 + +seg.id.slice(seg.id.lastIndexOf('#') + 1);
+    const rank = (seg: Segment) => orderOf(seg.road) * 1e4 + +seg.id.slice(seg.id.lastIndexOf('#') + 1);
     /** Zug ab Segment s: an den Anfang zurücklaufen (Ringe brechen am Ausgangssegment ab), dann vorwärts */
     const walk = (s: Segment) => {
       let first: Part = { seg: s, rev: false };
@@ -1410,81 +1617,50 @@ export class RoadRenderer {
       if (c.end) nodesToBuild.add(c.end);
     }
     // Einstellungen je Knoten vergleichen (neues Objekt = geändert)
-    for (const k of Object.keys(junctions)) {
+    for (const k of hint ? hint.nodes : Object.keys(junctions)) {
+      if (!junctions[k]) {
+        if (this.settingIds.delete(k)) nodesToBuild.add(k);
+        continue;
+      }
       const id = idOf(junctions[k]);
       if (id !== this.settingIds.get(k)) {
         nodesToBuild.add(k);
         this.settingIds.set(k, id);
       }
     }
-    if (this.settingIds.size > Object.keys(junctions).length)
+    if (!hint && this.settingIds.size > Object.keys(junctions).length)
       for (const k of [...this.settingIds.keys()])
         if (!junctions[k]) {
           this.settingIds.delete(k);
           nodesToBuild.add(k);
         }
-    const chainsToFeature = new Set<Chain>(fresh);
+    for (const c of fresh) this.markC(c.id);
+    // aufgelöste Züge ohne Nachfolger: ihre Verziehungen entfallen
+    for (const id of dissolved)
+      if (!this.chains.has(id)) {
+        for (const t of this.chainFeat.get(id)?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
+        this.chainFeat.delete(id);
+      }
     // Anteil kurzer Züge hängt am Bedarf beider Enden: Knoten am anderen Ende mitbauen
     for (const k of [...nodesToBuild]) {
       if (isBoundary(k)) continue;
       for (const { c } of this.armsAt(k)) {
         const o = c.start === k ? c.end : c.start;
-        if (o && o !== k && c.length < SHARE_RANGE) nodesToBuild.add(o);
+        if (o && o !== k && shorter(c, SHARE_RANGE)) nodesToBuild.add(o);
       }
     }
-    for (const key of this.updateClusters(nodesToBuild, junctions)) {
-      const members = this.members.get(key) ?? [key];
-      const inside = new Set(members);
-      const armsOf: { c: Chain; atStart: boolean; node: string }[] = [];
-      for (const m of members) for (const a of this.armsAt(m)) armsOf.push({ ...a, node: m });
-      if (!armsOf.length) {
-        this.junctionRes.delete(key);
-        for (const m of members) this.junctionInfo.delete(m);
-        this.setItem(`j:${key}`, null);
-        continue;
-      }
-      const st = { ...defaultJunction(), ...clusterSettings(members, key, (id) => junctions[id]) };
-      const inputs = armsOf.map(({ c, atStart, node }) => {
-        const internal = members.length > 1 && this.isInner(c, inside);
-        return toArm(c, atStart, this.shareOf(c, atStart, junctions), members.length > 1 ? node : undefined, internal);
-      });
-      const center = this.centerOf(members);
-      const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|` + inputs.map((a) => a.sig).sort().join('#');
-      const hit = this.junctionRes.get(key);
-      let res: JunctionResult;
-      if (hit && hit.sig === sig) res = hit.res;
-      else {
-        res = buildJunction(key, center, inputs, st, opts.style);
-        // Kreuzung auf einer Brücke bzw. im Tunnel: alle Arme auf derselben Ebene
-        const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
-        const lv = lvs.size === 1 ? [...lvs][0] : 0;
-        if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
-        this.junctionRes.set(key, { sig, res });
-        this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members });
-      }
-      for (const m of members) this.junctionInfo.set(m, res.info);
-      for (const t of res.trims) {
-        const c = this.chains.get(t.segId);
-        if (!c) continue;
-        const cur = (this.trimOf.get(c.id) ?? NO_TRIMS).slice() as Trims;
-        cur[t.atStart ? 0 : 1] = t.trim;
-        cur[t.atStart ? 2 : 3] = t.keepOut;
-        cur[t.atStart ? 4 : 5] = t.median;
-        this.trimOf.set(c.id, cur);
-        chainsToFeature.add(c);
-      }
-    }
+    for (const key of this.updateClusters(nodesToBuild, junctions)) this.markJ(key);
 
     // 6. Streifen-Zuordnungen an Verziehungen geändert: betroffene Züge neu
     {
-      const a = this.links ?? {}, b = opts.links ?? {};
+      const a = this.links ?? {}, b = this.lastOpts.links ?? {};
       const bounds = new Set<string>();
       for (const k of Object.keys(b)) if (a[k] !== b[k]) bounds.add(k.slice(0, k.lastIndexOf('|')));
       for (const k of Object.keys(a)) if (!(k in b)) bounds.add(k.slice(0, k.lastIndexOf('|')));
       for (const k of bounds)
         for (const e of this.segAt.get(k) ?? []) {
           const c = this.chainOf.get(e.seg.id);
-          if (c) chainsToFeature.add(c);
+          if (c) this.markC(c.id);
         }
       if (bounds.size || !this.links) this.links = { ...b };
     }
@@ -1493,42 +1669,390 @@ export class RoadRenderer {
       if (!isBoundary(k))
         for (const e of this.segAt.get(k) ?? []) {
           const c = this.chainOf.get(e.seg.id);
-          if (c && c.start !== k && c.end !== k) chainsToFeature.add(c);
+          if (c && c.start !== k && c.end !== k) this.markC(c.id);
         }
 
-    // 7. Flächen der Züge
+    // 7. Tempo-Schilder geänderter Straßen und ihrer Nachbarn
     const signRoads = new Set<string>(dirtyRoads);
     for (const k of touchedNodes) for (const id of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(id);
-    for (const c of chainsToFeature) {
-      if (this.chains.get(c.id) !== c) continue;
-      const trims = this.trimOf.get(c.id) ?? NO_TRIMS;
-      const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
-      const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
-      const endLevels: [number | undefined, number | undefined] = [this.nodeLevel(c.start), this.nodeLevel(c.end)];
-      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}`;
-      const old = this.chainFeat.get(c.id);
-      if (old && old.key === key && this.items.has(`c:${c.id}`)) continue;
-      const { feats, transitions } = chainFeatures(c, trims, junctions, opts, endLevels);
-      for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
-      for (const t of transitions) this.transitionInfo.set(t.key, t);
-      this.chainFeat.set(c.id, { key, transitions });
-      const roadsOf = [...new Set(c.parts.map((p) => p.seg.road.id))];
-      this.setItem(`c:${c.id}`, { feats, chunk: chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)) });
-      signRoads.add(c.parts[0].seg.road.id).add(c.parts[c.parts.length - 1].seg.road.id);
+    for (const id of signRoads) this.markSigns(id);
+    // sehr viel geändert (Laden): nicht in einem Zug, sondern nach Abstand mit Budget
+    if (this.urgent.size > URGENT_MAX) {
+      this.urgent.clear();
+      this.queue = null;
     }
-    // aufgelöste Züge ohne Nachfolger: ihre Verziehungen entfallen
-    for (const [id, f] of this.chainFeat)
-      if (!this.chains.has(id)) {
-        for (const t of f.transitions) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
-        this.chainFeat.delete(id);
+  }
+
+  // ---- Bauen nach Bedarf ---------------------------------------------------------
+
+  /** Ausschnitt setzen (Umgebung der Ansicht); wirkt beim nächsten build */
+  setView(v: RenderView) {
+    const a = this.view;
+    if (a === v || (a && v && a !== 'none' && v !== 'none' && a.rect.every((x, i) => x === v.rect[i]) && a.keep.every((x, i) => x === v.keep[i]))) return;
+    this.view = v;
+    this.queue = null;
+  }
+
+  /** nur die Umgebung der Ansicht wird gebaut */
+  get streaming() {
+    return this.view !== null;
+  }
+
+  /** offene Einträge im Ausschnitt (0 = Ansicht fertig) */
+  get backlog(): number {
+    if (!this.queue) this.queue = this.makeQueue();
+    while (this.queue.length && !this.isOpen(this.queue[this.queue.length - 1])) this.queue.pop();
+    return this.queue.length;
+  }
+
+  /** Dev-Zähler; reset = Zähler für Neuaufbauten zurücksetzen */
+  renderStats(reset = false): RenderStats {
+    const out = { items: this.items.size, ...this.stat, backlog: this.backlog };
+    if (reset) Object.assign(this.stat, { built: 0, maxPerRender: 0, renders: 0 });
+    return out;
+  }
+
+  private mark(e: string) {
+    if (this.building && !this.draining) this.urgent.add(e);
+    else if (this.queue && this.wanted(e)) this.queue.push(e);
+  }
+  private markJ(key: string) {
+    this.staleJ.add(key);
+    this.jCenter.delete(key);
+    this.countDirty.add(key);
+    this.hiddenJ.delete(key);
+    this.mark(`j:${key}`);
+  }
+  private markC(id: string) {
+    this.staleC.add(id);
+    this.mark(`c:${id}`);
+  }
+  private markS(id: string) {
+    this.staleS.add(id);
+    this.mark(`s:${id}`);
+  }
+  /** Schilder einer Straße und ihrer Nachbarn an den Enden neu prüfen */
+  private markSigns(id: string) {
+    this.markS(id);
+    for (const k of roadEnds(this.roads.get(id))) for (const o of this.nodeRoads.get(k)?.keys() ?? []) if (o !== id) this.markS(o);
+  }
+
+  private isOpen(e: string) {
+    const k = e.slice(2);
+    return e[0] === 'j' ? this.staleJ.has(k) : e[0] === 'c' ? this.staleC.has(k) : e[0] === 's' ? this.staleS.has(k) : this.hiddenJ.has(k);
+  }
+
+  private roadBoxes = new WeakMap<Road, Box>();
+  private roadBox(r: Road): Box {
+    let b = this.roadBoxes.get(r);
+    if (!b) this.roadBoxes.set(r, (b = boxOf(r.points)));
+    return b;
+  }
+
+  /** Lage eines Eintrags (null = unbekannt, gilt als gewünscht) */
+  private boxOfEntry(e: string): Box | null {
+    const k = e.slice(2);
+    if (e[0] === 'c') return this.chains.get(k)?.box ?? null;
+    if (e[0] === 's') {
+      const r = this.roads.get(k);
+      return r ? this.roadBox(r) : null;
+    }
+    const p = this.centerOfKey(k);
+    return p && [p[0], p[1], p[0], p[1]];
+  }
+
+  /** Mitte eines Kreuzungsbereichs (zwischengespeichert bis zur nächsten Änderung) */
+  private jCenter = new Map<string, LngLat>();
+  private centerOfKey(k: string): LngLat | null {
+    let p = this.jCenter.get(k);
+    if (p) return p;
+    const ms = this.members.get(k) ?? [k];
+    if (!ms.every((m) => this.nodePos.has(m))) return null;
+    this.jCenter.set(k, (p = this.centerOf(ms)));
+    return p;
+  }
+
+  private wanted(e: string): boolean {
+    const v = this.view;
+    if (v === null) return true;
+    if (v === 'none') return false;
+    const b = this.boxOfEntry(e);
+    return !b || overlaps(b, v.rect);
+  }
+
+  /** offene Einträge im Ausschnitt, der nächste zuletzt */
+  private makeQueue(): string[] {
+    const v = this.view;
+    if (v === 'none') return [];
+    const r = v?.rect, c = v?.center;
+    const list: { d: number; e: string }[] = [];
+    const point = (p: LngLat | null, pre: string, k: string) => {
+      if (!r || !p) list.push({ d: 0, e: pre + k });
+      else if (p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]) list.push({ d: dist2([p[0], p[1], p[0], p[1]], c!), e: pre + k });
+    };
+    const box = (b: Box | null, pre: string, k: string) => {
+      if (!r || !b) list.push({ d: 0, e: pre + k });
+      else if (overlaps(b, r)) list.push({ d: dist2(b, c!), e: pre + k });
+    };
+    for (const k of this.staleJ) point(this.centerOfKey(k), 'j:', k);
+    for (const k of this.hiddenJ) point(this.centerOfKey(k), 'h:', k);
+    for (const k of this.staleC) {
+      const ch = this.chains.get(k);
+      if (!ch) this.staleC.delete(k);
+      else box(ch.box, 'c:', k);
+    }
+    for (const k of this.staleS) {
+      const rd = this.roads.get(k);
+      box(rd ? this.roadBox(rd) : null, 's:', k);
+    }
+    if (r) list.sort((a, b) => b.d - a.d);
+    else list.reverse();
+    return list.map((x) => x.e);
+  }
+
+  /** einen Eintrag bauen (samt Kreuzungen, die er braucht); gibt die Zahl gebauter Einträge */
+  private process(e: string): number {
+    const k = e.slice(2);
+    switch (e[0]) {
+      case 'j':
+        return this.staleJ.has(k) ? this.buildJ(k) : 0;
+      case 'h':
+        return this.hiddenJ.has(k) ? this.showJ(k) : 0;
+      case 'c': {
+        if (!this.staleC.has(k)) return 0;
+        const c = this.chains.get(k);
+        if (!c) return (this.staleC.delete(k), 0);
+        return this.needJunctions(c.start, c.end) + this.buildC(c);
       }
+      default: {
+        if (!this.staleS.has(k)) return 0;
+        this.staleS.delete(k);
+        const r = this.roads.get(k);
+        const n = r?.nodes ? this.needJunctions(r.nodes.a, r.nodes.b) : 0;
+        this.updateSigns(k);
+        return n + 1;
+      }
+    }
+  }
 
-    // 8. Tempo-Schilder (Nachbarstraßen an den Enden mit prüfen)
-    for (const id of [...signRoads]) for (const k of ends(this.roads.get(id))) for (const o of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(o);
-    for (const id of signRoads) this.updateSigns(id);
+  /** Kreuzungen an diesen Knoten bauen, falls offen (Rückschnitt der Züge) */
+  private needJunctions(...nodes: (string | undefined)[]): number {
+    let n = 0;
+    for (const k of nodes) {
+      if (!k || isBoundary(k)) continue;
+      const key = this.clusterOf.get(k) ?? k;
+      if (this.staleJ.has(key)) n += this.buildJ(key);
+    }
+    return n;
+  }
+
+  /** außerhalb des Ausschnitts: veraltete Darstellung entfernen, Eintrag bleibt offen */
+  private hideStale(e: string) {
+    const k = e.slice(2);
+    if (!this.items.has(e)) return;
+    this.setItem(e, null);
+    if (e[0] === 's') this.speedKey.delete(k);
+  }
+
+  /** Folgen der Bearbeitung sofort, dann Offenes nach Abstand bis zur Frist */
+  private flush(deadline: number) {
+    let n = 0;
+    const order = (e: string) => (e[0] === 'j' ? 0 : e[0] === 'c' ? 1 : 2);
+    while (this.urgent.size) {
+      const list = [...this.urgent].sort((a, b) => order(a) - order(b));
+      this.urgent.clear();
+      for (const e of list) {
+        if (!this.isOpen(e)) continue;
+        if (this.wanted(e)) n += this.process(e);
+        else this.hideStale(e);
+      }
+    }
+    if (performance.now() < deadline) {
+      this.draining = true;
+      if (!this.queue) this.queue = this.makeQueue();
+      while (this.queue.length && performance.now() < deadline) n += this.process(this.queue.pop()!);
+      this.draining = false;
+    }
     this.dropSignsOnRoad();
+    this.evict();
+    this.stat.built += n;
+    this.stat.maxPerRender = Math.max(this.stat.maxPerRender, n);
+    if (n) this.stat.renders++;
+  }
 
-    return this.result();
+  /** zu viele Einträge: weit entfernte außerhalb des Haltebereichs verwerfen */
+  private evict() {
+    const v = this.view;
+    if (v === null || this.items.size <= this.maxItems) return;
+    const far: { d: number; key: string }[] = [];
+    for (const it of this.items.values()) {
+      if (!it.box || (v !== 'none' && overlaps(it.box, v.keep))) continue;
+      far.push({ d: v === 'none' ? 0 : dist2(it.box, v.center), key: it.key });
+    }
+    far.sort((a, b) => b.d - a.d);
+    const target = Math.floor(this.maxItems * 0.8);
+    for (const { key } of far) {
+      if (this.items.size <= target) break;
+      const k = key.slice(2);
+      this.setItem(key, null);
+      if (key[0] === 'c') this.staleC.add(k);
+      else if (key[0] === 'j') this.hiddenJ.add(k);
+      else {
+        this.staleS.add(k);
+        this.speedKey.delete(k);
+      }
+    }
+    this.queue = null;
+  }
+
+  /** Kreuzung (Bereich) bauen: Flächen, Daten für den Editor, Rückschnitt der Arme */
+  private buildJ(key: string): number {
+    this.staleJ.delete(key);
+    this.hiddenJ.delete(key);
+    const junctions = this.lastJunctions, opts = this.lastOpts;
+    const members = this.members.get(key) ?? [key];
+    const inside = new Set(members);
+    const armsOf: { c: Chain; atStart: boolean; node: string }[] = [];
+    for (const m of members) for (const a of this.armsAt(m)) armsOf.push({ ...a, node: m });
+    if (!armsOf.length) {
+      this.junctionRes.delete(key);
+      for (const m of members) this.junctionInfo.delete(m);
+      this.setItem(`j:${key}`, null);
+      return 0;
+    }
+    const st = { ...defaultJunction(), ...clusterSettings(members, key, (id) => junctions[id]) };
+    const inputs = armsOf.map(({ c, atStart, node }) => {
+      const internal = members.length > 1 && this.isInner(c, inside);
+      return toArm(c, atStart, this.shareOf(c, atStart, junctions), members.length > 1 ? node : undefined, internal);
+    });
+    const center = this.centerOf(members);
+    const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|` + inputs.map((a) => a.sig).sort().join('#');
+    const hit = this.junctionRes.get(key);
+    const jkey = `j:${key}`;
+    const shown = this.items.has(jkey);
+    let res: JunctionResult;
+    if (hit && hit.sig === sig) {
+      res = hit.res;
+      if (!shown) this.placeJ(key, res, members, center);
+    } else {
+      res = buildJunction(key, center, inputs, st, opts.style);
+      // Kreuzung auf einer Brücke bzw. im Tunnel: alle Arme auf derselben Ebene
+      const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
+      const lv = lvs.size === 1 ? [...lvs][0] : 0;
+      if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
+      this.junctionRes.set(key, { sig, res });
+      if (shown) this.setItem(jkey, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
+      else this.placeJ(key, res, members, center);
+    }
+    for (const m of members) this.junctionInfo.set(m, res.info);
+    for (const t of res.trims) {
+      const c = this.chains.get(t.segId);
+      if (!c) continue;
+      const old = this.trimOf.get(c.id) ?? NO_TRIMS;
+      const cur = old.slice() as Trims;
+      cur[t.atStart ? 0 : 1] = t.trim;
+      cur[t.atStart ? 2 : 3] = t.keepOut;
+      cur[t.atStart ? 4 : 5] = t.median;
+      this.trimOf.set(c.id, cur);
+      if (cur.some((x, i) => x !== old[i]) || !this.items.has(`c:${c.id}`)) this.markC(c.id);
+    }
+    return 1;
+  }
+
+  /** gerechnete Kreuzung anzeigen, wenn im Ausschnitt, sonst vormerken */
+  private placeJ(key: string, res: JunctionResult, members: string[], center: LngLat) {
+    const v = this.view;
+    if (v === null || (v !== 'none' && center[0] >= v.rect[0] && center[0] <= v.rect[2] && center[1] >= v.rect[1] && center[1] <= v.rect[3]))
+      this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
+    else this.hiddenJ.add(key);
+  }
+
+  private showJ(key: string): number {
+    this.hiddenJ.delete(key);
+    const res = this.junctionRes.get(key)?.res;
+    if (!res) return 0;
+    const members = this.members.get(key) ?? [key];
+    const center = this.centerOf(members);
+    this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
+    return 1;
+  }
+
+  /** Flächen eines Zugs (Rückschnitt aus den Kreuzungen an seinen Enden) */
+  private buildC(c: Chain): number {
+    this.staleC.delete(c.id);
+    if (this.chains.get(c.id) !== c) return 0;
+    const junctions = this.lastJunctions, opts = this.lastOpts;
+    const trims = this.trimOf.get(c.id) ?? NO_TRIMS;
+    const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
+    const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
+    const endLevels: [number | undefined, number | undefined] = [this.nodeLevel(c.start), this.nodeLevel(c.end)];
+    const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}`;
+    const old = this.chainFeat.get(c.id);
+    if (old && old.key === key && this.items.has(`c:${c.id}`)) return 0;
+    const { feats, transitions } = chainFeatures(c, trims, junctions, opts, endLevels);
+    for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
+    for (const t of transitions) this.transitionInfo.set(t.key, t);
+    this.chainFeat.set(c.id, { key, transitions });
+    const roadsOf = [...new Set(c.parts.map((p) => p.seg.road.id))];
+    this.setItem(`c:${c.id}`, { feats, chunk: chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)), box: c.box });
+    this.markSigns(c.parts[0].seg.road.id);
+    this.markSigns(c.parts[c.parts.length - 1].seg.road.id);
+    return 1;
+  }
+
+  /** Kreuzungsdaten eines Knotens (baut die Kreuzung, falls offen) */
+  private ensureJ(k: string) {
+    const key = this.clusterOf.get(k) ?? k;
+    if (this.staleJ.has(key)) this.buildJ(key);
+  }
+
+  /** alle offenen Kreuzungen rechnen (Simulation, Export) — angezeigt wird nur der Ausschnitt */
+  private completeJ() {
+    for (const key of [...this.staleJ]) if (this.staleJ.has(key)) this.buildJ(key);
+  }
+
+  /** Verziehung an einer Grenze (baut den Zug, falls offen) */
+  private ensureT(k: string) {
+    if (this.transitionInfo.has(k)) return;
+    for (const e of this.segAt.get(k) ?? []) {
+      const c = this.chainOf.get(e.seg.id);
+      if (c && this.staleC.has(c.id)) this.needJunctions(c.start, c.end) + this.buildC(c);
+    }
+  }
+
+  private completeC() {
+    for (const id of [...this.staleC]) {
+      const c = this.chains.get(id);
+      if (c && this.staleC.has(id)) this.needJunctions(c.start, c.end) + this.buildC(c);
+      else this.staleC.delete(id);
+    }
+  }
+
+  /** Zahl der Kreuzungsbereiche mit mindestens drei Armen (ohne offene Kreuzungen zu bauen) */
+  junctionCount(): number {
+    if (!this.staleJ.size) {
+      let n = 0;
+      for (const [k, j] of this.junctionInfo) if (k === j.key && j.arms.length >= 3) n++;
+      return n;
+    }
+    // Armzahl aus der Verkettung, nur für seit dem letzten Zählen geänderte Bereiche
+    if (this.countAll) {
+      this.counted.clear();
+      for (const key of this.members.keys()) this.countDirty.add(key);
+      this.countAll = false;
+    }
+    for (const key of this.countDirty) {
+      const ms = this.members.get(key);
+      let arms = 0;
+      if (ms) {
+        const inside = new Set(ms);
+        for (const m of ms) for (const a of this.armsAt(m)) if (!(ms.length > 1 && this.isInner(a.c, inside))) arms++;
+      }
+      if (arms >= 3) this.counted.add(key);
+      else this.counted.delete(key);
+    }
+    this.countDirty.clear();
+    return this.counted.size;
   }
 
   /** Ebene einer Kreuzung: alle Arme auf derselben, sonst Gelände; undefined = kein Knoten */
@@ -1579,7 +2103,7 @@ export class RoadRenderer {
   private setItem(key: string, item: Omit<RenderItem, 'key'> | null) {
     const old = this.items.get(key);
     if (!old && !item) return;
-    this.changed.add(key);
+    (this.building ? this.changed : this.late).add(key);
     const oldDriven = this.drivenOf.get(key);
     if (oldDriven) {
       for (const c of oldDriven.cells) {
@@ -1602,7 +2126,7 @@ export class RoadRenderer {
       return;
     }
     const feats = withIds({ surfaces: item.feats.surfaces, markings: item.feats.markings, decor: item.feats.decor });
-    this.items.set(key, { key, chunk: item.chunk, feats, roads: item.roads, nodes: item.nodes });
+    this.items.set(key, { key, chunk: item.chunk, feats, roads: item.roads, nodes: item.nodes, box: item.box });
     // Schilder (Features mit sid) gruppieren und anmelden — sie werden zum Schluss geprüft
     const bySid = new Map<string, Feature<Polygon>[]>();
     for (const f of feats.decor) {
@@ -1676,7 +2200,7 @@ export class RoadRenderer {
     if (this.speedKey.get(roadId) === key) return;
     this.speedKey.set(roadId, key);
     const groups = speedSigns(road, beyond, trimAt);
-    this.setItem(`s:${roadId}`, groups.length ? { feats: { surfaces: [], markings: [], decor: groups.flat() }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [] } : null);
+    this.setItem(`s:${roadId}`, groups.length ? { feats: { surfaces: [], markings: [], decor: groups.flat() }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [], box: this.roadBox(road) } : null);
   }
 
   /**
@@ -1724,8 +2248,16 @@ export class RoadRenderer {
       get decor() {
         return (lazy.decor ??= collect('decor'));
       },
-      junctions: this.junctionInfo,
-      transitions: this.transitionInfo,
+      junctions: new LazyMap(
+        this.junctionInfo,
+        (k) => this.ensureJ(k),
+        () => this.completeJ(),
+      ),
+      transitions: new LazyMap(
+        this.transitionInfo,
+        (k) => this.ensureT(k),
+        () => this.completeC(),
+      ),
       changed: this.changed,
       renderer: this,
     };

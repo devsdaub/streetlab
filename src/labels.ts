@@ -2,7 +2,7 @@
 import type { Map as MapLibre } from 'maplibre-gl';
 import type { Feature, LineString } from 'geojson';
 import { FONT, glyphStats } from './fontglyphs';
-import { setData } from './map';
+import { replaceSource, updateSource } from './map';
 import type { LngLat, Road } from './model';
 import type { Store } from './store';
 
@@ -72,6 +72,12 @@ export class StreetLabels {
   private timer = 0;
   /** zuletzt gesetzte Linien (für Tests) */
   lines: Feature<LineString>[] = [];
+  /** Linien je Name und Name je Straße — nach einer Bearbeitung nur betroffene Namen neu */
+  private byName = new Map<string, Feature<LineString>[]>();
+  private nameOf = new Map<string, string>();
+  /** seit der letzten Beschriftung geänderte Straßen (null = alles neu) */
+  private changed: Set<string> | null = null;
+  private nextId = 1;
 
   constructor(
     private map: MapLibre,
@@ -111,7 +117,12 @@ export class StreetLabels {
       },
       map.getLayer('draft-surfaces') ? 'draft-surfaces' : undefined,
     );
-    store.on(() => this.schedule());
+    store.on(() => {
+      const ch = store.lastChange;
+      if (!ch || !this.changed) this.changed = null;
+      else for (const id of ch.corridors) this.changed.add(id);
+      this.schedule();
+    });
     this.update();
   }
 
@@ -144,7 +155,46 @@ export class StreetLabels {
   update() {
     clearTimeout(this.timer);
     if (!this.on) return;
-    this.lines = labelLines(this.store.project.roads);
-    setData(this.map, LABEL_LAYER, { type: 'FeatureCollection', features: this.lines });
+    const roads = this.store.project.roads;
+    const changed = this.changed;
+    this.changed = new Set();
+    if (!changed) {
+      // alles neu
+      this.byName.clear();
+      this.nameOf.clear();
+      const lines = labelLines(roads);
+      for (const f of lines) this.addLine(f);
+      for (const r of roads) this.nameOf.set(r.id, r.name);
+      replaceSource(this.map, LABEL_LAYER, lines);
+      this.lines = lines;
+      return;
+    }
+    // nur Namen geänderter Straßen (alter und neuer Name)
+    const names = new Set<string>();
+    for (const id of changed) {
+      const old = this.nameOf.get(id), now = this.store.road(id)?.name;
+      if (old !== undefined) names.add(old);
+      if (now !== undefined) names.add(now);
+      if (now === undefined) this.nameOf.delete(id);
+      else this.nameOf.set(id, now);
+    }
+    if (!names.size) return;
+    const remove: number[] = [];
+    for (const n of names) {
+      for (const f of this.byName.get(n) ?? []) remove.push(f.id as number);
+      this.byName.delete(n);
+    }
+    const add = labelLines(roads.filter((r) => names.has(r.name)));
+    for (const f of add) this.addLine(f);
+    updateSource(this.map, LABEL_LAYER, add, remove);
+    this.lines = [...this.byName.values()].flat();
+  }
+
+  private addLine(f: Feature<LineString>) {
+    f.id = this.nextId++;
+    const n = f.properties!.name as string;
+    const list = this.byName.get(n);
+    if (list) list.push(f);
+    else this.byName.set(n, [f]);
   }
 }

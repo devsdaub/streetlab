@@ -60,6 +60,8 @@ export class Panel {
   private editSession = 0;
   /** Verkehrssimulation (gesetzt von main) */
   sim: SimView | null = null;
+  /** so viele Straßen zeigt die Liste (große Netze: weitere auf Wunsch) */
+  private listLimit = 200;
   /** Andock-Bereich oben links (gesetzt von main) */
   dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
   /** wird nach jedem Neuaufbau aufgerufen (z. B. für die Werkzeugleiste) */
@@ -132,7 +134,7 @@ export class Panel {
           ? h(
               'ul',
               { class: 'list' },
-              ...p.roads.map((r) =>
+              ...p.roads.slice(0, this.listLimit).map((r) =>
                 h(
                   'li',
                   {
@@ -147,6 +149,12 @@ export class Panel {
               ),
             )
           : h('p', { class: 'muted small' }, 'Noch keine Straßen. Im Dock unten zeichnen (D) oder Bestand übernehmen (B).'),
+        p.roads.length > this.listLimit
+          ? button(`Weitere ${Math.min(200, p.roads.length - this.listLimit)} von ${p.roads.length - this.listLimit} zeigen`, () => {
+              this.listLimit += 200;
+              this.render();
+            })
+          : null,
       ),
       foldGroup(
         'look',
