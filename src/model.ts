@@ -59,7 +59,18 @@ export interface Road {
   nodes?: { a: string; b: string };
   /** Bauwerke (Brücke, Tunnel) zwischen Stützpunkten, aufsteigend */
   structures?: RoadStructure[];
+  /** Form freier Enden (fehlt = rund) */
+  caps?: { a?: EndCap; b?: EndCap };
 }
+
+/** Abschluss eines freien Straßenendes */
+export type EndCap = 'round' | 'flat' | 'turn';
+
+export const END_CAP_LABELS: Record<EndCap, string> = {
+  round: 'Rund',
+  flat: 'Gerade',
+  turn: 'Wendehammer',
+};
 
 // ---- Bauwerke: Brücke, Tunnel, Überdachung --------------------------------
 

@@ -17,6 +17,7 @@ import {
 } from './geometry';
 import { stripColor, stripDecor } from './decor';
 import { speedSign } from './glyphs';
+import { capFeatures, capLength, capPlan, type CapPlan } from './endcap';
 import { buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import { clusterLead, clusterSettings } from './core/cluster';
 import {
@@ -598,7 +599,8 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     maxTrim: Math.max(0.5, share - 0.5),
     both: !!(c.start && c.end),
     length: c.length,
-    uniform: uniformLength(c, atStart),
+    // Abbiegepfeile nicht bis in den Bogen
+    uniform: Math.min(uniformLength(c, atStart), c.length - (capAt(c, !atStart)?.len ?? -Infinity) - 3),
     change: uniformLength(c, atStart) + TRANSITION / 2 + 2,
     sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
     ...(node ? { node } : {}),
@@ -659,8 +661,12 @@ function chainFeatures(
     for (const x of f.markings) out.markings.push(x);
     for (const x of f.decor) out.decor.push(x);
   };
-  const [t0, t1, k0, k1, m0, m1] = trims;
+  let [t0, t1, k0, k1, m0, m1] = trims;
   const last = c.parts.length - 1;
+  // freie Enden: Bogen statt gerader Kante
+  const caps = endCaps(c, trims);
+  if (caps[0]) [t0, k0, m0] = [caps[0].len, 1, 2];
+  if (caps[1]) [t1, k1, m1] = [caps[1].len, 1, 2];
   const pks = c.profiles.map((p) => JSON.stringify(p));
   /** Grenze zwischen Teil k und k+1: Abschnittsgrenze (ev:…) oder Durchgangsknoten */
   const boundary = (k: number) => {
@@ -684,7 +690,7 @@ function chainFeatures(
   });
   // Lage der Verziehung: mittig auf der Grenze, aber nie im Kreuzungsbereich
   // (Querung, Haltlinie, Pfeile) — dort wird sie auf die freie Strecke geschoben
-  const freeLo = c.start ? t0 + k0 + 2 : 0, freeHi = c.length - (c.end ? t1 + k1 + 2 : 0);
+  const freeLo = c.start || caps[0] ? t0 + k0 + 2 : 0, freeHi = c.length - (c.end || caps[1] ? t1 + k1 + 2 : 0);
   const zStart = zone.map((z, k) => {
     if (!z) return 0;
     const room = freeHi - freeLo;
@@ -745,8 +751,32 @@ function chainFeatures(
       addAll(morphFeatures(owner.road.id, owner.section, tKey, morph, slicePolyline(c.center, from, to), from, zs, zOut, c.proj, from - t0, style), owner.level);
     }
   });
+  caps.forEach((cap, i) => {
+    if (!cap) return;
+    const seg = (i ? c.parts[last] : c.parts[0]).seg;
+    const line = i ? c.center : c.center.slice().reverse();
+    addAll({ ...capFeatures(seg.road.id, seg.section, line, cap, c.proj.inv), decor: [] });
+  });
   addAll(structureFeatures(c, t0, t1, endLevels));
   return { feats: out, transitions };
+}
+
+/** Bogen am freien Ende (nicht auf Bauwerken) */
+function capAt(c: Chain, atStart: boolean): CapPlan | null {
+  if (atStart ? c.start : c.end) return null;
+  const part = atStart ? c.parts[0] : c.parts[c.parts.length - 1];
+  if (part.seg.kind) return null;
+  const prof = atStart ? reverseProfile(c.profiles[0]) : c.profiles[c.profiles.length - 1];
+  return capPlan(prof, part.seg.road.caps?.[atStart !== part.rev ? 'a' : 'b']);
+}
+
+/** Bögen an beiden Enden, wo Platz ist */
+function endCaps(c: Chain, trims: Trims): [CapPlan | null, CapPlan | null] {
+  // Platz lassen für Kreuzung samt Querung
+  const a = capAt(c, true), b = capAt(c, false);
+  const ra = a && c.length - (c.end ? trims[1] + trims[3] + 12 : (b?.len ?? 0)) >= a.len + 4 ? a : null;
+  const rb = b && c.length - (c.start ? trims[0] + trims[2] + 12 : (ra?.len ?? 0)) >= b.len + 4 ? b : null;
+  return [ra, rb];
 }
 
 /** Farben der Bauwerke */
@@ -1663,6 +1693,11 @@ export class RoadRenderer {
         if (c.end === road.nodes[end] && last) trimAt[end] = t[1];
       }
     }
+    // freies Ende: Schild hinter dem Bogen
+    const n = road.points.length;
+    for (const end of ['a', 'b'] as const)
+      if (!trimAt[end] && !(road.nodes && this.nodeOn.has(road.nodes[end])) && !structureOf(road, end === 'a' ? 0 : n - 2))
+        trimAt[end] = capLength(profileAt(road, end === 'a' ? 0 : n - 1), road.caps?.[end]);
     const key = `${idOf(road)}|${beyond.a}${beyond.b}|${trimAt.a}|${trimAt.b}`;
     if (this.speedKey.get(roadId) === key) return;
     this.speedKey.set(roadId, key);

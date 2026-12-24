@@ -9,11 +9,13 @@ import { BASEMAPS, exportPng, exportSize, setBasemap, setDesignOpacity, setTunne
 import {
   CONTROL_LABELS,
   CROSSING_LABELS,
+  END_CAP_LABELS,
   KIND_LABELS,
   ROLE_LABELS,
   STRIP_TYPES,
   STRUCTURE_LABELS,
   normStructure,
+  structureOf,
   controlOf,
   defaultJunction,
   makeStrip,
@@ -22,6 +24,7 @@ import {
   type ArmRole,
   type Control,
   type Crossing,
+  type EndCap,
   type JunctionKind,
   type JunctionSettings,
   type MarkingStyle,
@@ -30,7 +33,7 @@ import {
   type StructureKind,
 } from './model';
 import { buildNetwork } from './network';
-import { armsAt, corridorLength, detachEnd, liftCrossings, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setStructure, type Net } from './core/net';
+import { armsAt, corridorLength, detachEnd, endCapOf, liftCrossings, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setNodeCap, setStructure, type Net } from './core/net';
 import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { lookControls } from './mapstyle';
@@ -438,6 +441,25 @@ export class Panel {
             (v) => this.change((net) => setCorridorProps(net, id, { speed: v ? +v : undefined })),
             'speed',
           ),
+        ),
+      ),
+      ...this.capGroup(road),
+    ];
+  }
+
+  /** Form freier Enden (Sackgasse) */
+  private capGroup(road: Road): Node[] {
+    const net = this.store.project.net;
+    const c = net.corridors[road.id];
+    const last = road.points.length - 2;
+    const free = (['a', 'b'] as const).filter((e) => c && armsAt(net, c[e]).length === 1 && !structureOf(road, e === 'a' ? 0 : last));
+    if (!free.length) return [];
+    const opts = (Object.keys(END_CAP_LABELS) as EndCap[]).map((v) => ({ value: v, label: v === 'turn' ? 'Wende' : END_CAP_LABELS[v], title: END_CAP_LABELS[v] }));
+    return [
+      group(
+        'Enden',
+        ...free.map((e) =>
+          field(e === 'a' ? 'Anfang' : 'Ende', segmented(opts, endCapOf(net, c.id, e), (v) => this.change((n) => setNodeCap(n, c[e], v)), `cap-${e}`)),
         ),
       ),
     ];

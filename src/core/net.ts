@@ -8,7 +8,7 @@
  * abgeleitet.
  */
 import { localProjection, smoothWithIndex, type Vec } from '../geometry';
-import { defaultJunction, normStructure, uid, type JunctionSettings, type LngLat, type Road, type RoadStructure, type Section, type Strip, type Structure } from '../model';
+import { defaultJunction, normStructure, uid, type EndCap, type JunctionSettings, type LngLat, type Road, type RoadStructure, type Section, type Strip, type Structure } from '../model';
 
 export interface NetNode {
   id: string;
@@ -19,6 +19,8 @@ export interface NetNode {
   links?: Record<string, string>;
   /** OSM-Knoten-ID (Import) — Kacheln docken darüber an */
   osm?: number;
+  /** Form des Endes, solange nur ein Straßenzug hier endet */
+  cap?: EndCap;
 }
 
 /** Ab Lage `at` (Anteil 0…1 der Länge) gilt `profile` */
@@ -488,8 +490,30 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     ...(structures.length ? { structures } : {}),
   };
   const [na, nb] = [net.nodes[c.a], net.nodes[c.b]];
+  const caps = { ...(capOf(c, na) !== 'round' ? { a: capOf(c, na) } : {}), ...(capOf(c, nb) !== 'round' ? { b: capOf(c, nb) } : {}) };
+  if (caps.a || caps.b) road.caps = caps;
   if (c.osm || na.osm || nb.osm) road.osm = { ...(na.osm ? { a: na.osm } : {}), ...(nb.osm ? { b: nb.osm } : {}), ...(c.osm ? { ways: c.osm } : {}) };
   return { road, refs: items.map((x) => x.ref), links };
+}
+
+/**
+ * Form eines freien Endes: eingestellt, sonst rund — außer an der Import-Grenze (importierter
+ * Straßenzug, Knoten ohne OSM-ID = Schnitt am Rand des Ausschnitts bzw. Kachelnaht): gerade.
+ */
+function capOf(c: Corridor, n: NetNode): EndCap {
+  if (n.cap === 'round' || n.cap === 'flat' || n.cap === 'turn') return n.cap;
+  return c.osm?.length && !n.osm ? 'flat' : 'round';
+}
+
+/** Form am Ende `end` des Straßenzugs (für den Inspektor) */
+export const endCapOf = (net: Net, cid: string, end: End): EndCap => capOf(net.corridors[cid], net.nodes[net.corridors[cid][end]]);
+
+/** Form eines freien Endes setzen (undefined = automatisch) */
+export function setNodeCap(net: Net, nodeId: string, cap: EndCap | undefined) {
+  touchNode(net, nodeId);
+  const n = net.nodes[nodeId];
+  if (cap) n.cap = cap;
+  else delete n.cap;
 }
 
 /** Einstellungen und Zuordnungen eines Knotens im Darstellungsformat (Schlüssel = Knoten-ID) */
