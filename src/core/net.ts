@@ -374,8 +374,11 @@ export function checkNet(net: Net): string[] {
   return errs;
 }
 
-/** Prüfung nur der geänderten Objekte und ihrer Umgebung (schnell genug nach jeder Operation) */
-export function checkChange(net: Net, change: NetChange): string[] {
+/**
+ * Prüfung nur der geänderten Objekte und ihrer Umgebung (schnell genug nach jeder Operation).
+ * `onTop`: Knoten darf vorläufig auf einem anderen liegen.
+ */
+export function checkChange(net: Net, change: NetChange, onTop?: string): string[] {
   const errs: string[] = [];
   const nodes = new Set<string>();
   for (const id of change.corridors.keys()) {
@@ -395,7 +398,8 @@ export function checkChange(net: Net, change: NetChange): string[] {
       continue;
     }
     checkNode(net, n, errs, armsAt(net, id).length);
-    for (const o of nearby(net, n.pos, 0.01).nodes) if (o.id !== id && posKey(o.pos) === posKey(n.pos)) errs.push(`Knoten ${id} und ${o.id} liegen übereinander`);
+    for (const o of nearby(net, n.pos, 0.01).nodes)
+      if (o.id !== id && id !== onTop && o.id !== onTop && posKey(o.pos) === posKey(n.pos)) errs.push(`Knoten ${id} und ${o.id} liegen übereinander`);
   }
   return errs;
 }

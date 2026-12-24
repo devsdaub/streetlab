@@ -107,7 +107,8 @@ export class Editor {
   private arc: { pts: LngLat[]; label: string; endDir: Vec } | null = null;
   /** Länge und Fangart am Cursor beim Zeichnen */
   private label: HTMLDivElement;
-  private drag: (NetDrag & { start: { x: number; y: number }; moved: boolean; merge: string }) | null = null;
+  /** insert: Stützpunkt aus Mittelpunkt-Griff, noch nicht eingefügt */
+  private drag: (NetDrag & { start: { x: number; y: number }; moved: boolean; merge: string; insert?: LngLat }) | null = null;
   /** fortlaufende Nummer je Ziehen: ein Rückgängig-Schritt pro Zug */
   private dragSeq = 0;
   /** ganze Straße verschieben: Ausgangspunkt und ursprüngliche Lage aller bewegten Punkte */
@@ -141,13 +142,15 @@ export class Editor {
     this.label = document.createElement('div');
     this.label.className = 'snap-label';
     map.getContainer().append(this.label);
-    map.on('mousedown', 'width-handles', (e) => this.startWidthDrag(e));
-    map.on('mousedown', (e) => this.startRoadDrag(e));
+    // Reihenfolge = Vorrang bei übereinanderliegenden Griffen
     map.on('mousedown', 'edit-vertices', (e) => this.startVertexDrag(e));
     map.on('mousedown', 'edit-midpoints', (e) => this.startMidpointDrag(e));
+    map.on('mousedown', 'width-handles', (e) => this.startWidthDrag(e));
+    map.on('mousedown', (e) => this.startRoadDrag(e));
     map.on('contextmenu', 'edit-vertices', (e) => this.deleteVertex(e));
     map.on('mousemove', (e) => this.onMove(e));
-    map.on('mouseup', () => this.endDrag());
+    // auch Loslassen außerhalb der Karte beendet den Zug
+    window.addEventListener('mouseup', () => this.endDrag());
     map.on('click', (e) => this.onClick(e));
     map.on('dblclick', (e) => {
       if (this.mode !== 'draw' && this.mode !== 'curve') return;
@@ -482,9 +485,14 @@ export class Editor {
 
   // ---- Interaktion ------------------------------------------------------
 
+  /** läuft schon ein Zug (anderer Griff an derselben Stelle)? */
+  private dragging() {
+    return !!(this.drag || this.roadDrag || this.widthDrag);
+  }
+
   private startVertexDrag(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
-    if (this.mode !== 'select' || !f || e.originalEvent.button !== 0) return;
+    if (this.mode !== 'select' || !f || e.originalEvent.button !== 0 || this.dragging()) return;
     const index = f.properties!.index as number;
     const net = this.store.project.net;
     let target: NetDrag | null = null;
@@ -508,8 +516,8 @@ export class Editor {
     this.startDrag(target, e.point, merge);
   }
 
-  private startDrag(target: NetDrag, at: { x: number; y: number }, merge: string) {
-    this.drag = { ...target, start: { x: at.x, y: at.y }, moved: false, merge };
+  private startDrag(target: NetDrag, at: { x: number; y: number }, merge: string, insert?: LngLat) {
+    this.drag = { ...target, start: { x: at.x, y: at.y }, moved: false, merge, insert };
     const net = this.store.project.net;
     const ids = target.kind === 'node' ? corridorsAt(net, target.id).map((c) => c.id) : [target.cid];
     this.onDragStart(new Set(ids));
@@ -518,7 +526,7 @@ export class Editor {
   /** Mittelpunkt einer Strecke ziehen: neuer Stützpunkt der Straße an dieser Stelle */
   private startMidpointDrag(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
-    if (this.mode !== 'select' || !f || !this.selectedId || e.originalEvent.button !== 0) return;
+    if (this.mode !== 'select' || !f || !this.selectedId || e.originalEvent.button !== 0 || this.dragging()) return;
     const c = this.store.project.net.corridors[this.selectedId];
     const refs = this.store.refs[this.selectedId];
     if (!c || !refs) return;
@@ -526,9 +534,8 @@ export class Editor {
     // Stützpunkte vor der Strecke zählen (Hilfspunkte an Abschnittsgrenzen sind keine)
     const index = f.properties!.index as number;
     const pos = refs.slice(0, index + 1).filter((r) => r.kind === 'shape').length;
-    const merge = `drag:${++this.dragSeq}`;
-    this.store.edit((net) => insertShapePoint(net, c.id, pos, e.lngLat.toArray() as LngLat), { reason: 'geometry', merge });
-    this.startDrag({ kind: 'shape', cid: c.id, i: pos }, e.point, merge);
+    // eingefügt wird erst bei der ersten Bewegung
+    this.startDrag({ kind: 'shape', cid: c.id, i: pos }, e.point, `drag:${++this.dragSeq}`, e.lngLat.toArray() as LngLat);
   }
 
   /** Rechtsklick auf einen Punkt: Stützpunkt entfernen bzw. freies Ende auf den nächsten Punkt kürzen */
@@ -549,7 +556,7 @@ export class Editor {
 
   /** Klick auf die Fläche der gewählten Straße und ziehen: ganze Straße verschieben */
   private startRoadDrag(e: MapMouseEvent) {
-    if (this.mode !== 'select' || !this.selectedId || e.originalEvent.button !== 0 || this.laneEdit) return;
+    if (this.mode !== 'select' || !this.selectedId || e.originalEvent.button !== 0 || this.laneEdit || this.dragging()) return;
     const p = e.point;
     const handles = this.map.queryRenderedFeatures([p.x, p.y], { layers: ['edit-vertices', 'edit-midpoints', 'width-handles'] });
     if (handles.length) return;
@@ -574,7 +581,7 @@ export class Editor {
   private startWidthDrag(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
     const road = this.store.road(this.selectedId);
-    if (this.mode !== 'select' || !f || !road || e.originalEvent.button !== 0) return;
+    if (this.mode !== 'select' || !f || !road || e.originalEvent.button !== 0 || this.dragging()) return;
     e.preventDefault();
     const h = this.widthHandleFrame(road);
     if (!h) return;
@@ -670,6 +677,11 @@ export class Editor {
       const d = this.drag;
       if (!d.moved && Math.hypot(e.point.x - d.start.x, e.point.y - d.start.y) < 2) return;
       d.moved = true;
+      if (d.insert && d.kind === 'shape') {
+        const { cid, i, insert } = d;
+        d.insert = undefined;
+        this.store.edit((n) => insertShapePoint(n, cid, i, insert), { reason: 'geometry', merge: d.merge });
+      }
       const net = this.store.project.net;
       // nicht auf sich selbst einrasten: Punkte des gezogenen Knotens bzw. Stützpunkts übergehen
       const skip = this.dragMembers();
@@ -677,7 +689,7 @@ export class Editor {
       const free = d.kind === 'node' && corridorsAt(net, d.id).length === 1;
       const p = noSnap ? (e.lngLat.toArray() as LngLat) : this.snap(e.point, e.lngLat.toArray() as LngLat, skip, free).p;
       // nur die betroffenen Straßenzüge werden neu abgeleitet — große Netze bleiben flüssig
-      this.store.edit((n) => (d.kind === 'node' ? moveNode(n, d.id, p) : moveShapePoint(n, d.cid, d.i, p)), { reason: 'geometry', merge: d.merge });
+      this.store.edit((n) => (d.kind === 'node' ? moveNode(n, d.id, p) : moveShapePoint(n, d.cid, d.i, p)), { reason: 'geometry', merge: d.merge, onTop: d.kind === 'node' ? d.id : undefined });
       return;
     }
     if (this.mode === 'curve') {

@@ -34,6 +34,8 @@ export interface EditOptions {
   merge?: string;
   /** false: keinen Rückgängig-Schritt anlegen */
   undo?: boolean;
+  /** gezogener Knoten, der auf einem anderen einrasten darf (Verschmelzen beim Loslassen) */
+  onTop?: string;
 }
 
 /** Projektfelder, die Rückgängig kennt */
@@ -399,7 +401,7 @@ export class Store {
     this.refresh(change.corridors.keys(), change.nodes.keys());
     // erst nach dem Nachführen der Indizes prüfen (neue Straßenzüge sonst unsichtbar)
     if (DEV) {
-      const errs = checkChange(net, change);
+      const errs = checkChange(net, change, opts.onTop);
       if (errs.length) console.error('Netz-Invarianten verletzt:', errs);
     }
     this.scheduleSave();

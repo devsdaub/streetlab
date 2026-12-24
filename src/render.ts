@@ -799,8 +799,17 @@ function structureFeatures(c: Chain, t0: number, t1: number, endLevels: [number 
       // Schatten wächst von den Widerlagern (Höhe 0) auf volle Höhe nach etwa 12 m
       const cum = cumulativeLength(run), len = cum[cum.length - 1];
       const rise = (d: number) => Math.min(1, d / 12);
-      const lifted = run.map((p, i) => {
-        const f = Math.min(open0 ? rise(cum[i]) : 1, open1 ? rise(len - cum[i]) : 1);
+      // Knicke der Rampe als Punkte einfügen (sonst bleibt ein gerader Lauf flach)
+      const ramp = run.map((p, i) => ({ p, d: cum[i] }));
+      for (const d of [12, len / 2, len - 12]) {
+        const i = ramp.findIndex((q) => q.d >= d);
+        if (i <= 0 || ramp[i].d - d < 1e-6 || d - ramp[i - 1].d < 1e-6) continue;
+        const [a, b] = [ramp[i - 1], ramp[i]];
+        const u = (d - a.d) / (b.d - a.d);
+        ramp.splice(i, 0, { p: [a.p[0] + (b.p[0] - a.p[0]) * u, a.p[1] + (b.p[1] - a.p[1]) * u], d });
+      }
+      const lifted = ramp.map(({ p, d }) => {
+        const f = Math.min(open0 ? rise(d) : 1, open1 ? rise(len - d) : 1);
         return [p[0] + sh[0] * f, p[1] + sh[1] * f] as Vec;
       });
       add(out.surfaces, band(lifted, L + 0.6, R - 0.6), { kind: 'shadow', color: 'rgba(0,0,0,0.34)', rank: -30, lv, pass: true });
