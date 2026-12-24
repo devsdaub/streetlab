@@ -507,7 +507,7 @@ export function buildJunction(
     for (const e of ext) {
       if (seen.has(e)) continue;
       const path: Vec[] = [];
-      let cur = e;
+      let cur = e, closed = false;
       for (let guard = 0; guard <= 2 * arms.length; guard++) {
         let from = cur;
         const tw = twinOf.get(cur);
@@ -526,9 +526,13 @@ export function buildJunction(
         outer.add(c);
         path.push(...clip(c, c.bounds[0].mid));
         cur = c.b;
-        if (cur === e) break;
+        if (cur === e) {
+          closed = true;
+          break;
+        }
       }
-      push(res.surfaces, path, anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
+      // Umlauf nicht geschlossen (verworrene Lage): Hülle statt einer offenen Fläche
+      push(res.surfaces, closed ? path : convexHull(path), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
     }
   } else {
     const asphalt: Vec[] = [];
