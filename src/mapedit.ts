@@ -177,7 +177,7 @@ export class MapEditor {
       segmented(
         (Object.keys(KIND_LABELS) as JunctionKind[]).map((k) => ({ value: k, label: KIND_LABELS[k] })),
         st.kind,
-        (k) => set({ kind: k, ...(k === 'mini' ? { rbRadius: 9, rbLane: 6 } : {}) }),
+        (k) => set({ kind: k, ...(k === 'mini' ? { rbRadius: 9, rbLane: 6 } : k === 'roundabout' && st.kind === 'mini' ? { rbRadius: 15, rbLane: 6.5 } : {}) }),
       ),
       st.kind === 'cross'
         ? select(

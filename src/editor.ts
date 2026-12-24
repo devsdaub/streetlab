@@ -402,7 +402,7 @@ export class Editor {
     });
     setData(this.map, 'lane-ends', {
       type: 'FeatureCollection',
-      features: info.lanes.map((l) => point(l.pos, { id: l.id, kind: l.kind, bike: l.bike, selected: l.id === sel })),
+      features: info.lanes.map((l) => point(l.pos, { id: l.id, kind: l.kind, bike: l.bike, selected: l.kind === 'in' && l.id === sel })),
     });
   }
 

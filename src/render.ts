@@ -611,6 +611,8 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
 const CLUSTER_MAX = 40;
 /** größter Abstand zweier Knoten eines Bereichs (m) */
 const CLUSTER_SPAN = 50;
+/** Verbindungsstücke liegen um so viel tiefer */
+const INNER_RANK = 10;
 /** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */
 const SHARE_RANGE = 70;
 
@@ -1066,6 +1068,15 @@ export class RoadRenderer {
     return !!c.start && !!c.end && c.start !== c.end && inside.has(c.start) && inside.has(c.end) && c.length < CLUSTER_MAX;
   }
 
+  /** Paket des Bereichs, falls c darin Verbindungsstück ist */
+  private innerArea(c: Chain): number | undefined {
+    const key = c.start && this.clusterOf.get(c.start);
+    if (!key || !c.end || this.clusterOf.get(c.end) !== key) return undefined;
+    const members = this.members.get(key) ?? [];
+    if (members.length < 2 || !this.isInner(c, new Set(members))) return undefined;
+    return chunkAt(this.centerOf(members));
+  }
+
   /** Platzbedarf eines Knotens entlang des Zugs c (m): halbe Fahrbahn der Querstraßen plus Eckradius */
   private need(k: string, c: Chain, junctions: Record<string, JunctionSettings>): number {
     const st = junctions[k];
@@ -1506,15 +1517,21 @@ export class RoadRenderer {
       const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
       const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
       const endLevels: [number | undefined, number | undefined] = [this.nodeLevel(c.start), this.nodeLevel(c.end)];
-      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}`;
+      // Verbindungsstück: im Paket des Bereichs, unter dessen Fläche
+      const area = this.innerArea(c);
+      const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}|${area ?? ''}`;
       const old = this.chainFeat.get(c.id);
       if (old && old.key === key && this.items.has(`c:${c.id}`)) continue;
       const { feats, transitions } = chainFeatures(c, trims, junctions, opts, endLevels);
+      if (area !== undefined) {
+        feats.markings = [];
+        for (const f of feats.surfaces) f.properties!.rank = (f.properties!.rank ?? 0) - INNER_RANK;
+      }
       for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
       for (const t of transitions) this.transitionInfo.set(t.key, t);
       this.chainFeat.set(c.id, { key, transitions });
       const roadsOf = [...new Set(c.parts.map((p) => p.seg.road.id))];
-      this.setItem(`c:${c.id}`, { feats, chunk: chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)) });
+      this.setItem(`c:${c.id}`, { feats, chunk: area ?? chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)) });
       signRoads.add(c.parts[0].seg.road.id).add(c.parts[c.parts.length - 1].seg.road.id);
     }
     // aufgelöste Züge ohne Nachfolger: ihre Verziehungen entfallen

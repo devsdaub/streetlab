@@ -61,7 +61,7 @@ export class Panel {
   /** Verkehrssimulation (gesetzt von main) */
   sim: SimView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
-  dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
+  dock: { show: (el: HTMLElement) => void; close: () => void; refresh?: () => void } = { show: () => {}, close: () => {} };
   /** wird nach jedem Neuaufbau aufgerufen (z. B. für die Werkzeugleiste) */
   onRender = () => {};
   /** weitere Bedienelemente unter „Darstellung“ bzw. „Export“ (gesetzt von main) */
@@ -638,6 +638,8 @@ export class Panel {
                   this.editor.selectedLane = null;
                   this.editor.refreshOverlays();
                   this.render();
+                  // Kartenfenster zeigt denselben Zustand
+                  this.dock.refresh?.();
                 },
                 { icon: 'lanes', kind: laneEdit ? 'primary' : undefined, action: 'lane-edit' },
               ),
