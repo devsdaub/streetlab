@@ -192,7 +192,7 @@ test('Inspektor Straße: Kopf mit Name, Zoomen, Richtung, Löschen und Gruppen',
   expect(await rev.getAttribute('title'), 'Titel Richtung').toBe('Alle Fahrtrichtungen umkehren (spiegelt den Querschnitt)');
   expect(await page.locator(`${head} button[title="Straße löschen"]`).count(), 'Löschen').toBe(1);
   const groups = await page.locator(`${P} section.group > h3`).allTextContents();
-  expect(groups, 'Gruppen').toEqual(['Abschnitte', 'Bauwerk', 'Querschnitt']);
+  expect(groups, 'Gruppen').toEqual(['Abschnitte', 'Bauwerk', 'Querschnitt', 'Enden']);
   // Abschnitte: ein Abschnitt, Teilen-Knopf
   expect(await page.locator(`${P} [data-action=sections] button`).count(), 'ein Abschnitt').toBe(1);
   expect(await page.locator(`${P} [data-action=split]`).count(), 'Teilen').toBe(1);
