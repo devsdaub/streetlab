@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Alle Bedientests nacheinander (Dev-Server muss auf Port 5180 laufen). Aufruf: bash scripts/all.sh <ordner>
+# Alle Bedientests nacheinander (Dev-Server muss auf Port 5180 laufen, sonst PORT setzen). Aufruf: bash scripts/all.sh <ordner>
 out="${1:-$TEMP}"
 cd "$(dirname "$0")/.."
 run() { echo "== $1"; node "scripts/$1" "$out" 2>&1 | grep -v "^\s*at " | tail -${2:-4}; }
 echo "== symbols-test.mjs"; node scripts/symbols-test.mjs 2>&1 | tail -1
+echo "== core-test.mjs"; node scripts/core-test.mjs 2>&1 | grep -v "^ok" | tail -6
+echo "== bench-net.mjs"; node scripts/bench-net.mjs 2>&1 | tail -14
+run projects.mjs 4
 run chain.mjs 2
 run snap.mjs 1
 run snap-guides.mjs 15

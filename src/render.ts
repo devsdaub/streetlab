@@ -840,8 +840,14 @@ export class RoadRenderer {
   private trimOf = new Map<string, Trims>();
   private junctionRes = new Map<string, { sig: string; res: JunctionResult }>();
   private chainFeat = new Map<string, { key: string; transitions: TransitionInfo[] }>();
-  private signGroups = new Map<string, { key: string; groups: Feature<Polygon>[][]; cells: string[] }>();
+  /** Tempo-Schilder je Straße: Stand, aus dem sie berechnet wurden */
+  private speedKey = new Map<string, string>();
+  /** Schildgruppen je Eintrag (Kreuzungen, Tempo): ungefilterte Dekoration und Zelle der Mitte */
+  private signsOf = new Map<string, { decor: Feature<Polygon>[]; groups: { feats: Feature<Polygon>[]; center: number[]; cell: string }[] }>();
+  /** Zelle → Einträge mit einem Schild dort */
   private signCells = new Map<string, Set<string>>();
+  /** Einträge, deren Schilder neu geprüft werden */
+  private recheck = new Set<string>();
   private items = new Map<string, RenderItem>();
   /** Raster befahrener Flächen: Zelle → Einträge */
   private drivenCells = new Map<string, Set<string>>();
@@ -869,8 +875,10 @@ export class RoadRenderer {
     this.trimOf.clear();
     this.junctionRes.clear();
     this.chainFeat.clear();
-    this.signGroups.clear();
+    this.speedKey.clear();
+    this.signsOf.clear();
     this.signCells.clear();
+    this.recheck.clear();
     for (const k of this.items.keys()) this.changed.add(k);
     this.items.clear();
     this.drivenCells.clear();
@@ -1188,9 +1196,8 @@ export class RoadRenderer {
 
     // 8. Tempo-Schilder (Nachbarstraßen an den Enden mit prüfen)
     for (const id of [...signRoads]) for (const k of ends(this.roads.get(id))) for (const o of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(o);
-    const recheck = new Set<string>();
-    for (const id of signRoads) this.updateSigns(id, recheck);
-    this.dropSignsOnRoad(recheck);
+    for (const id of signRoads) this.updateSigns(id);
+    this.dropSignsOnRoad();
 
     return this.result();
   }
@@ -1245,12 +1252,41 @@ export class RoadRenderer {
       }
       this.drivenOf.delete(key);
     }
+    // Schildgruppen abmelden
+    const oldSigns = this.signsOf.get(key);
+    if (oldSigns) {
+      for (const g of oldSigns.groups) this.signCells.get(g.cell)?.delete(key);
+      this.signsOf.delete(key);
+      this.recheck.delete(key);
+    }
     if (!item) {
       this.items.delete(key);
       return;
     }
     const feats = withIds({ surfaces: item.feats.surfaces, markings: item.feats.markings, decor: item.feats.decor });
     this.items.set(key, { key, chunk: item.chunk, feats, roads: item.roads, nodes: item.nodes });
+    // Schilder (Features mit sid) gruppieren und anmelden — sie werden zum Schluss geprüft
+    const bySid = new Map<string, Feature<Polygon>[]>();
+    for (const f of feats.decor) {
+      const sid = f.properties?.sid as string | undefined;
+      if (!sid) continue;
+      const list = bySid.get(sid);
+      if (list) list.push(f);
+      else bySid.set(sid, [f]);
+    }
+    if (bySid.size) {
+      const groups = [...bySid.values()].map((g) => {
+        const center = groupCenter(g);
+        return { feats: g, center, cell: cellKey(center[0], center[1]) };
+      });
+      this.signsOf.set(key, { decor: feats.decor, groups });
+      for (const g of groups) {
+        let set = this.signCells.get(g.cell);
+        if (!set) this.signCells.set(g.cell, (set = new Set()));
+        set.add(key);
+      }
+      this.recheck.add(key);
+    }
     if (key.startsWith('s:')) return;
     const driven: Feature[] = [];
     const cells = new Set<string>();
@@ -1272,16 +1308,14 @@ export class RoadRenderer {
     }
   }
 
-  private updateSigns(roadId: string, recheck: Set<string>) {
+  /** Tempo-Schilder einer Straße neu bestimmen, wenn sich Straße, Nachbarn oder Rückschnitt geändert haben */
+  private updateSigns(roadId: string) {
     const road = this.roads.get(roadId);
-    const old = this.signGroups.get(roadId);
-    const forget = () => {
-      if (!old) return;
-      for (const c of old.cells) this.signCells.get(c)?.delete(roadId);
-      this.signGroups.delete(roadId);
+    if (!road?.speed) {
+      this.speedKey.delete(roadId);
       this.setItem(`s:${roadId}`, null);
-    };
-    if (!road?.speed) return forget();
+      return;
+    }
     const sameBeyond = (k: string | undefined) => {
       if (!k) return false;
       const others = [...(this.nodeRoads.get(k)?.keys() ?? [])].filter((o) => o !== roadId).map((o) => this.roads.get(o)!);
@@ -1301,47 +1335,36 @@ export class RoadRenderer {
       }
     }
     const key = `${idOf(road)}|${beyond.a}${beyond.b}|${trimAt.a}|${trimAt.b}`;
-    if (old && old.key === key) return;
-    forget();
+    if (this.speedKey.get(roadId) === key) return;
+    this.speedKey.set(roadId, key);
     const groups = speedSigns(road, beyond, trimAt);
-    if (!groups.length) return;
-    const cells = groups.map((g) => {
-      const [x, y] = groupCenter(g);
-      return cellKey(x, y);
-    });
-    for (const c of cells) {
-      let s = this.signCells.get(c);
-      if (!s) this.signCells.set(c, (s = new Set()));
-      s.add(roadId);
-    }
-    this.signGroups.set(roadId, { key, groups, cells });
-    recheck.add(roadId);
+    this.setItem(`s:${roadId}`, groups.length ? { feats: { surfaces: [], markings: [], decor: groups.flat() }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [] } : null);
   }
 
   /**
-   * Schlussprüfung: Schilder, die auf einer befahrenen Fläche stünden (z. B. an dicht folgenden
-   * Kreuzungen, deren Flächen sich gegenseitig nicht kennen), entfallen ganz — lieber kein Schild
-   * als eines auf der Fahrbahn. Geprüft werden neue Schilder und solche, unter denen sich etwas
-   * geändert hat.
+   * Schlussprüfung: Schilder (Tempo, Vorfahrt, Ampel), die auf einer befahrenen Fläche stünden
+   * (z. B. an dicht folgenden Kreuzungen, deren Flächen sich gegenseitig nicht kennen), entfallen
+   * ganz — lieber kein Schild als eines auf der Fahrbahn. Geprüft werden neue Schilder und solche,
+   * unter denen sich etwas geändert hat.
    */
-  private dropSignsOnRoad(recheck: Set<string>) {
-    for (const c of this.cellsTouched) for (const id of this.signCells.get(c) ?? []) recheck.add(id);
+  private dropSignsOnRoad() {
+    for (const c of this.cellsTouched) for (const key of this.signCells.get(c) ?? []) this.recheck.add(key);
     this.cellsTouched.clear();
-    for (const id of recheck) {
-      const sg = this.signGroups.get(id);
-      if (!sg) continue;
-      const decor: Feature<Polygon>[] = [];
-      sg.groups.forEach((g, i) => {
-        const c = groupCenter(g);
-        const onRoad = [...(this.drivenCells.get(sg.cells[i]) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => inside(c, (f.geometry as Polygon).coordinates[0])));
-        if (!onRoad) decor.push(...g);
-      });
-      const cur = this.items.get(`s:${id}`);
-      if (cur && cur.feats.decor.length === decor.length && cur.feats.decor.every((f, i) => f === decor[i])) continue;
-      if (!cur && !decor.length) continue;
-      const road = this.roads.get(id)!;
-      this.setItem(`s:${id}`, decor.length ? { feats: { surfaces: [], markings: [], decor }, chunk: chunkAt(road.points[0]), roads: [id], nodes: [] } : null);
+    for (const key of this.recheck) {
+      const it = this.items.get(key), sg = this.signsOf.get(key);
+      if (!it || !sg) continue;
+      const drop = new Set<Feature<Polygon>>();
+      for (const g of sg.groups) {
+        const onRoad = [...(this.drivenCells.get(g.cell) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => inside(g.center, (f.geometry as Polygon).coordinates[0])));
+        if (onRoad) for (const f of g.feats) drop.add(f);
+      }
+      const decor = drop.size ? sg.decor.filter((f) => !drop.has(f)) : sg.decor;
+      const cur = it.feats.decor;
+      if (cur.length === decor.length && cur.every((f, i) => f === decor[i])) continue;
+      it.feats = { ...it.feats, decor };
+      this.changed.add(key);
     }
+    this.recheck.clear();
   }
 
   private result(): Built {

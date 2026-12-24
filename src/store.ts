@@ -213,6 +213,7 @@ export class Store {
       id = meta.id;
     }
     store.projectId = id;
+    if (DEV && notes.length) console.warn('Beim Laden:', notes);
     if (id && lib) await store.restoreFileLink();
     store.watchPage();
     return store;
@@ -691,10 +692,15 @@ export class Store {
   /** Projekt endgültig aus dem Browser löschen; beim aktuellen wird ein anderes geöffnet */
   async deleteProject(id: string) {
     if (!this.lib) return;
-    if (id === this.projectId) clearTimeout(this.saveTimer);
+    const current = id === this.projectId;
+    if (current) {
+      // laufendes Speichern abwarten, danach nichts mehr in das gelöschte Projekt schreiben
+      clearTimeout(this.saveTimer);
+      if (this.saving) await this.saving;
+      this.projectId = null;
+    }
     await this.lib.remove(id);
-    if (id !== this.projectId) return;
-    this.projectId = null;
+    if (!current) return;
     const next = this.lib.list()[0];
     if (next) await this.openProject(next.id);
     else await this.newProject('Mein Stadtteil');

@@ -7,9 +7,12 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-- Daten: Straßen als Mittellinie + Querschnitt in echten Koordinaten (`src/model.ts`)
-- Geometrie: Streifen, Markierungen (`src/render.ts`), Knotenpunkte (`src/junction.ts`)
-- Netz-Topologie: automatische Knoten beim Kreuzen/Anschließen (`src/topology.ts`)
+- Daten: Straßennetz mit Knoten-IDs und Straßenzügen als einzige Wahrheit (`src/core/net.ts`,
+  siehe [docs/SPURMODELL.md](docs/SPURMODELL.md)); Straßen für Darstellung und Simulation werden
+  daraus abgeleitet (`src/store.ts`)
+- Geometrie: Streifen, Markierungen (`src/render.ts`, inkrementell), Knotenpunkte (`src/junction.ts`)
+- Speichern: mehrere Projekte im Browser, Projektdatei verknüpfen oder herunterladen
+  (`.streetlab.json`, Format `src/core/format.ts`), Rückgängig je Objekt
 - Export: PNG gekachelt bis 100 MP, SVG (1 Einheit = 1 m)
 - Bestand übernehmen (Taste B): Bereich mit dem Lasso umfahren, Straßen aus OpenStreetMap mit Spuren, Abbiegepfeilen, Parken, Radwegen, Gehwegen, Bäumen, Ampeln und Kreisverkehren nachbauen (`src/osm.ts`, Prüfung: `node scripts/osm-test.mjs`)
 - Fang beim Zeichnen: Verlängerung, 90°/45°, parallel/rechtwinklig zu Nachbarstraßen, exakter Anschluss am Schnittpunkt, Länge in ganzen Metern; Zielstraße wird blau umrandet; G schaltet an/aus, Alt kehrt um
@@ -31,9 +34,17 @@ STREETLAB_IMAGE=ghcr.io/devsdaub/streetlab docker compose pull
 STREETLAB_IMAGE=ghcr.io/devsdaub/streetlab docker compose up -d
 ```
 
-Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`; anderer Browser: `BROWSER=chrome`):
+Ohne Browser:
 
 ```
+node scripts/core-test.mjs                     # Netz, Umschlüsselung, Rückgängig, Migration, Darstellung inkrementell = vollständig
+node scripts/bench-net.mjs                     # 5.000 Straßenzüge: Laden < 2 s, Änderungen < 50 ms
+```
+
+Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`, anderer Port: `PORT=…`; anderer Browser: `BROWSER=chrome`):
+
+```
+node scripts/projects.mjs <ordner>             # Projekte, Speichern, Lesefehler, verknüpfte Datei
 node scripts/shot.mjs all out.png [zoom x y]   # Kreuzungs-Testszenen
 node scripts/interact.mjs <ordner>             # Bedienung + Export
 node scripts/chain.mjs <ordner>                # Straßen aneinanderhängen, Kurven ziehen

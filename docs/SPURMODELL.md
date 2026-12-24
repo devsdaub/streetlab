@@ -16,8 +16,8 @@ Nachbearbeiten.
    ins Leere; Querschnitt ändern fügt keine Stützpunkte ein.
 3. **Operationen statt Mutationen.** Jede Bearbeitung ist eine Funktion `Netz → Netz` mit
    geprüften Invarianten (siehe unten). Rückgängig = vorheriges Netz.
-4. **Ableitung.** Aus dem Netz werden die bisherigen `Road`-Objekte berechnet; Darstellung,
-   Kreuzungsbau, Spurnetz, Simulation und SUMO-Export bleiben vorerst unverändert.
+4. **Ableitung.** Aus dem Netz werden nur-lesende `Road`-Objekte berechnet (mit Knoten-IDs an
+   den Enden); Darstellung, Kreuzungsbau, Spurnetz, Simulation und SUMO-Export lesen nur diese.
 5. **Import formt ein Netz.** OSM wird zu Straßenzügen verdichtet (gleiche Straße durchgehend),
    Knoten-Cluster werden zusammengefasst, Querschnittswechsel bekommen Mindestlängen.
 
@@ -27,6 +27,47 @@ Nachbearbeiten.
 - Kein Knoten ohne Straßenzug.
 - Ereignisse aufsteigend, das erste bei 0, alle in [0, 1].
 - Keine zwei Knoten an derselben Position.
+- Rollen und Querungen je Arm verweisen nur auf Arme, die am Knoten hängen.
+
+In der Entwicklungsumgebung prüft der Store nach jeder Bearbeitung die geänderten Objekte
+(`checkChange`) und meldet Verstöße in der Konsole.
+
+## Wo was hängt
+
+| Einstellung | Ort | Schlüssel |
+| --- | --- | --- |
+| Bauform, Regelung, Radien, Querung (alle) | `NetNode.junction` | Knoten-ID |
+| Rolle und Querung je Arm | `junction.roles`, `junction.armCrossing` | Arm-ID `Straßenzug:a` (beginnt am Knoten) bzw. `Straßenzug:b` (endet dort) |
+| Spurverbindungen | `junction.connections` | Streifen-IDs (Zufahrt → Ausfahrten) |
+| Streifen-Zuordnung an einer Verziehung | `NetNode.links` (Durchgangsknoten) bzw. `CrossEvent.links` | Streifen-IDs |
+| Länge einer Verziehung | `junction.transition` bzw. `CrossEvent.transition` | |
+
+Umschlüsselung durch die Operationen in `src/core/net.ts`: Teilen gibt den Arm am fernen Ende an
+den neuen Teil weiter, Zusammenfügen nimmt ihn zurück und benennt Streifen-IDs am fernen Knoten
+um, Umdrehen tauscht `a`/`b`, Einrasten führt Einstellungen zweier Knoten zusammen, Lösen und
+Löschen entfernen den Arm. In der abgeleiteten Sicht heißen Grenzen `Knoten-ID` bzw.
+`ev:Straßenzug:k` (Ereignis k), Zuordnungen `Grenze|Streifen-ID`.
+
+## Store, Rückgängig, Speichern
+
+- Bearbeiten nur über `store.edit(net => …, { reason, merge })`: Netz-Operationen melden jede
+  Änderung (`touchCorridor`/`touchNode`), der Store leitet danach nur die geänderten Straßenzüge
+  und Knoten neu ab (Adjazenz- und Rasterindex `src/core/index.ts`) und legt einen
+  Rückgängig-Schritt mit den Vorzuständen dieser Objekte an. Gleiche `merge`-Kennung fasst
+  Schritte zusammen (Ziehen, Tippen).
+- Dateiformat `src/core/format.ts`: `{ format: 'streetlab', schema: 2, name, view, basemap,
+  markingStyle, traffic, net }`, ohne abgeleitete Straßen. `migrate()` liest alle älteren Stände.
+- Projekte im Browser (`src/library.ts`), verknüpfte Datei, Speicherzustand `store.saveState` /
+  `store.onSaveState()`, Lesefehler → schreibgeschützt (`store.readonlyReason`).
+
+## Darstellung
+
+`RoadRenderer` (`src/render.ts`) führt Segmente, Züge, Kreuzungen und Schilder über Aufrufe hinweg
+nach. Geändert ist, was ein neues Objekt ist (abgeleitete Straße, Knoteneinstellung); neu gebaut
+werden dessen Züge, die Kreuzungen an deren Enden und Züge mit geändertem Rückschnitt. Ergebnis je
+Eintrag (`c:Zug`, `j:Knoten`, `s:Schilder`) mit räumlich festem Paket; die Karte bekommt nur
+Differenzen. `core-test.mjs` prüft an zufälligen Bearbeitungen, dass das Ergebnis dem
+vollständigen Neubau gleicht.
 
 ## Stufen
 
@@ -37,9 +78,15 @@ Nachbearbeiten.
 3. **Import** erzeugt das Netz direkt: Straßenzüge verdichten, Richtungsfahrbahn-Paare zu einer
    Straße mit Mittelstreifen, Spurwechsel als Ereignisse mit Mindestlänge.
 4. **Kreuzungsbereiche**: nahe Knoten als eine Kreuzung bauen (Richtungsfahrbahnen, versetzte
-   Einmündungen).
-5. **Aufräumen**: alte koordinatenbasierte Verknüpfung (`topology.ts`, `nodeKey`-Logik im Editor)
-   entfernen.
+   Einmündungen). Ansatzpunkte: Im Renderer baut Schritt 5 von `build()` je Knoten-ID eine
+   Kreuzung aus den Zügen, die dort enden (`armsOf`); ein Cluster ordnet mehrere Knoten-IDs
+   einem Schlüssel zu, sammelt die Arme aller Knoten außer den Zügen zwischen ihnen und legt das
+   Ergebnis als Eintrag `j:<Cluster>` ab. Nachbarschaft im Netz liefern `armsAt(net, id)`,
+   `corridorsAt(net, id)` und `store.index.near(pos, m)`; Einstellungen des Clusters gehören
+   (wie heute) an einen Knoten, Arme bleiben `Straßenzug:a|b`.
+5. **Aufräumen** (erledigt): `topology.ts` und die `nodeKey`-Logik in Editor, Darstellung, Spurnetz
+   und Werkzeugen sind entfernt; Koordinaten-Schlüssel gibt es nur noch beim Einlesen alter
+   Stände und des OSM-Imports (`src/core/legacy.ts`).
 
 Jede Stufe endet mit grüner Testsuite (`scripts/all.sh`) und den Qualitätsregeln aus
 `scripts/checks.mjs` an den OSM-Testdaten.
