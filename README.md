@@ -27,7 +27,7 @@ npm run dev        # http://localhost:5173
 - Tageszeit (Darstellung): Tag, Abend, Nacht oder automatisch nach der Simulationsuhr — Abdunklung, Straßenlaternen an den Rändern, Scheinwerfer und Rücklichter (`src/daylight.ts`, `src/simgl.ts`)
 - 3D-Gebäude (Darstellung, standardmäßig aus): Vektorkacheln von OpenFreeMap mit Höhe, Schrägansicht, Drehen mit rechter Maustaste; ohne Schalter kein Abruf, PNG-Export bleibt Draufsicht (`src/buildings.ts`)
 - Video aufnehmen (Export oder Palette): Karte als WebM, z. B. die Simulation im Zeitraffer; Laufzeit und Beenden in der Statusleiste (`src/recorder.ts`)
-- Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme mit Grüner Welle, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
+- Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme automatisch nach der Nachfrage oder fest mit Grüner Welle, Vorfahrt nach Rang mit Zeitlücken, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
 - Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand (Klick öffnet „Projekte“), Zählern, Zoom und Simulations-Uhrzeit (`src/statusbar.ts`), Projektbefehle in der Palette (Neu, Herunterladen, Hochladen, Verknüpfen, andere Projekte öffnen), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
 
 Als Container (Docker Desktop):
@@ -102,5 +102,6 @@ node scripts/sim-test.mjs && node scripts/sim-diag.mjs
 node scripts/sim-routing.mjs                   # Ziele, schnellster Weg, Spurwahl, Neuplanung
 node scripts/sim-demand.mjs                    # Tagesgang, Mengen, Gebiete, Zählwert-Import
 node scripts/sim-signals.mjs                   # Signalprogramme, Grüne Welle
+node scripts/capacity-test.mjs                 # Leistungsfähigkeit von Ampel, Vorfahrt, Kreisel und Netz (HBS)
 node scripts/sim-perf.mjs                      # Raster 16×16 mit 5.000 Fahrzeugen
 ```

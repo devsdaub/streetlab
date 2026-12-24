@@ -131,7 +131,7 @@ export interface JunctionInfo {
   /** Segmente der Verbindungsstücke innerhalb des Bereichs (gehören zur Kreuzungsfläche) */
   inner: string[];
   /** äußere Arme (ohne Verbindungsstücke) mit ihrem Knoten */
-  arms: { armId: string; roadId: string; ang: number; node: string }[];
+  arms: { armId: string; roadId: string; ang: number; node: string; role?: ArmRole }[];
   /** Fahrstreifen-Enden am Kreuzungsrand (bike = Radstreifen) */
   lanes: { id: string; armId: string; kind: 'in' | 'out'; bike: boolean; pos: LngLat; stop?: LngLat }[];
   links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[] }[];
@@ -958,6 +958,12 @@ export function buildJunction(
     if (control !== 'priority') return null;
     return st.roles?.[x.armId] ?? (mainPair?.includes(x) ? 'main' : 'yield');
   };
+  // Vorfahrt je Arm für die Simulation
+  for (const a of res.info.arms) {
+    const x = ext.find((y) => y.armId === a.armId);
+    const r = x && roleOf(x);
+    if (r) a.role = r;
+  }
   for (const x of ext) {
     const lineAt = lineAtOf.get(x)!;
     const groups: ArmStrip[][] = [];

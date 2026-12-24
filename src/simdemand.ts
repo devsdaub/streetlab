@@ -1,15 +1,21 @@
 /**
- * Verkehrsnachfrage: Tagesganglinie, Einstellungen je Zufahrt und Gebiet, Import von Zählwerten
- * (CSV/JSON). Reine Funktionen ohne Browser — Format siehe docs/SIMULATION.md.
+ * Verkehrsnachfrage: Tagesganglinie, Schätzung nach Straßenart, Einstellungen je Zufahrt und
+ * Gebiet, Import von Zählwerten (CSV/JSON). Reine Funktionen ohne Browser — siehe docs/SIMULATION.md.
  */
+import { PRESETS, STRIP_TYPES, type EndRole, type RoadClass, type StripType } from './model';
 
-/** Werktag: Anteil an der Spitzenstunde je Stunde (0–23), Früh- und Abendspitze */
+/**
+ * Werktag: Anteil an der Spitzenstunde je Stunde (0–23). Dauerzählstelle B 10 Zuffenhausen
+ * (Sept. 2026, Anteil am Tag in %) auf die Spitze 16 Uhr bezogen; Abendspitze leicht über der Frühspitze.
+ */
 export const WERKTAG = [
-  0.06, 0.04, 0.03, 0.03, 0.06, 0.2, 0.55, 0.95, 1.0, 0.72, 0.6, 0.62, 0.68, 0.66, 0.68, 0.78, 0.92, 1.0, 0.86, 0.62, 0.45, 0.34, 0.24, 0.13,
+  0.068, 0.041, 0.041, 0.041, 0.135, 0.541, 0.905, 0.973, 0.838, 0.662, 0.608, 0.622, 0.743, 0.838, 0.878, 0.932, 1.0, 0.986, 0.797, 0.554, 0.419, 0.419, 0.297,
+  0.189,
 ];
-/** Wochenende: später, flacher, Mittagsspitze */
+/** Wochenende: später, flacher, Mittagsspitze; Tagesmenge 75 % des Werktags (Sa ~85 %, So ~65 %) */
 export const WOCHENENDE = [
-  0.12, 0.08, 0.06, 0.05, 0.05, 0.08, 0.14, 0.25, 0.42, 0.6, 0.76, 0.88, 0.94, 0.92, 0.9, 0.88, 0.85, 0.8, 0.7, 0.55, 0.42, 0.33, 0.25, 0.17,
+  0.109, 0.072, 0.054, 0.045, 0.045, 0.072, 0.127, 0.226, 0.38, 0.543, 0.688, 0.797, 0.851, 0.833, 0.815, 0.797, 0.77, 0.725, 0.634, 0.498, 0.38, 0.299, 0.226,
+  0.154,
 ];
 export const PROFILES = { werktag: WERKTAG, wochenende: WOCHENENDE, konstant: null } as const;
 export type ProfileName = keyof typeof PROFILES;
@@ -25,6 +31,207 @@ export function hourly(values: readonly number[], clock: number): number {
 export function fmtClock(clock: number): string {
   const m = Math.floor((((clock % 86400) + 86400) % 86400) / 60);
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+// ---- Straßenart -----------------------------------------------------------------
+
+/** Straßenarten, wichtigste zuerst */
+export const ROAD_CLASSES: RoadClass[] = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service'];
+
+export const ROAD_CLASS_LABELS: Record<RoadClass, string> = {
+  motorway: 'Autobahn',
+  trunk: 'Schnellstraße',
+  primary: 'Hauptverkehrsstraße',
+  secondary: 'Hauptstraße',
+  tertiary: 'Sammelstraße',
+  unclassified: 'Erschließungsstraße',
+  residential: 'Wohnstraße',
+  living_street: 'Verkehrsberuhigt',
+  service: 'Zufahrtsweg',
+};
+
+/**
+ * Kfz/h je Fahrstreifen und Richtung zur Spitzenstunde an einer Netz-Zufahrt. Kalibriert an der
+ * SVZ 2024 Region Stuttgart (DTV-Median × 8 % Spitzenstunde × 55 % Lastrichtung ÷ Streifen je
+ * Richtung): Autobahn 97.000, Bundesstraße 20.400, Landesstraße 8.300, Kreisstraße 4.000 Kfz/24 h.
+ * Wohnstraßen ohne Zählung: RASt 06 unter 400 Kfz/h im Querschnitt, Wohnweg unter 150.
+ */
+export const CLASS_FLOW: Record<RoadClass, number> = {
+  motorway: 1400,
+  trunk: 800,
+  primary: 700,
+  secondary: 370,
+  tertiary: 180,
+  unclassified: 100,
+  residential: 50,
+  living_street: 15,
+  service: 8,
+};
+
+/** Sackgasse: Kfz/h je Richtung zur Spitzenstunde (Anlieger), ganzes Ende */
+export const DEAD_END_FLOW: Record<RoadClass, number> = {
+  motorway: 40,
+  trunk: 40,
+  primary: 40,
+  secondary: 40,
+  tertiary: 30,
+  unclassified: 20,
+  residential: 15,
+  living_street: 5,
+  service: 3,
+};
+
+/** Rang: größer = wichtiger */
+export const classRank = (c: RoadClass) => ROAD_CLASSES.length - ROAD_CLASSES.indexOf(c);
+
+/** OSM highway=… → Straßenart (unbekannt: undefined) */
+export function classFromHighway(hw: string | undefined): RoadClass | undefined {
+  const base = (hw ?? '').replace(/_link$/, '');
+  if ((ROAD_CLASSES as string[]).includes(base)) return base as RoadClass;
+  if (base === 'pedestrian') return 'service';
+  if (base === 'road') return 'unclassified';
+  return undefined;
+}
+
+export const isRoadClass = (x: unknown): x is RoadClass => typeof x === 'string' && (ROAD_CLASSES as string[]).includes(x);
+
+type StripLike = { type: StripType; width: number; dir: 1 | -1 };
+
+/** Vorlage mit gleichem Querschnitt (Art, Breite, Richtung) */
+function presetOf(profile: StripLike[]) {
+  return PRESETS.find(
+    (p) =>
+      p.strips.length === profile.length &&
+      p.strips.every(([t, w, d], i) => profile[i].type === t && Math.abs(profile[i].width - (w ?? STRIP_TYPES[t].width)) < 0.01 && profile[i].dir === (d ?? 1)),
+  );
+}
+
+/**
+ * Straßenart aus dem Querschnitt schätzen (selbst gezeichnete oder alte Straßen): erkannte
+ * Vorlage → ihre Kategorie, sonst Fahrstreifen je Richtung, Breite, Bus/Bahn, Mittelinsel, Parken.
+ */
+export function estimateClass(profile: StripLike[], speed?: number): RoadClass {
+  const drive = profile.filter((s) => s.type === 'drive');
+  const fwd = drive.filter((s) => s.dir === 1).length, bwd = drive.length - fwd;
+  const n = Math.max(fwd, bwd), total = drive.length;
+  const has = (t: StripType) => profile.some((s) => s.type === t);
+  const w = total ? drive.reduce((a, s) => a + s.width, 0) / total : 0;
+  if (!total) return has('bus') ? 'secondary' : 'service';
+  if (speed !== undefined && speed <= 10) return 'living_street';
+  const pre = presetOf(profile);
+  if (pre) {
+    if (pre.category === 'Wohnen') return 'residential';
+    if (pre.category === 'Hauptverkehr') return n >= 2 ? 'primary' : 'secondary';
+    if (pre.category === 'ÖPNV') return 'secondary';
+    if (pre.category === 'Außerorts') return n >= 2 ? 'trunk' : 'secondary';
+  }
+  if (n >= 2) return w >= 3.6 && has('median') ? 'trunk' : 'primary';
+  if (has('bus') || has('tram') || (speed ?? 0) >= 70 || w >= 3.5) return 'secondary';
+  if (has('median') || (has('bike') && w >= 3.25)) return 'secondary';
+  if (total === 1) return 'residential';
+  if (w >= 3.25 && (speed ?? 50) > 30) return 'tertiary';
+  if (has('parking') || w < 3.0 || (speed !== undefined && speed <= 30)) return 'residential';
+  return 'unclassified';
+}
+
+/** Wichtigste geschätzte Art über alle Abschnitte einer Straße */
+export function estimateRoadClass(profiles: StripLike[][], speed?: number): RoadClass {
+  let best: RoadClass = 'service';
+  for (const p of profiles) {
+    const c = estimateClass(p, speed);
+    if (classRank(c) > classRank(best)) best = c;
+  }
+  return best;
+}
+
+// ---- DTV (Schnittstelle für späteren Import) -----------------------------------------
+
+/** Richtungsanteil zur Spitzenstunde (Lastrichtung, Dauerzählstellen BW 55–60 %) */
+export const DTV_SPLIT = 0.55;
+
+/**
+ * Anteil der Spitzenstunde am Werktags-DTV (Dauerzählstellen BW 7–10 %, Median 8 %): stark
+ * belastete Straßen 8 %, schwach belastete bis 10 %, dazwischen linear.
+ */
+export function dtvShare(dtv: number): number {
+  const u = Math.max(0, Math.min(1, (10000 - dtv) / 8000));
+  return 0.08 + 0.02 * u;
+}
+
+/** DTV (Kfz/24 h; Einbahn bzw. Richtungsfahrbahn: nur diese Richtung) → Kfz/h je Richtung zur Spitzenstunde */
+export function peakFromDtv(dtv: number, oneway = false, share = dtvShare(oneway ? dtv * 2 : dtv), split = DTV_SPLIT): number {
+  return Math.max(0, dtv) * share * (oneway ? 1 : split);
+}
+
+// ---- Rand oder Sackgasse ------------------------------------------------------------
+
+/** Warum ein Ende Zufahrt oder Sackgasse ist */
+export type EndWhy = 'user' | 'cut' | 'osm' | 'drawn' | 'heuristic';
+
+export const END_WHY_LABELS: Record<EndWhy, string> = {
+  user: 'von Hand gesetzt',
+  cut: 'am Rand des Ausschnitts abgeschnitten',
+  osm: 'Weg endet auch in OpenStreetMap',
+  drawn: 'selbst gezeichnetes Ende',
+  heuristic: 'geschätzt (älterer Import)',
+};
+
+/** Abstand zum Rand des Netzes, ab dem ein altes Ende als Rand gilt (m) */
+export const EDGE_TOL = 30;
+
+/**
+ * Rolle eines offenen Endes. Reihenfolge: von Hand > Import-Markierung (abgeschnitten / endet in
+ * OSM) > selbst gezeichnet (Zufahrt) > Heuristik für alte Importe ohne Markierung: ohne
+ * OSM-Knoten am Ende (Schnittpunkt), Straßenart ab Sammelstraße oder nahe am Netzrand → Zufahrt.
+ */
+export function endRoleOf(o: { user?: EndRole; cut?: boolean; osmNode?: boolean; fromOsm?: boolean; cls: RoadClass; nearEdge?: boolean }): { role: EndRole; why: EndWhy } {
+  if (o.user) return { role: o.user, why: 'user' };
+  if (o.cut === true) return { role: 'entry', why: 'cut' };
+  if (o.cut === false) return { role: 'dead', why: 'osm' };
+  if (!o.fromOsm) return { role: 'entry', why: 'drawn' };
+  if (!o.osmNode || classRank(o.cls) >= classRank('tertiary') || o.nearEdge) return { role: 'entry', why: 'heuristic' };
+  return { role: 'dead', why: 'heuristic' };
+}
+
+/** Liegt p (m) näher als tol am Rand des Rechtecks [x0, y0, x1, y1]? */
+export function nearBoxEdge(p: [number, number], box: [number, number, number, number], tol = EDGE_TOL): boolean {
+  return Math.min(p[0] - box[0], box[2] - p[0], p[1] - box[1], box[3] - p[1]) <= tol;
+}
+
+// ---- Menge einer Zufahrt ---------------------------------------------------------------
+
+/** Herkunft der Menge: Zählung > eigener Wert > DTV > Sackgasse > pauschal > Straßenart */
+export type DemandSource = 'count' | 'own' | 'dtv' | 'dead' | 'flat' | 'class';
+
+/**
+ * Spitzenstunde einer Zufahrt (Kfz/h, ohne Tagesgang und Gesamtfaktor) ohne Zählung.
+ * `flat` = pauschaler Wert je Fahrstreifen (statt Schätzung), `lanes` = Kfz-Streifen hinein.
+ */
+export function peakOf(o: { own?: number; dtv?: number; oneway?: boolean; role: EndRole; flat?: number; cls: RoadClass; lanes: number }): { peak: number; source: DemandSource } {
+  if (o.own !== undefined) return { peak: o.own, source: 'own' };
+  if (o.dtv) return { peak: peakFromDtv(o.dtv, o.oneway), source: 'dtv' };
+  if (o.role === 'dead') return { peak: o.lanes ? DEAD_END_FLOW[o.cls] : 0, source: 'dead' };
+  if (o.flat !== undefined) return { peak: o.flat * o.lanes, source: 'flat' };
+  return { peak: CLASS_FLOW[o.cls] * o.lanes, source: 'class' };
+}
+
+/** Herkunft als Text für die Oberfläche */
+export function sourceLabel(source: DemandSource, cls: RoadClass, dtv?: number, svz?: string): string {
+  const art = ROAD_CLASS_LABELS[cls];
+  switch (source) {
+    case 'count':
+      return 'Zählung';
+    case 'own':
+      return 'eigene Menge';
+    case 'dtv':
+      return svz ? `gemessen: SVZ 2024, Zählstelle ${svz}` : `gemessen (DTV ${Math.round(dtv ?? 0).toLocaleString('de-DE')})`;
+    case 'dead':
+      return `Sackgasse (${art})`;
+    case 'flat':
+      return 'pauschal je Fahrstreifen';
+    default:
+      return `geschätzt (${art})`;
+  }
 }
 
 /** Einstellungen einer Zufahrt (offenes Netzende) */
@@ -221,7 +428,7 @@ export interface SimSettings {
   profile?: ProfileName;
   /** Gesamtmengen-Faktor */
   demand?: number;
-  /** Kfz/h je Zufahrtsfahrstreifen zur Spitzenstunde */
+  /** pauschal Kfz/h je Zufahrtsfahrstreifen (statt Schätzung nach Straßenart); fehlt = Straßenart */
   flow?: number;
   /** je Zufahrts-ID */
   entries?: Record<string, EntrySetting>;
@@ -232,4 +439,7 @@ export interface SimSettings {
   prefill?: boolean;
 }
 
-export const SIM_DEFAULTS = { start: 6 * 3600, profile: 'werktag' as ProfileName, demand: 1, flow: 250, prefill: true };
+export const SIM_DEFAULTS = { start: 6 * 3600, profile: 'werktag' as ProfileName, demand: 1, prefill: true };
+
+/** Vorschlag für den Regler „pauschal je Fahrstreifen“ */
+export const FLAT_DEFAULT = 250;

@@ -6,13 +6,16 @@
  *
  * Ohne Schemawechsel ergänzt: `filters`, `runs`.
  *
+ * Optional (ohne Schemawechsel, ältere Versionen übergehen sie): Straßenart `cls` und `dtv` am
+ * Straßenzug, `cut` (beim Import abgeschnitten) und `role` (Zufahrt/Sackgasse) am Knoten.
+ *
  * Schema 3: Straßenzüge können Bauwerke tragen (`structures`: Brücke, Tunnel, Überdachung je
  * Lage-Bereich, mit Ebene). Ältere Stände: Schema 2 (ohne Bauwerke, wird unverändert gelesen),
  * Version 1 mit `roads` (Kreuzungen über gleiche Koordinaten, Bauwerke je Stützpunkt) und Version
  * 1 mit `net` (Arme noch `Straßenzug:f|b`). Alle werden beim Laden umgerechnet.
  */
 import type { LngLat, MarkingStyle } from '../model';
-import type { SimSettings } from '../simdemand';
+import { isRoadClass, type SimSettings } from '../simdemand';
 import type { MeasureRun } from '../variants';
 import { checkNet, cleanSpans, emptyNet, fromProject, upgradeArms, type Net } from './net';
 
@@ -85,6 +88,8 @@ export function repairNet(net: Net): number {
     const sorted = c.cross.slice().sort((x, y) => x.at - y.at).filter((e, i, l) => i === 0 || e.at > l[i - 1].at);
     if (sorted.length !== c.cross.length || sorted.some((e, i) => e !== c.cross[i])) (c.cross = sorted), fixed++;
     if (c.cross[0].at !== 0) (c.cross[0] = { ...c.cross[0], at: 0 }), fixed++;
+    if (c.cls !== undefined && !isRoadClass(c.cls)) delete c.cls, fixed++;
+    if (c.dtv !== undefined && !(Number.isFinite(c.dtv) && c.dtv > 0)) delete c.dtv, fixed++;
     if (c.structures !== undefined) {
       const ok = Array.isArray(c.structures) ? c.structures.filter((x) => isObj(x) && Number.isFinite(x.from) && Number.isFinite(x.to) && typeof x.kind === 'string') : [];
       const next = cleanSpans(ok.filter((x) => ['bridge', 'tunnel', 'covered'].includes(x.kind)));
@@ -99,6 +104,10 @@ export function repairNet(net: Net): number {
       if (ok.length) c.filters = ok;
       else delete c.filters;
     }
+  }
+  for (const n of Object.values(net.nodes)) {
+    if (n.cut !== undefined && typeof n.cut !== 'boolean') delete n.cut, fixed++;
+    if (n.role !== undefined && n.role !== 'entry' && n.role !== 'dead') delete n.role, fixed++;
   }
   const used = new Set<string>();
   for (const c of Object.values(net.corridors)) used.add(c.a).add(c.b);

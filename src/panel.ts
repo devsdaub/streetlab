@@ -28,12 +28,15 @@ import {
   type JunctionKind,
   type JunctionSettings,
   type MarkingStyle,
+  type EndRole,
   type Road,
+  type RoadClass,
   type StripType,
   type StructureKind,
 } from './model';
 import { buildNetwork } from './network';
-import { armsAt, corridorLength, detachEnd, endCapOf, filtersIn, liftCrossings, removeCorridor, removeEvent, setCorridorFilter, setCorridorProps, setEventProfile, setNodeCap, setSectionFilter, setStructure, type Net } from './core/net';
+import { armsAt, corridorLength, detachEnd, endCapOf, filtersIn, liftCrossings, removeCorridor, removeEvent, setCorridorFilter, setCorridorProps, setEndRole, setEventProfile, setNodeCap, setSectionFilter, setStructure, type End, type Net } from './core/net';
+import { CLASS_FLOW, DEAD_END_FLOW, END_WHY_LABELS, ROAD_CLASSES, ROAD_CLASS_LABELS, endRoleOf, estimateRoadClass, nearBoxEdge, peakFromDtv } from './simdemand';
 import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { lookControls } from './mapstyle';
@@ -458,6 +461,7 @@ export class Panel {
         ),
       ),
       ...this.capGroup(road),
+      this.trafficGroup(road),
     ];
   }
 
@@ -491,6 +495,69 @@ export class Panel {
       count > 1 ? toggle('Ganze Straße für Kfz sperren', all > 0 && c.cross.every((_, j) => filtersIn(c, j).length > 0), (v) => this.change((net) => setCorridorFilter(net, id, v)), 'filter-road') : null,
       h('div', { class: 'hint muted small' }, all ? `Rad- und Fußverkehr frei. Die Simulation leitet Kfz um${count > 1 ? ` · Poller in ${new Set(c.cross.flatMap((_, j) => (filtersIn(c, j).length ? [j] : []))).size} von ${count} Abschnitten` : ''}.` : 'Modalfilter: Kfz kommen nicht durch, Rad- und Fußverkehr schon.'),
       this.variants ? roadCompareLine(this.variants, id) : null,
+    );
+  }
+
+  /**
+   * Verkehr: Straßenart (Grundlage der geschätzten Nachfrage), DTV falls vorhanden, und je offenem
+   * Ende Zufahrt oder Sackgasse.
+   */
+  private trafficGroup(road: Road) {
+    const id = road.id;
+    const net = this.store.project.net;
+    const c = net.corridors[id];
+    const est = estimateRoadClass(c.cross.map((e) => e.profile), c.speed);
+    const cls = c.cls ?? est;
+    const fmt = (n: number) => Math.round(n).toLocaleString('de-DE');
+    const oneway = new Set(c.cross[0].profile.filter((x) => x.type === 'drive').map((x) => x.dir)).size === 1;
+    const hint = c.dtv
+      ? `DTV ${fmt(c.dtv)} → ${fmt(peakFromDtv(c.dtv, oneway))} Kfz/h je Richtung zur Spitzenstunde (gemessen${c.svz ? `: SVZ 2024, Zählstelle ${c.svz}` : ''})`
+      : `${CLASS_FLOW[cls]} Kfz/h je Fahrstreifen und Richtung zur Spitzenstunde (${c.cls ? 'festgelegt' : 'geschätzt aus dem Querschnitt'})`;
+    // Rand des Netzes für ältere Importe ohne Markierung
+    let box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const n of Object.values(net.nodes)) box = [Math.min(box[0], n.pos[0]), Math.min(box[1], n.pos[1]), Math.max(box[2], n.pos[0]), Math.max(box[3], n.pos[1])];
+    const k = 111320 * Math.cos((((box[1] + box[3]) / 2) * Math.PI) / 180);
+    const local = (q: [number, number]): [number, number] => [(q[0] - box[0]) * k, (q[1] - box[1]) * 111320];
+    const mbox: [number, number, number, number] = [0, 0, ...local([box[2], box[3]])];
+    const fromOsm = !!c.osm?.length;
+    const ends = (['a', 'b'] as End[])
+      .filter((end) => armsAt(net, c[end]).length === 1)
+      .map((end) => {
+        const n = net.nodes[c[end]];
+        const r = endRoleOf({ user: n.role, cut: n.cut, osmNode: !!n.osm, fromOsm, cls, nearEdge: nearBoxEdge(local(n.pos), mbox) });
+        const flow = r.role === 'dead' ? `${DEAD_END_FLOW[cls]} Kfz/h Anliegerverkehr` : 'volle Zufahrt';
+        return field(
+          end === 'a' ? 'Anfang' : 'Ende',
+          h(
+            'div',
+            { class: 'row' },
+            segmented<EndRole>(
+              [
+                { value: 'entry', label: 'Zufahrt', title: 'Offenes Netzende: Verkehr fährt hier ein und aus' },
+                { value: 'dead', label: 'Sackgasse', title: 'Weg endet: nur wenig Anliegerverkehr' },
+              ],
+              r.role,
+              (v) => this.change((net) => setEndRole(net, c[end], v)),
+              `end-role-${end}`,
+            ),
+            n.role ? button('Automatisch', () => this.change((net) => setEndRole(net, c[end], undefined)), { kind: 'ghost', action: `end-auto-${end}` }) : null,
+          ),
+          `${END_WHY_LABELS[r.why]} · ${flow}`,
+        );
+      });
+    return group(
+      'Verkehr',
+      field(
+        'Straßenart',
+        select<RoadClass | ''>(
+          [{ value: '', label: `Automatisch: ${ROAD_CLASS_LABELS[est]}` }, ...ROAD_CLASSES.map((x) => ({ value: x, label: ROAD_CLASS_LABELS[x] }))],
+          c.cls ?? '',
+          (v) => this.change((net) => setCorridorProps(net, id, { cls: v || undefined })),
+          'road-class',
+        ),
+        hint,
+      ),
+      ...ends,
     );
   }
 

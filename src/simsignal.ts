@@ -12,7 +12,7 @@ export type SignalMode = 'zwei' | 'geschuetzt' | 'arme';
 /** Gespeicherte Einstellung je Ampelknoten (alles optional = Vorgabe) */
 export interface SignalPlan {
   mode?: SignalMode;
-  /** Grünzeiten je Phase (s) */
+  /** Grünzeiten je Phase (s); fehlt = automatisch aus der Nachfrage (Webster) */
   greens?: number[];
   /** Versatz (s) gegenüber der Simulationsuhr */
   offset?: number;
@@ -143,6 +143,35 @@ export function buildProgram(moves: Movement[], plan: SignalPlan = {}): Program 
   const cycle = t;
   const offset = (((plan.offset ?? 0) % cycle) + cycle) % cycle;
   return { phases: out, cycle, offset };
+}
+
+/** Mindestgrün (s) und Verlustzeit je Phase (s) für automatische Pläne */
+export const MIN_GREEN = 8;
+const LOST = 4;
+
+/**
+ * Webster: Umlauf C = (1,5 L + 5) / (1 − Y) aus den maßgebenden Belastungsgraden y = q/s je
+ * Phase (60–90 s), Grünzeiten im Verhältnis der y, mindestens Mindestgrün.
+ */
+export function webster(y: number[]): number[] {
+  const n = y.length;
+  if (!n) return [];
+  const sum = y.reduce((a, b) => a + b, 0);
+  const Y = Math.min(0.85, sum);
+  const C = Math.max(60, Math.min(90, (1.5 * n * LOST + 5) / (1 - Y)));
+  const avail = C - n * (AMBER + ALL_RED);
+  return y.map((v) => Math.max(MIN_GREEN, Math.round(avail * (sum > 0 ? v / sum : 1 / n))));
+}
+
+/** Grünzeiten eines Programms ersetzen (Beginn und Umlauf neu), gleiches Objekt */
+export function setGreens(p: Program, greens: number[]) {
+  let t = 0;
+  p.phases.forEach((ph, i) => {
+    ph.green = Math.max(3, Math.min(180, greens[i] ?? ph.green));
+    ph.start = t;
+    t += ph.green + AMBER + ALL_RED;
+  });
+  p.cycle = t;
 }
 
 /** Zustand einer Phase zur Zeit t: 0 = rot, 1 = gelb, 2 = grün */

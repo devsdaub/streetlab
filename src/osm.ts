@@ -4,8 +4,9 @@
  * Reine Umrechnung ohne DOM — der Prüfstand (scripts/osm-test.mjs) nutzt sie direkt.
  */
 import { localProjection, type Vec } from './geometry';
-import { defaultJunction, makeStrip, normStructure, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Structure, type Turn } from './model';
+import { defaultJunction, makeStrip, normStructure, reverseProfile, uid, type ArmRole, type Crossing, type EndMark, type JunctionSettings, type LngLat, type Road, type Strip, type Structure, type Turn } from './model';
 import { mergeDualCarriageways, planDualCarriageways, type DualPiece } from './osmdual';
+import { classFromHighway } from './simdemand';
 
 /** west, süd, ost, nord */
 export type BBox = [number, number, number, number];
@@ -497,7 +498,14 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   }
 
   // ---- Stummel am Rand des Bereichs: unter 20 m zwischen Rand und Knoten zerlegen die Kreuzung ----
-  pieces0 = pieces0.filter((r) => !((isEdge(r.ids[0]) || isEdge(r.ids[r.ids.length - 1])) && lenOf(r.ids) < 20));
+  // innere Enden entfallender Stummel gelten als abgeschnitten
+  const stubCut = new Set<Id>();
+  pieces0 = pieces0.filter((r) => {
+    const [a, b] = [r.ids[0], r.ids[r.ids.length - 1]];
+    if (!((isEdge(a) || isEdge(b)) && lenOf(r.ids) < 20)) return true;
+    for (const id of [a, b]) if (!isEdge(id)) stubCut.add(id);
+    return false;
+  });
 
   // ---- versetzte Kreuzungen: Kreuzungsknoten dichter als 8 m zu einem Knoten zusammenführen ----
   // (in OSM treffen sich Straßen oft an zwei Punkten wenige Meter auseinander — zwei Mini-Kreuzungen
@@ -904,12 +912,17 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     }
   }
 
+  /** Ende: Rand- oder Kachelschnitt = abgeschnitten, OSM-Knoten = Weg endet dort */
+  const markOf = (id: Id): EndMark | undefined =>
+    typeof id === 'number' ? { cut: stubCut.has(id) } : isEdge(id) || isGrid(id) ? { cut: true } : undefined;
   const roads: Road[] = parts.map(({ p, ids, pts }, i) => {
     const t = p.tags;
     const speed = t.maxspeed === 'walk' || t.highway === 'living_street' ? 7 : num(t.maxspeed);
     const [a, b] = [ids[0], ids[ids.length - 1]];
     const osm = { ...(typeof a === 'number' ? { a } : {}), ...(typeof b === 'number' ? { b } : {}), ways: p.ways.slice() };
     const st = structureFromTags(t);
+    const cls = classFromHighway(t.highway);
+    const [ma, mb] = [markOf(a), markOf(b)];
     return {
       id: uid(),
       name: t.name ?? t.ref ?? (t.highway === 'pedestrian' ? 'Fußgängerzone' : 'Straße'),
@@ -920,6 +933,9 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       ...(speed ? { speed } : {}),
       osm,
       ...(st ? { structures: [{ ...st, from: 0, to: pts.length - 1 }] } : {}),
+      ...(cls ? { cls } : {}),
+      ...(t.ref ? { ref: t.ref } : {}),
+      ...(ma || mb ? { ends: { ...(ma ? { a: ma } : {}), ...(mb ? { b: mb } : {}) } } : {}),
     };
   });
 

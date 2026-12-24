@@ -8,7 +8,7 @@
  * abgeleitet.
  */
 import { localProjection, smoothWithIndex, type Vec } from '../geometry';
-import { defaultJunction, normStructure, uid, type EndCap, type JunctionSettings, type LngLat, type Road, type RoadStructure, type Section, type Strip, type Structure } from '../model';
+import { defaultJunction, normStructure, uid, type EndCap, type EndMark, type EndRole, type JunctionSettings, type LngLat, type Road, type RoadClass, type RoadStructure, type Section, type Strip, type Structure } from '../model';
 
 export interface NetNode {
   id: string;
@@ -21,6 +21,10 @@ export interface NetNode {
   osm?: number;
   /** Form des Endes, solange nur ein Straßenzug hier endet */
   cap?: EndCap;
+  /** offenes Ende: true = beim Import abgeschnitten, false = Weg endet auch in OSM */
+  cut?: boolean;
+  /** offenes Ende: von Hand Zufahrt oder Sackgasse */
+  role?: EndRole;
 }
 
 /** Ab Lage `at` (Anteil 0…1 der Länge) gilt `profile` */
@@ -51,6 +55,14 @@ export interface Corridor {
   structures?: Span[];
   /** Kfz-Sperren (Poller), Lagen 0…1 */
   filters?: number[];
+  /** Straßenart (OSM-Klasse); fehlt = aus dem Querschnitt geschätzt */
+  cls?: RoadClass;
+  /** DTV (Kfz/24 h, beide Richtungen; Richtungsfahrbahn: ihre), z. B. aus der Verkehrszählung */
+  dtv?: number;
+  /** Zählstelle, aus der der DTV stammt (SVZ BW) */
+  svz?: string;
+  /** Straßennummer aus OSM (ref) */
+  ref?: string;
 }
 
 /** Bauwerk im Straßenzug zwischen den Lagen from < to (Anteil 0…1 der Länge) */
@@ -496,6 +508,10 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     ...(sections.length ? { sections } : {}),
     ...(c.speed ? { speed: c.speed } : {}),
     ...(structures.length ? { structures } : {}),
+    ...(c.cls ? { cls: c.cls } : {}),
+    ...(c.dtv ? { dtv: c.dtv } : {}),
+    ...(c.svz ? { svz: c.svz } : {}),
+    ...(c.ref ? { ref: c.ref } : {}),
   };
   if (c.filters?.length)
     road.filters = c.filters.map((at) => {
@@ -506,6 +522,8 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
   const caps = { ...(capOf(c, na) !== 'round' ? { a: capOf(c, na) } : {}), ...(capOf(c, nb) !== 'round' ? { b: capOf(c, nb) } : {}) };
   if (caps.a || caps.b) road.caps = caps;
   if (c.osm || na.osm || nb.osm) road.osm = { ...(na.osm ? { a: na.osm } : {}), ...(nb.osm ? { b: nb.osm } : {}), ...(c.osm ? { ways: c.osm } : {}) };
+  const [ea, eb] = [endMark(na), endMark(nb)];
+  if (ea || eb) road.ends = { ...(ea ? { a: ea } : {}), ...(eb ? { b: eb } : {}) };
   return { road, refs: items.map((x) => x.ref), links };
 }
 
@@ -527,6 +545,12 @@ export function setNodeCap(net: Net, nodeId: string, cap: EndCap | undefined) {
   const n = net.nodes[nodeId];
   if (cap) n.cap = cap;
   else delete n.cap;
+}
+
+/** Merkmale eines Knotens als Straßenende */
+function endMark(n: NetNode): EndMark | undefined {
+  if (n.cut === undefined && !n.role) return undefined;
+  return { ...(n.cut !== undefined ? { cut: n.cut } : {}), ...(n.role ? { role: n.role } : {}) };
 }
 
 /** Einstellungen und Zuordnungen eines Knotens im Darstellungsformat (Schlüssel = Knoten-ID) */
@@ -618,7 +642,7 @@ export function fromProject(p: LegacyRoads): Net {
     if (!m) armMap.set(node, (m = new Map()));
     if (!m.has(from)) m.set(from, to);
   };
-  const node = (q: LngLat, k: string, osm?: number) => {
+  const node = (q: LngLat, k: string, osm?: number, mark?: EndMark) => {
     let id = nodeAt.get(k);
     if (!id) {
       id = uid();
@@ -626,7 +650,11 @@ export function fromProject(p: LegacyRoads): Net {
       net.nodes[id] = { id, pos: [q[0], q[1]] };
       if (p.junctions?.[posKey(q)]) net.nodes[id].junction = structuredClone(p.junctions[posKey(q)]);
     }
-    if (osm && !net.nodes[id].osm) net.nodes[id].osm = osm;
+    const n = net.nodes[id];
+    if (osm && !n.osm) n.osm = osm;
+    // abgeschnitten gewinnt (gemeinsamer Punkt zweier Teile)
+    if (mark?.cut !== undefined) n.cut = n.cut || mark.cut;
+    if (mark?.role && !n.role) n.role = mark.role;
     return id;
   };
   for (const r of p.roads) {
@@ -659,11 +687,11 @@ export function fromProject(p: LegacyRoads): Net {
           .filter((x) => x.to > i0 && x.from < i1)
           .map((x) => ({ kind: x.kind, layer: x.layer, from: fractionOfVertex(pts, Math.max(x.from, i0) - i0), to: fractionOfVertex(pts, Math.min(x.to, i1) - i0) })),
       );
-      const a = node(pts[0], keyOf(r, i0), k === 0 ? r.osm?.a : undefined);
-      const b = node(pts[pts.length - 1], keyOf(r, i1), k === cuts.length - 2 ? r.osm?.b : undefined);
+      const a = node(pts[0], keyOf(r, i0), k === 0 ? r.osm?.a : undefined, k === 0 ? r.ends?.a : undefined);
+      const b = node(pts[pts.length - 1], keyOf(r, i1), k === cuts.length - 2 ? r.osm?.b : undefined, k === cuts.length - 2 ? r.ends?.b : undefined);
       mapArm(a, `${r.id}:f`, armKey(id, 'a'));
       mapArm(b, `${r.id}:b`, armKey(id, 'b'));
-      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}), ...(structures ? { structures } : {}) };
+      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}), ...(structures ? { structures } : {}), ...(r.cls ? { cls: r.cls } : {}), ...(r.dtv ? { dtv: r.dtv } : {}), ...(r.svz ? { svz: r.svz } : {}), ...(r.ref ? { ref: r.ref } : {}) };
     }
   }
   for (const n of Object.values(net.nodes)) if (n.junction) remapArms(n.junction, (k) => armMap.get(n.id)?.get(k));
@@ -834,8 +862,8 @@ export function addCorridor(net: Net, start: Anchor, inner: LngLat[], end: Ancho
   return id;
 }
 
-/** Name, Glättung, Höchstgeschwindigkeit */
-export function setCorridorProps(net: Net, cid: string, patch: { name?: string; smooth?: boolean; speed?: number | undefined }) {
+/** Name, Glättung, Höchstgeschwindigkeit, Straßenart, DTV */
+export function setCorridorProps(net: Net, cid: string, patch: { name?: string; smooth?: boolean; speed?: number | undefined; cls?: RoadClass | undefined; dtv?: number | undefined }) {
   const c = net.corridors[cid];
   touchCorridor(net, cid);
   if (patch.name !== undefined) c.name = patch.name;
@@ -844,6 +872,24 @@ export function setCorridorProps(net: Net, cid: string, patch: { name?: string; 
     if (patch.speed) c.speed = patch.speed;
     else delete c.speed;
   }
+  if ('cls' in patch) {
+    if (patch.cls) c.cls = patch.cls;
+    else delete c.cls;
+  }
+  if ('dtv' in patch) {
+    if (patch.dtv && patch.dtv > 0) c.dtv = patch.dtv;
+    else delete c.dtv;
+    delete c.svz;
+  }
+}
+
+/** Offenes Ende als Zufahrt oder Sackgasse festlegen (undefined = automatisch) */
+export function setEndRole(net: Net, nodeId: string, role: EndRole | undefined) {
+  const n = net.nodes[nodeId];
+  if (!n || n.role === role) return;
+  touchNode(net, nodeId);
+  if (role) n.role = role;
+  else delete n.role;
 }
 
 /** Sperrliste sortiert setzen (leer = Feld entfällt) */
@@ -1023,6 +1069,8 @@ export function healNode(net: Net, nodeId: string): boolean {
   const [x, y] = list;
   if (x === y || x.name !== y.name || x.smooth !== y.smooth || x.speed !== y.speed) return false;
   if (x.filters?.length || y.filters?.length) return false;
+  // andere Straßenart: eigener Straßenzug
+  if ((x.cls && y.cls && x.cls !== y.cls) || (x.ref ?? '') !== (y.ref ?? '')) return false;
   if ((x.a === nodeId) === (x.b === nodeId) || (y.a === nodeId) === (y.b === nodeId)) return false;
   const xLast = x.b === nodeId ? x.cross[x.cross.length - 1].profile : x.cross[0].profile;
   const yFirst = y.a === nodeId ? y.cross[0].profile : y.cross[y.cross.length - 1].profile;
@@ -1065,6 +1113,12 @@ export function joinAt(net: Net, nodeId: string, xId: string, yId: string, drop:
   else delete x.structures;
   setFilterList(x, [...(x.filters ?? []).map((f) => f * cut), ...(y.filters ?? []).map((f) => cut + f * (1 - cut))]);
   x.smooth = x.smooth && y.smooth;
+  if (!x.cls && y.cls) x.cls = y.cls;
+  if (!x.dtv && y.dtv) {
+    x.dtv = y.dtv;
+    if (y.svz) x.svz = y.svz;
+  }
+  if (!x.ref && y.ref) x.ref = y.ref;
   x.shape = [...x.shape, net.nodes[nodeId].pos, ...y.shape];
   const far = y.b;
   x.b = far;
@@ -1091,6 +1145,8 @@ function mergeSettings(into: NetNode, from: NetNode) {
   }
   if (from.links) into.links = { ...from.links, ...into.links };
   if (from.osm && !into.osm) into.osm = from.osm;
+  if (from.cut !== undefined && into.cut === undefined) into.cut = from.cut;
+  if (from.role && !into.role) into.role = from.role;
 }
 
 /** Knoten `drop` auf Knoten `keep` legen (Einrasten eines Endes auf einem anderen Knoten) */
@@ -1465,11 +1521,12 @@ export function absorbRoads(net: Net, p: LegacyRoads): string[] {
     const existing = rename.get(n.id);
     if (!existing) continue;
     const e = net.nodes[existing];
-    if ((n.junction && !e.junction) || (n.osm && !e.osm) || n.junction?.roles || n.junction?.armCrossing) {
+    if ((n.junction && !e.junction) || (n.osm && !e.osm) || n.junction?.roles || n.junction?.armCrossing || (n.cut !== undefined && e.cut === undefined)) {
       touchNode(net, existing);
       if (n.junction && !e.junction) e.junction = n.junction;
       else if (n.junction && e.junction) mergeSettings(e, { ...n, links: undefined });
       if (n.osm && !e.osm) e.osm = n.osm;
+      if (n.cut !== undefined && e.cut === undefined) e.cut = n.cut;
     }
   }
   for (const id of used)
