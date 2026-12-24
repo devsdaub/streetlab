@@ -8,6 +8,7 @@ import { SectionBrush } from './brush';
 import { RoundaboutTool } from './roundabout';
 import { Panel } from './panel';
 import { SimView } from './simview';
+import { entryEditor } from './simpanel';
 import { Toolbar } from './toolbar';
 import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './render';
 import type { Feature } from 'geojson';
@@ -72,6 +73,8 @@ map.on('load', () => {
   panel.sim = toolbar.sim = simView;
   simView.onChange = () => panel.render();
   simView.onStats = (s) => panel.showStats(s);
+  simView.dock = mapEditor;
+  simView.entryEditor = (e) => entryEditor(simView, e);
   if (import.meta.env.DEV) (window as any).__streetlab.sim = simView;
   panel.render(); // zeigt Simulationsbereich und Start-Knopf
 

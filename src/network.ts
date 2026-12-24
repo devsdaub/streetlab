@@ -158,10 +158,12 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
 
   // ---- Verbindungen aus dem Kreuzungseditor ----
   /** Arm-ID `Straßenzug:a|b`: a = Straßenzug beginnt am Knoten */
+  const segIndex = new Map<string, (typeof segments)[number]>();
+  for (const s of [...segments].reverse()) segIndex.set(`${s.road.id}|a|${s.start}`, s).set(`${s.road.id}|b|${s.end}`, s);
   const segAt = (key: string, armId: string) => {
     const i = armId.lastIndexOf(':');
     const [roadId, side] = [armId.slice(0, i), armId.slice(i + 1)];
-    return segments.find((s) => s.road.id === roadId && (side === 'a' ? s.start === key : s.end === key));
+    return segIndex.get(`${roadId}|${side === 'a' ? 'a' : 'b'}|${key}`);
   };
   const handled = new Set<string>();
   for (const [key, info] of junctionInfo) {
@@ -186,9 +188,14 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   }
 
   // ---- übrige Knoten: alle Weiterfahrten ohne Wenden, Spuren gleicher Art nach Lage zuordnen ----
+  const insOf = new Map<string, EdgeDef[]>(), outsOf = new Map<string, EdgeDef[]>();
+  for (const e of edges) {
+    (insOf.get(e.to) ?? insOf.set(e.to, []).get(e.to)!).push(e);
+    (outsOf.get(e.from) ?? outsOf.set(e.from, []).get(e.from)!).push(e);
+  }
   for (const n of nodes.values()) {
     if (n.kind === 'end' || handled.has(n.key)) continue;
-    const ins = edges.filter((e) => e.to === n.id), outs = edges.filter((e) => e.from === n.id);
+    const ins = insOf.get(n.id) ?? [], outs = outsOf.get(n.id) ?? [];
     for (const ei of ins) {
       for (const eo of outs) {
         if (eo.segId === ei.segId) continue; // kein Wenden
@@ -231,13 +238,16 @@ function rerootShortExits(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: 
   };
   for (let round = 0; round < 3; round++) {
     let changed = false;
+    // automatische Übergänge je Spur (werden hier nicht verändert)
+    const autoFrom = new Map<string, ConnDef>();
+    for (const f of conns) if (!f.explicit && !autoFrom.has(`${f.from}|${f.fromLane}`)) autoFrom.set(`${f.from}|${f.fromLane}`, f);
     for (const c of conns) {
       if (!c.explicit || !c.pts) continue;
       const e = edgeById.get(c.to);
       const lane = e?.lanes.find((l) => l.index === c.toLane);
       if (!e || !lane || lane.shape.length < 2 || nodeById.get(e.to)?.kind !== 'pass') continue;
       if (beyond(lane.shape, c.pts[c.pts.length - 1]) < 0.5) continue;
-      const next = conns.find((f) => !f.explicit && f.from === c.to && f.fromLane === c.toLane);
+      const next = autoFrom.get(`${c.to}|${c.toLane}`);
       if (!next) continue;
       c.to = next.to;
       c.toLane = next.toLane;
@@ -264,6 +274,8 @@ function rerootShortArms(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: C
   };
   for (let round = 0; round < 3; round++) {
     let changed = false;
+    const autoTo = new Map<string, ConnDef[]>();
+    for (const f of conns) if (!f.explicit) (autoTo.get(`${f.to}|${f.toLane}`) ?? autoTo.set(`${f.to}|${f.toLane}`, []).get(`${f.to}|${f.toLane}`)!).push(f);
     for (const c of conns.slice()) {
       if (!c.explicit || !c.pts) continue;
       const lane = laneOf(c.from, c.fromLane);
@@ -272,19 +284,22 @@ function rerootShortArms(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: C
       const earliest = c.stop ?? c.pts[0];
       if (before(lane.shape, earliest) < 0.5) continue;
       // Zubringer über den Übergang auf diese Spur
-      const feeders = conns.filter((f) => !f.explicit && f.to === c.from && f.toLane === c.fromLane);
+      const feeders = autoTo.get(`${c.from}|${c.fromLane}`) ?? [];
       if (!feeders.length) continue;
       conns.splice(conns.indexOf(c), 1);
       for (const f of feeders) conns.push({ ...c, from: f.from, fromLane: f.fromLane });
       changed = true;
     }
     // Spuren, die keine Weiterfahrt mehr haben (alles umgeleitet), bekommen keinen Zufluss mehr
+    const outCount = new Map<string, number>();
+    for (const c of conns) outCount.set(`${c.from}|${c.fromLane}`, (outCount.get(`${c.from}|${c.fromLane}`) ?? 0) + 1);
     for (const f of conns.slice()) {
       if (f.explicit) continue;
-      const hasOut = conns.some((c) => c.from === f.to && c.fromLane === f.toLane);
+      const hasOut = (outCount.get(`${f.to}|${f.toLane}`) ?? 0) > 0;
       const endsAtJunction = nodeById.get(edgeById.get(f.to)?.to ?? '')?.kind === 'junction';
       if (!hasOut && endsAtJunction) {
         conns.splice(conns.indexOf(f), 1);
+        outCount.set(`${f.from}|${f.fromLane}`, (outCount.get(`${f.from}|${f.fromLane}`) ?? 1) - 1);
         changed = true;
       }
     }

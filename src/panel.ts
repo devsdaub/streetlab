@@ -32,6 +32,7 @@ import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { presetPicker } from './presets';
 import type { SimStats } from './sim';
+import { showSimStats, signalGroup, simPanel } from './simpanel';
 import type { SimView } from './simview';
 import { downloadSumo, sumoFiles } from './sumo';
 import type { Built } from './render';
@@ -220,58 +221,12 @@ export class Panel {
   }
 
   private simGroup() {
-    const sim = this.sim;
-    if (!sim) return null;
-    const stats = h('div', { class: 'sim-stats', id: 'sim-stats' }, sim.sim ? '' : 'Noch nicht gestartet.');
-    return foldGroup(
-      'sim',
-      'Simulation',
-      true,
-      h(
-        'div',
-        { class: 'row' },
-        button(sim.running ? 'Pause' : sim.sim ? 'Weiter' : 'Starten', () => (sim.running ? sim.pause() : sim.start()), {
-          icon: sim.running ? 'pause' : 'play',
-          kind: sim.running ? undefined : 'primary',
-          action: 'sim-toggle',
-        }),
-        button('Beenden', () => sim.stop(), { icon: 'stop', kind: 'ghost', disabled: !sim.sim, action: 'sim-stop' }),
-      ),
-      field(
-        'Zeitraffer',
-        segmented(
-          [1, 4, 10, 30].map((v) => ({ value: v, label: `${v}×` })),
-          sim.speed,
-          (v) => {
-            sim.speed = v;
-            this.render();
-          },
-          'sim-speed',
-        ),
-      ),
-      field(
-        'Verkehrsmenge',
-        slider(sim.flow, 100, 1500, 50, (v) => sim.setFlow(v), (v) => `${v} Kfz/h`),
-      ),
-      stats,
-      h('p', { class: 'muted small' }, 'Fahrzeuge starten an offenen Straßenenden, folgen den Spurverbindungen und beachten Ampeln, Vorfahrt und freie Plätze hinter der Kreuzung.'),
-    );
+    return this.sim ? simPanel(this.sim, this.store, this.getBuilt) : null;
   }
 
   /** Kennzahlen aktualisieren, ohne die Seitenleiste neu aufzubauen */
-  showStats(s: SimStats) {
-    const el = this.root.querySelector('#sim-stats');
-    if (!el) return;
-    const mm = Math.floor(s.time / 60), ss = Math.floor(s.time % 60);
-    el.replaceChildren(
-      ...[
-        ['Simulierte Zeit', `${mm}:${String(ss).padStart(2, '0')}`],
-        ['Fahrzeuge im Netz', String(s.vehicles)],
-        ['⌀ Geschwindigkeit', `${(s.meanSpeed * 3.6).toFixed(0)} km/h`],
-        ['Angekommen', String(s.arrived)],
-        ['⌀ Reisezeit', s.arrived ? `${s.meanTravel.toFixed(0)} s` : '–'],
-      ].map(([k, v]) => h('div', {}, h('span', { class: 'muted' }, k), h('b', {}, v))),
-    );
+  showStats(_s: SimStats) {
+    if (this.sim) showSimStats(this.sim);
   }
 
   private exportGroup() {
@@ -534,6 +489,7 @@ export class Panel {
               'control',
             ),
           ),
+      !rb && control === 'signals' && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, info?.key ?? key) : null,
       group(
         'Zufahrten',
         field('Querung (alle)', select(crossingOptions, st.crossing, (v) => set({ crossing: v }), 'crossing')),

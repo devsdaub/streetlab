@@ -122,6 +122,8 @@ export interface Project {
   junctions?: Record<string, JunctionSettings>;
   /** Straßennetz mit Knoten-IDs — die Wahrheit */
   net?: import('./core/net').Net;
+  /** Verkehrssimulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
+  sim?: import('./simdemand').SimSettings;
 }
 
 export type MarkingStyle = 'de' | 'us';

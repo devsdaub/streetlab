@@ -245,8 +245,8 @@ export class Store {
   }
 
   private setDoc(doc: ProjectDoc) {
-    const { net, name, view, basemap, markingStyle, traffic } = doc;
-    this.project = { name, net, roads: [], junctions: {}, stripLinks: {}, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}), ...(markingStyle ? { markingStyle } : {}), ...(traffic ? { traffic } : {}) };
+    const { net, name, view, basemap, markingStyle, traffic, sim } = doc;
+    this.project = { name, net, roads: [], junctions: {}, stripLinks: {}, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}), ...(markingStyle ? { markingStyle } : {}), ...(traffic ? { traffic } : {}), ...(sim ? { sim } : {}) };
     this.rebuildAll();
   }
 
@@ -463,8 +463,11 @@ export class Store {
   private apply(entry: UndoEntry): UndoEntry {
     if (entry.full) {
       const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) };
-      const { view, basemap } = this.project;
-      this.setDoc({ ...migrate(entry.full).doc, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}) });
+      // Ansicht und Simulationseinstellungen bleiben (kein Teil von Rückgängig)
+      const { view, basemap, sim } = this.project;
+      const doc = migrate(entry.full).doc;
+      delete doc.sim;
+      this.setDoc({ ...doc, ...(view ? { view } : {}), ...(basemap ? { basemap } : {}), ...(sim ? { sim } : {}) });
       return back;
     }
     const net = this.project.net;

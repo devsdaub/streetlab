@@ -2,12 +2,13 @@
  * Dateiformat eines Projekts und Migrationskette. Gespeichert wird nur das Netz und die
  * Projekteinstellungen — abgeleitete Straßen nie.
  *
- *   { format: 'streetlab', schema: 2, name, view, basemap, markingStyle, traffic, net }
+ *   { format: 'streetlab', schema: 2, name, view, basemap, markingStyle, traffic, sim, net }
  *
  * Ältere Stände: Version 1 mit `roads` (Kreuzungen über gleiche Koordinaten) und Version 1 mit
  * `net` (Arme noch `Straßenzug:f|b`). Beide werden beim Laden umgerechnet.
  */
 import type { LngLat, MarkingStyle } from '../model';
+import type { SimSettings } from '../simdemand';
 import { checkNet, emptyNet, fromProject, upgradeArms, type Net } from './net';
 
 export const SCHEMA = 2;
@@ -20,6 +21,8 @@ export interface ProjectDoc {
   basemap?: string;
   markingStyle?: MarkingStyle;
   traffic?: boolean;
+  /** Simulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
+  sim?: SimSettings;
   net: Net;
 }
 
@@ -35,7 +38,7 @@ export const emptyDoc = (name = 'Mein Stadtteil'): ProjectDoc => ({ format: 'str
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** Nur die gespeicherten Felder, in fester Reihenfolge */
-export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: string; markingStyle?: MarkingStyle; traffic?: boolean; net: Net }): ProjectDoc {
+export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: string; markingStyle?: MarkingStyle; traffic?: boolean; sim?: SimSettings; net: Net }): ProjectDoc {
   return {
     format: 'streetlab',
     schema: SCHEMA,
@@ -44,6 +47,7 @@ export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: st
     ...(p.basemap ? { basemap: p.basemap } : {}),
     ...(p.markingStyle ? { markingStyle: p.markingStyle } : {}),
     ...(p.traffic ? { traffic: p.traffic } : {}),
+    ...(p.sim ? { sim: p.sim } : {}),
     net: p.net,
   };
 }
@@ -119,7 +123,7 @@ export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings
       net = fromProject({ roads: data.roads ?? [], junctions: data.junctions, stripLinks: data.stripLinks });
       from = 'v1 mit Straßen';
     }
-    doc = toDoc({ name: typeof data.name === 'string' ? data.name : 'Projekt', view: data.view, basemap: data.basemap, markingStyle: data.markingStyle, traffic: data.traffic, net });
+    doc = toDoc({ name: typeof data.name === 'string' ? data.name : 'Projekt', view: data.view, basemap: data.basemap, markingStyle: data.markingStyle, traffic: data.traffic, sim: isObj(data.sim) ? (data.sim as SimSettings) : undefined, net });
   } else throw new FormatError('Keine Streetlab-Datei');
   if (typeof doc.name !== 'string') doc.name = 'Projekt';
   const fixed = repairNet(doc.net);

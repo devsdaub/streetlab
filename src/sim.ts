@@ -1,10 +1,15 @@
 /**
  * Verkehrssimulation (mikroskopisch): Fahrzeuge folgen Spuren und Spurverbindungen,
- * Fahrverhalten nach dem Intelligent Driver Model (IDM). Knoten regeln Ampeln
- * (zwei Phasen), Vorfahrt, Stopp und gegenseitigen Ausschluss in der Kreuzung.
+ * Fahrverhalten nach dem Intelligent Driver Model (IDM), Spurwechsel nach MOBIL. Jede Fahrt hat
+ * Quelle und Ziel und folgt dem schnellsten Weg (Reisezeit, laufend gemessen). Knoten regeln
+ * Signalprogramme, Vorfahrt, Stopp und gegenseitigen Ausschluss in der Kreuzung. Die Nachfrage
+ * folgt einer Tagesganglinie, je Zufahrt einstellbar oder aus Zählwerten.
  */
 import type { Vec } from './geometry';
 import type { EdgeDef, LaneClass, LaneDef, Network, NodeDef } from './network';
+import { RouteGraph, pathTo } from './simroute';
+import { entryId, fillCounts, hourly, type EntrySetting } from './simdemand';
+import { buildProgram, connNode, heading, movements, phaseState, phasesOf, turnOf, type Program, type SignalPlan, type Turn } from './simsignal';
 
 export type VehicleKind = 'car' | 'van' | 'truck' | 'bus' | 'bike' | 'tram';
 
@@ -15,14 +20,47 @@ interface Track {
   cum: number[];
   length: number;
   /** Spur: nach dieser Bogenlänge geht es in die Verbindung (je Verbindung verschieden) */
-  lane?: { edge: EdgeDef; lane: LaneDef; outs: Exit[]; conns?: Track[] };
+  lane?: LaneInfo;
   /** Verbindung durch einen Knoten */
-  conn?: { node: NodeDef; from: EdgeDef; to: Track; entryS: number; turn: 'left' | 'straight' | 'right'; ringIn?: number };
+  conn?: ConnInfo;
   vehicles: Vehicle[];
   /** Verbindungen, die auf diese Spur führen (> 1 = Einfädelpunkt) */
   feeders?: Track[];
   /** Konfliktpunkte mit kreuzenden Fahrwegen im selben Knoten (Bogenlänge hier / dort) */
   conflicts?: { other: Track; mine: number; theirs: number }[];
+  /** Fahrwege von derselben Spur: bis zur Trennung (Bogenlänge) gemeinsam befahren */
+  siblings?: { other: Track; split: number }[];
+  /** zuletzt sortiert in Schritt */
+  stamp: number;
+  /** Fahrzeuge, die gerade von dieser Spur weggewechselt sind und noch hineinragen */
+  ghosts?: Vehicle[];
+}
+
+interface LaneInfo {
+  edge: EdgeDef;
+  lane: LaneDef;
+  outs: Exit[];
+  conns?: Track[];
+  /** Index der Kante */
+  ei: number;
+  /** Ausfahrten je Zielkante */
+  byNext: Map<number, Exit[]>;
+  /** Nachbarspuren gleicher Art (links = höherer Index) */
+  left?: Track;
+  right?: Track;
+  bus: boolean;
+}
+
+interface ConnInfo {
+  node: NodeDef;
+  from: EdgeDef;
+  to: Track;
+  entryS: number;
+  turn: Turn;
+  ringIn?: number;
+  /** Signalprogramm des Knotens und Phasen mit Grün für diese Fahrbeziehung */
+  prog?: Program;
+  phases?: number[];
 }
 
 interface Exit {
@@ -31,6 +69,8 @@ interface Exit {
   at: number;
   /** Bogenlänge der Haltlinie (vor der Querung, ≤ at) */
   stop: number;
+  /** Index der Zielkante */
+  to: number;
 }
 
 export interface Vehicle {
@@ -57,14 +97,119 @@ export interface Vehicle {
   cleared: Exit | null;
   /** schon gewählte Ausfahrt der nächsten Spur (hinter einem Übergang mit vorgezogener Haltlinie) */
   nextExit: Exit | null;
+  /** Weg als Kantenfolge, Lage darin */
+  route: Int32Array | null;
+  ri: number;
+  /** Zielkante und Ankunftsstelle darauf (-1 = Spurende) */
+  dest: number;
+  destS: number;
+  /** Platz in track.vehicles und sim.vehicles */
+  i: number;
+  k: number;
+  /** seitlicher Versatz beim Spurwechsel (m, links positiv) */
+  lat: number;
+  /** Spur, von der gewechselt wurde, solange das Fahrzeug noch hineinragt */
+  lcFrom: Track | null;
+  /** nächste Prüfung auf Spurwechsel / Neuplanung */
+  lcAt: number;
+  replanAt: number;
+  /** Wunschgeschwindigkeit relativ zur zulässigen */
+  vf: number;
+  /** Einfahrt in die aktuelle Kante */
+  edgeT: number;
+  /** freie Fahrzeit der Route bei der Abfahrt (für die Verlustzeit) */
+  free: number;
+  acc: number;
+  color: number;
+  /** Länge des mitgeschriebenen Wegs (m) */
+  tl: number;
+  /** Lage bei der letzten Aufzeichnung des Wegs */
+  rt: Track | null;
+  rs: number;
+  /** Lage bei der letzten Anzeige, daraus Mitte und Richtung */
+  pt: Track | null;
+  ps: number;
+  cx: number;
+  cy: number;
+  hx: number;
+  hy: number;
 }
 
 export interface SimStats {
   time: number;
+  /** Uhrzeit (s seit Mitternacht) */
+  clock: number;
   vehicles: number;
   arrived: number;
   meanSpeed: number;
   meanTravel: number;
+  /** mittlere Verlustzeit je Fahrt (s, letzte 15 min) */
+  meanDelay: number;
+  /** angekommene Fahrzeuge je Stunde (letzte 15 min hochgerechnet) */
+  throughput: number;
+  /** Fahrzeuge, die an Zufahrten auf Einlass warten */
+  backlog: number;
+  /** aktuelle Nachfrage aller Zufahrten (Kfz/h) */
+  demand: number;
+  /** längster Rückstau (m) */
+  maxQueue: number;
+}
+
+/** Kennzahlen je Kante: Verkehrslage (0 = Stillstand … 1 = frei), Rückstau (m), Fahrzeuge */
+export interface EdgeMetrics {
+  level: Float32Array;
+  queue: Float32Array;
+  count: Uint16Array;
+}
+
+export interface SimConfig {
+  seed: number;
+  /** Uhrzeit beim Start (s seit Mitternacht) */
+  startClock: number;
+  /** Tagesganglinie: 24 Anteile an der Spitzenstunde, null = konstant */
+  profile: readonly number[] | null;
+  /** Gesamtmengen-Faktor */
+  demand: number;
+  /** Kfz/h je Zufahrtsfahrstreifen zur Spitzenstunde (Vorgabe) */
+  flow: number;
+  /** je Zufahrts-ID (siehe entryId) */
+  entries: Record<string, EntrySetting>;
+  /** Gebiete mit Quell- und Zielverkehr; Mittelpunkt in lokalen Metern */
+  areas: { id: string; name?: string; center: Vec; radius: number; trips: number }[];
+  /** Signalprogramme je Knotenschlüssel */
+  signals: Record<string, SignalPlan>;
+  /** Wege planen (sonst Zufall an jeder Kreuzung) */
+  routing: boolean;
+  laneChange: boolean;
+}
+
+export const DEFAULT_CONFIG: SimConfig = {
+  seed: 7,
+  startClock: 8 * 3600,
+  profile: null,
+  demand: 1,
+  flow: 400,
+  entries: {},
+  areas: [],
+  signals: {},
+  routing: true,
+  laneChange: true,
+};
+
+/** Zufahrt am Netzrand */
+export interface EntryInfo {
+  id: string;
+  key: string;
+  pos: Vec;
+  /** Fahrstreifen für Kfz hinein / hinaus */
+  inLanes: number;
+  outLanes: number;
+  roadId: string;
+  /** Nachfrage jetzt (Kfz/h), eingefahren, wartend */
+  demand: number;
+  entered: number;
+  backlog: number;
+  counted: boolean;
 }
 
 const B = 2.5;
@@ -73,7 +218,18 @@ const LOOK = 80;
 function track(id: string, pts: Vec[]): Track {
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  return { id, pts, cum, length: cum[cum.length - 1], vehicles: [] };
+  return { id, pts, cum, length: cum[cum.length - 1], vehicles: [], stamp: -1 };
+}
+
+/** Abschnitt der Polylinie, in dem Bogenlänge x liegt (binäre Suche) */
+function segAt(cum: number[], x: number): number {
+  let lo = 1, hi = cum.length - 1;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (cum[m] < x) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
 }
 
 /** Punkt und Richtung bei Bogenlänge s */
@@ -81,15 +237,13 @@ export function pose(t: { pts: Vec[]; cum: number[]; length: number }, s: number
   // entartete Strecke (ein Punkt): fester Ort, Richtung beliebig
   if (t.pts.length < 2) return { p: t.pts[0] ?? [0, 0], h: [1, 0] };
   const x = Math.max(0, Math.min(t.length, s));
-  let i = 1;
-  while (i < t.cum.length - 1 && t.cum[i] < x) i++;
+  const i = segAt(t.cum, x);
   const a = t.pts[i - 1], b = t.pts[i];
   const l = t.cum[i] - t.cum[i - 1] || 1;
   const u = (x - t.cum[i - 1]) / l;
   return { p: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], h: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] };
 }
 
-/** Bogenlänge des Punkts auf einer Polylinie, der q am nächsten liegt */
 /** wie project, aber vor dem Anfang liegende Punkte ergeben negative Werte */
 function projectExt(t: Track, q: Vec): number {
   const s = project(t, q);
@@ -99,6 +253,7 @@ function projectExt(t: Track, q: Vec): number {
   return Math.min(0, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / l);
 }
 
+/** Bogenlänge des Punkts auf einer Polylinie, der q am nächsten liegt */
 function project(t: Track, q: Vec): number {
   let best = 0, bd = Infinity;
   for (let i = 1; i < t.pts.length; i++) {
@@ -112,16 +267,14 @@ function project(t: Track, q: Vec): number {
   return best;
 }
 
-const heading = (pts: Vec[], atEnd: boolean): number => {
-  const [a, b] = atEnd ? [pts[pts.length - 2], pts[pts.length - 1]] : [pts[0], pts[1]];
-  return Math.atan2(b[1] - a[1], b[0] - a[0]);
-};
-const turnOf = (h0: number, h1: number): 'left' | 'straight' | 'right' => {
-  let d = h1 - h0;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d < -Math.PI) d += 2 * Math.PI;
-  return Math.abs(d) < Math.PI / 5 ? 'straight' : d > 0 ? 'left' : 'right';
-};
+/** Lage s von Spur a auf die parallele Spur b übertragen */
+function mapS(a: Track, b: Track, s: number): number {
+  if (a.pts.length !== b.pts.length) return (s * b.length) / Math.max(a.length, 0.1);
+  const i = segAt(a.cum, Math.max(0, Math.min(a.length, s)));
+  const la = a.cum[i] - a.cum[i - 1] || 1;
+  const u = (s - a.cum[i - 1]) / la;
+  return b.cum[i - 1] + u * (b.cum[i] - b.cum[i - 1]);
+}
 
 const PARAMS: Record<VehicleKind, { len: number; a: number; T: number; s0: number; vmax: number }> = {
   car: { len: 4.5, a: 1.6, T: 1.2, s0: 2, vmax: 99 },
@@ -132,160 +285,541 @@ const PARAMS: Record<VehicleKind, { len: number; a: number; T: number; s0: numbe
   tram: { len: 30, a: 1.0, T: 2.0, s0: 3, vmax: 14 },
 };
 
+/** IDM-Beschleunigung für Lücke und Geschwindigkeitsdifferenz */
+function idm(v: Vehicle, gap: number, dv: number): number {
+  const sStar = v.s0 + Math.max(0, v.v * v.T + (v.v * dv) / (2 * Math.sqrt(v.a * B)));
+  const free = 1 - Math.pow(v.v / Math.max(v.v0, 0.1), 4);
+  const inter = Number.isFinite(gap) ? Math.pow(sStar / Math.max(gap, 0.1), 2) : 0;
+  return Math.max(-9, v.a * (free - inter));
+}
+
+/** Zuschlag je Abbiegen (s) — gerade Wege bevorzugt */
+const TURN_COST: Record<Turn, number> = { straight: 0, right: 3, left: 6 };
+
+interface Source {
+  id: string;
+  node: NodeDef;
+  /** Kfz-Spuren hinaus ins Netz (ohne Busspuren) */
+  lanes: Track[];
+  /** Busspuren, Radspuren, Gleise mit eigener Taktung */
+  extra: { lane: Track; cls: LaneClass; bus: boolean; acc: number; need: number }[];
+  /** Fahrstreifen hinein (für Zielgewicht) */
+  outLanes: number;
+  acc: number;
+  need: number;
+  backlog: number;
+  entered: number;
+  counts: number[] | null;
+  rate: number;
+}
+
+interface Sink {
+  edge: number;
+  weight: number;
+  /** Ankunftsstelle (Gebiet) oder -1 = Ende */
+  s: number;
+  source?: string;
+}
+
 export class Simulation {
   time = 0;
   vehicles: Vehicle[] = [];
-  /** Fahrzeuge je Stunde und Zufahrtsspur (Kfz); Rad und Bahn anteilig */
-  flow = 400;
+  cfg: SimConfig;
   private tracks: Track[] = [];
-  private spawns: { lane: Track; cls: LaneClass; bus: boolean; next: number }[] = [];
-  private signals = new Map<string, { groups: Map<string, 0 | 1>; offset: number }>();
+  private laneTracks: Track[] = [];
+  private sources: Source[] = [];
+  /** Gebiete: Kanten darin, aktueller Zähler */
+  private areas: { id: string; edges: number[]; trips: number; acc: number; need: number; sinks: Sink[] }[] = [];
   private nextId = 1;
   private arrived = 0;
   private travel = 0;
-  private rnd = mulberry(7);
+  private rnd: () => number;
+  private stepNo = 0;
   /** Fahrzeuge auf der Kreisfahrbahn je Knoten, mit Winkel (je Schritt neu) */
   private onRing = new Map<string, { v: Vehicle; a: number }[]>();
   private connsByNode = new Map<string, Track[]>();
   /** Vorrang nach langer Wartezeit: Einfädelpunkt (m:Spur) bzw. Knoten (n:Knoten) */
   private holds = new Map<string, { by: string; until: number; since: number }>();
-  /** letzte Bewegung eines Fahrzeugs im Knoten (Erkennung gegenseitiger Blockaden) */
-  private nodeMoved = new Map<string, number>();
+  private programs = new Map<string, Program>();
+  /** je Klasse: Kantengraph, Ziele */
+  private graphs = new Map<LaneClass, RouteGraph>();
+  private sinks = new Map<LaneClass, Sink[]>();
+  private treeCache = new Map<string, { dist: Float64Array; prev: Int32Array; at: number }>();
+  /** Kanten: freie und geschätzte Fahrzeit (s), Messungen */
+  private freeTT: Float64Array;
+  private cost: Float64Array;
+  private ttSum: Float64Array;
+  private ttN: Float64Array;
+  private edgeLanes: Track[][];
+  private edgeSpeed: Float64Array;
+  metrics: EdgeMetrics;
+  /** Verlauf: je simulierte Minute Uhrzeit, Fahrzeuge, ⌀ km/h, Durchsatz, Verlustzeit */
+  series: { clock: number; vehicles: number; speed: number; throughput: number; delay: number }[] = [];
+  private recent: { t: number; delay: number }[] = [];
+  private recentHead = 0;
+  private accBuf = new Float64Array(256);
+  /** Zähler für Auswertung und Tests */
+  counters = { laneChanges: 0, replans: 0, detours: 0, wrongLane: 0, atDest: 0, offDest: 0 };
+  private lastMetrics = -1;
+  private lastSeries = 0;
 
-  constructor(public net: Network) {
+  constructor(
+    public net: Network,
+    cfg: Partial<SimConfig> = {},
+  ) {
+    this.cfg = { ...DEFAULT_CONFIG, ...cfg };
+    this.rnd = mulberry(this.cfg.seed);
+    const E = net.edges.length;
+    this.freeTT = new Float64Array(E);
+    this.cost = new Float64Array(E);
+    this.ttSum = new Float64Array(E);
+    this.ttN = new Float64Array(E);
+    this.edgeSpeed = new Float64Array(E);
+    this.edgeLanes = Array.from({ length: E }, () => []);
+    this.metrics = { level: new Float32Array(E).fill(1), queue: new Float32Array(E), count: new Uint16Array(E) };
     this.build();
+  }
+
+  /** Vorgabe-Menge je Zufahrtsfahrstreifen (Kfz/h zur Spitzenstunde) — für ältere Aufrufer */
+  get flow() {
+    return this.cfg.flow;
+  }
+  set flow(v: number) {
+    this.cfg.flow = v;
+  }
+
+  get clock() {
+    return this.cfg.startClock + this.time;
+  }
+
+  /** Einstellungen ändern, ohne die Fahrzeuge zu verlieren */
+  configure(cfg: Partial<SimConfig>) {
+    const signals = cfg.signals && cfg.signals !== this.cfg.signals;
+    const areas = cfg.areas && cfg.areas !== this.cfg.areas;
+    Object.assign(this.cfg, cfg);
+    if (signals) (this.buildSignals(), (this.heads = null));
+    if (areas) this.buildAreas();
+    for (const s of this.sources) s.counts = this.countsOf(s.id);
   }
 
   // ---- Aufbau ----------------------------------------------------------------
 
   private build() {
     const laneTrack = new Map<string, Track>();
-    for (const e of this.net.edges) {
+    this.net.edges.forEach((e, ei) => {
+      this.edgeSpeed[ei] = e.speed;
       for (const l of e.lanes) {
         // Gehwege nicht; entartete Stücke ohne Länge (z. B. zwei Knoten übereinander) überspringen
         if (l.cls === 'ped' || l.shape.length < 2 || l.length < 0.2) continue;
         const t = track(`${e.id}_${l.index}`, l.shape);
-        t.lane = { edge: e, lane: l, outs: [] };
+        t.lane = { edge: e, lane: l, outs: [], ei, byNext: new Map(), bus: l.type === 'bus' };
         laneTrack.set(t.id, t);
         this.tracks.push(t);
+        this.laneTracks.push(t);
+        this.edgeLanes[ei].push(t);
+      }
+      const len = e.lanes.find((l) => l.cls !== 'ped')?.length ?? 0;
+      this.freeTT[ei] = Math.max(0.5, len / Math.max(e.speed, 1));
+    });
+    // Nachbarspuren gleicher Art: Spuren sind von rechts (0) nach links nummeriert
+    for (const lanes of this.edgeLanes) {
+      const byCls = new Map<LaneClass, Track[]>();
+      for (const t of lanes) {
+        const c = t.lane!.lane.cls;
+        byCls.set(c, [...(byCls.get(c) ?? []), t]);
+      }
+      for (const list of byCls.values()) {
+        list.sort((a, b) => a.lane!.lane.index - b.lane!.lane.index);
+        for (let i = 0; i < list.length; i++) {
+          if (i > 0 && list[i].lane!.lane.index - list[i - 1].lane!.lane.index === 1) list[i].lane!.right = list[i - 1];
+          if (i < list.length - 1 && list[i + 1].lane!.lane.index - list[i].lane!.lane.index === 1) list[i].lane!.left = list[i + 1];
+        }
       }
     }
     const nodeById = new Map([...this.net.nodes.values()].map((n) => [n.id, n]));
     const edgeById = new Map(this.net.edges.map((e) => [e.id, e]));
     for (const c of this.net.conns) {
       const from = laneTrack.get(`${c.from}_${c.fromLane}`), to = laneTrack.get(`${c.to}_${c.toLane}`);
-      const eFrom = edgeById.get(c.from);
-      if (!from || !to || !eFrom || !c.pts || c.pts.length < 2) continue;
+      const eFrom = edgeById.get(c.from), eTo = edgeById.get(c.to);
+      if (!from || !to || !eFrom || !eTo || !c.pts || c.pts.length < 2) continue;
       const at = c.explicit ? projectExt(from, c.pts[0]) : from.length;
       const entryS = c.explicit ? project(to, c.pts[c.pts.length - 1]) : 0;
-      // Verbindungsweg: vom Haltepunkt bis zum Einfädelpunkt
       // Fahrweg beginnt am Kreuzungsrand — liegt der vor dem Spuranfang, auf der Spur davor
       const start = at < 0 && c.explicit ? c.pts[0] : pose(from, at).p;
       const pts = c.explicit ? [start, ...c.pts.slice(1, -1), pose(to, entryS).p] : [start, pose(to, entryS).p];
       const ct = track(`${c.from}>${c.to}:${c.fromLane}>${c.toLane}`, pts.length >= 2 ? pts : [pts[0], pts[0]]);
-      const node = nodeById.get(eFrom.to)!;
+      const node = connNode(nodeById, eFrom, eTo);
       ct.conn = { node, from: eFrom, to, entryS, turn: turnOf(heading(from.pts, true), heading(to.pts, false)) };
       // Kreisverkehr: Winkel, an dem der Fahrweg auf die Kreisfahrbahn trifft
       if (node.ring && c.explicit && c.pts.length > 2) ct.conn.ringIn = Math.atan2(c.pts[1][1] - node.pos[1], c.pts[1][0] - node.pos[0]);
       // Haltlinie darf vor dem Spuranfang liegen (kurzer Arm hinter einem Übergang): dann negativ
       const stop = c.stop ? Math.min(at, projectExt(from, c.stop)) : at;
-      from.lane!.outs.push({ conn: ct, at, stop: at - stop < 15 ? stop : at });
+      const ex: Exit = { conn: ct, at, stop: at - stop < 15 ? stop : at, to: to.lane!.ei };
+      from.lane!.outs.push(ex);
+      const list = from.lane!.byNext.get(ex.to);
+      if (list) list.push(ex);
+      else from.lane!.byNext.set(ex.to, [ex]);
       (to.feeders ??= []).push(ct);
       (from.lane!.conns ??= []).push(ct);
+      this.laneOfConn.set(ct, [from]);
       this.tracks.push(ct);
     }
     this.findConflicts();
-    // Zufahrten am Netzrand
-    for (const t of laneTrack.values()) {
+    for (const t of this.tracks) {
+      if (!t.conn) continue;
+      const list = this.connsByNode.get(t.conn.node.id);
+      if (list) list.push(t);
+      else this.connsByNode.set(t.conn.node.id, [t]);
+    }
+    // Kantengraph je Klasse
+    for (const t of this.laneTracks) {
+      const cls = t.lane!.lane.cls;
+      let g = this.graphs.get(cls);
+      if (!g) this.graphs.set(cls, (g = new RouteGraph(this.net.edges.length)));
+      for (const ex of t.lane!.outs) g.add(t.lane!.ei, ex.to, TURN_COST[ex.conn.conn!.turn]);
+    }
+    this.cost.set(this.freeTT);
+    // Zufahrten und Ziele am Netzrand
+    const sinks = new Map<string, { edge: number; lanes: Map<LaneClass, number> }[]>();
+    for (const t of this.laneTracks) {
+      const e = t.lane!.edge, cls = t.lane!.lane.cls;
+      const to = nodeById.get(e.to);
+      if (to?.kind === 'end' && !t.lane!.outs.length) {
+        const list = sinks.get(to.id) ?? sinks.set(to.id, []).get(to.id)!;
+        let s = list.find((x) => x.edge === t.lane!.ei);
+        if (!s) list.push((s = { edge: t.lane!.ei, lanes: new Map() }));
+        s.lanes.set(cls, (s.lanes.get(cls) ?? 0) + 1);
+      }
+    }
+    const sourceOf = new Map<string, Source>();
+    for (const t of this.laneTracks) {
       const node = nodeById.get(t.lane!.edge.from);
       if (node?.kind !== 'end') continue;
-      this.spawns.push({ lane: t, cls: t.lane!.lane.cls, bus: t.lane!.lane.type === 'bus', next: this.rnd() * 5 });
-    }
-    // Ampeln: Zufahrten nach Richtung in zwei Phasen
-    for (const n of this.net.nodes.values()) {
-      if (n.control !== 'signals' || n.junctionKind !== 'cross') continue;
-      const ins = this.net.edges.filter((e) => e.to === n.id && e.lanes.length);
-      if (!ins.length) continue;
-      const ref = heading(ins[0].lanes[0].shape, true);
-      const groups = new Map<string, 0 | 1>();
-      for (const e of ins) {
-        let d = Math.abs(heading(e.lanes[0].shape, true) - ref) % Math.PI;
-        if (d > Math.PI / 2) d = Math.PI - d;
-        groups.set(e.id, d < Math.PI / 4 ? 0 : 1);
+      let src = sourceOf.get(node.id);
+      if (!src) {
+        src = { id: entryId(node.key), node, lanes: [], extra: [], outLanes: 0, acc: 0, need: this.expo(), backlog: 0, entered: 0, counts: null, rate: 0 };
+        src.counts = this.countsOf(src.id);
+        sourceOf.set(node.id, src);
+        this.sources.push(src);
       }
-      this.signals.set(n.id, { groups, offset: this.rnd() * 60 });
+      const cls = t.lane!.lane.cls;
+      if (cls === 'car' && !t.lane!.bus) src.lanes.push(t);
+      else src.extra.push({ lane: t, cls, bus: t.lane!.bus, acc: 0, need: this.expo() * 0.2 });
+    }
+    for (const [nodeId, list] of sinks) {
+      const node = nodeById.get(nodeId)!;
+      const src = sourceOf.get(nodeId);
+      const id = entryId(node.key);
+      if (src) src.outLanes = list.reduce((s, x) => s + (x.lanes.get('car') ?? 0), 0);
+      for (const x of list)
+        for (const [cls, n] of x.lanes) {
+          const arr = this.sinks.get(cls) ?? this.sinks.set(cls, []).get(cls)!;
+          arr.push({ edge: x.edge, weight: n, s: -1, source: id });
+        }
+    }
+    this.buildSignals();
+    this.buildAreas();
+  }
+
+  private countsOf(id: string): number[] | null {
+    const c = this.cfg.entries[id]?.counts;
+    return c && c.some((x) => x != null) ? fillCounts(c, this.cfg.profile ?? undefined) : null;
+  }
+
+  /** Signalprogramme: Phasen je Ampelknoten, Grün-Phasen je Fahrweg */
+  private buildSignals() {
+    this.programs.clear();
+    const moves = movements(this.net);
+    const rnd = mulberry(this.cfg.seed + 101);
+    for (const n of this.net.nodes.values()) {
+      if (n.control !== 'signals' || n.junctionKind !== 'cross' || n.kind !== 'junction') continue;
+      const m = moves.get(n.id);
+      if (!m?.length) continue;
+      const plan = this.cfg.signals[n.key] ?? {};
+      const prog = buildProgram(m, plan);
+      // ohne Vorgabe: zufälliger Versatz, damit nicht alle Knoten gleichzeitig schalten
+      if (plan.offset === undefined) prog.offset = rnd() * prog.cycle;
+      this.programs.set(n.id, prog);
+    }
+    for (const t of this.tracks) {
+      if (!t.conn) continue;
+      const prog = this.programs.get(t.conn.node.id);
+      t.conn.prog = prog;
+      t.conn.phases = prog ? phasesOf(prog, t.conn.from.id, t.conn.turn) : undefined;
     }
   }
 
-  /** Signalbild für eine Zufahrt: 'green' | 'amber' | 'red' (Umlauf 60 s, zwei Phasen) */
-  signalFor(nodeId: string, edgeId: string): 'green' | 'amber' | 'red' | null {
-    const sig = this.signals.get(nodeId);
-    if (!sig) return null;
-    const g = sig.groups.get(edgeId);
-    if (g === undefined) return null;
-    const t = (this.time + sig.offset) % 60; // 0–25 grün A, 25–28 gelb A, 28–30 rot, 30–55 grün B, 55–58 gelb B
-    const local = g === 0 ? t : (t + 30) % 60;
-    return local < 25 ? 'green' : local < 28 ? 'amber' : 'red';
+  /** Gebiete: Kanten im Umkreis werden Quellen und Ziele */
+  private buildAreas() {
+    this.areas = [];
+    for (const a of this.cfg.areas) {
+      const edges: number[] = [];
+      this.net.edges.forEach((e, ei) => {
+        const lanes = this.edgeLanes[ei].filter((t) => t.lane!.lane.cls === 'car' && !t.lane!.bus && t.length > 30);
+        if (!lanes.length) return;
+        const mid = pose(lanes[0], lanes[0].length / 2).p;
+        if (Math.hypot(mid[0] - a.center[0], mid[1] - a.center[1]) <= a.radius) edges.push(ei);
+      });
+      if (!edges.length) continue;
+      const sinks = edges.map((ei) => ({ edge: ei, weight: 1, s: 0 }));
+      this.areas.push({ id: a.id, edges, trips: a.trips, acc: 0, need: this.expo(), sinks });
+    }
   }
+
+  private expo() {
+    return -Math.log(1 - this.rnd());
+  }
+
+  /** Programm eines Ampelknotens (für Anzeige und Editor) */
+  program(nodeKey: string): Program | undefined {
+    for (const n of this.net.nodes.values()) if (n.key === nodeKey) return this.programs.get(n.id);
+    return undefined;
+  }
+
+  /** Signalbild für einen Fahrweg: 'green' | 'amber' | 'red', dazu geschützt (ohne Gegenverkehr) */
+  private signalOf(conn: Track): { state: 'green' | 'amber' | 'red'; prot: boolean } | null {
+    const c = conn.conn!;
+    if (!c.prog || !c.phases) return null;
+    let st: 0 | 1 | 2 = 0, prot = false;
+    for (const i of c.phases) {
+      const s = phaseState(c.prog, i, this.time);
+      if (s > st || (s === 2 && c.prog.phases[i].protectedLeft)) {
+        st = s;
+        if (s === 2) prot = c.prog.phases[i].protectedLeft;
+      }
+    }
+    return { state: st === 2 ? 'green' : st === 1 ? 'amber' : 'red', prot };
+  }
+
+  /** Signalbild für eine Zufahrt (irgendein Fahrweg von ihr) — ältere Schnittstelle */
+  signalFor(nodeId: string, edgeId: string): 'green' | 'amber' | 'red' | null {
+    for (const t of this.connsByNode.get(nodeId) ?? []) if (t.conn!.from.id === edgeId) return this.signalOf(t)?.state ?? null;
+    return null;
+  }
+
+  /** Spuren mit Ampel und Lage ihres Signals (einmal berechnet) */
+  private heads: { t: Track; pos: Vec; h: Vec }[] | null = null;
 
   /** Haltepunkte der Ampeln (für die Anzeige) */
   signalHeads(): { pos: Vec; h: Vec; state: 'green' | 'amber' | 'red' }[] {
-    const out: { pos: Vec; h: Vec; state: 'green' | 'amber' | 'red' }[] = [];
-    for (const t of this.tracks) {
-      if (!t.lane || !t.lane.outs.length) continue;
-      const node = this.net.edges.find((e) => e.id === t.lane!.edge.id)!.to;
-      const state = this.signalFor(node, t.lane.edge.id);
-      if (!state) continue;
-      const at = Math.min(...t.lane.outs.map((o) => o.stop));
-      const { p: p0, h } = pose(t, Math.max(0, at));
-      const p: Vec = at < 0 ? [p0[0] + h[0] * at, p0[1] + h[1] * at] : p0;
-      out.push({ pos: p, h, state });
+    if (!this.heads) {
+      this.heads = [];
+      for (const t of this.laneTracks) {
+        const outs = t.lane!.outs;
+        if (!outs.length || !outs[0].conn.conn!.prog) continue;
+        let at = Infinity;
+        for (const o of outs) at = Math.min(at, o.stop);
+        const { p: p0, h } = pose(t, Math.max(0, at));
+        const p: Vec = at < 0 ? [p0[0] + h[0] * at, p0[1] + h[1] * at] : p0;
+        this.heads.push({ t, pos: p, h });
+      }
     }
-    return out;
+    return this.heads.map(({ t, pos, h }) => {
+      // Spur mit mehreren Richtungen: das freizügigste Signal
+      let state: 'green' | 'amber' | 'red' = 'red';
+      for (const o of t.lane!.outs) {
+        const s = this.signalOf(o.conn)?.state;
+        if (s === 'green' || (s === 'amber' && state === 'red')) state = s;
+      }
+      return { pos, h, state };
+    });
+  }
+
+  // ---- Wege ------------------------------------------------------------------
+
+  /** Baum kürzester Wege ab einer Kante (zwischengespeichert, regelmäßig neu mit aktuellen Zeiten) */
+  private tree(cls: LaneClass, from: number) {
+    const key = `${cls}|${from}`;
+    let t = this.treeCache.get(key);
+    if (!t || this.time - t.at > 60) {
+      const g = this.graphs.get(cls);
+      if (!g) return null;
+      if (this.treeCache.size > 400) this.treeCache.clear();
+      t = { ...g.tree(from, this.cost), at: this.time };
+      this.treeCache.set(key, t);
+    }
+    return t;
+  }
+
+  /** Ziel wählen (gewichtet, erreichbar, nicht dieselbe Zufahrt) und Weg dorthin */
+  private plan(cls: LaneClass, from: number, src: string | null): { route: Int32Array; dest: number; destS: number } | null {
+    const tr = this.tree(cls, from);
+    if (!tr) return null;
+    const cands: Sink[] = [];
+    let total = 0;
+    const add = (s: Sink, w: number) => {
+      if (w <= 0 || s.source === src || !Number.isFinite(tr.dist[s.edge])) return;
+      cands.push({ ...s, weight: w });
+      total += w;
+    };
+    for (const s of this.sinks.get(cls) ?? []) add(s, s.weight * (this.cfg.entries[s.source!]?.weight ?? 1));
+    if (cls === 'car')
+      for (const a of this.areas) {
+        // Gebiet als Ziel: Gewicht nach seinen Fahrten im Verhältnis zur Vorgabe je Fahrstreifen
+        const w = a.trips / Math.max(1, this.cfg.flow) / a.sinks.length;
+        for (const s of a.sinks) if (s.edge !== from) add(s, w);
+      }
+    if (!cands.length) return null;
+    let r = this.rnd() * total;
+    let pick = cands[cands.length - 1];
+    for (const c of cands) if ((r -= c.weight) <= 0) {
+      pick = c;
+      break;
+    }
+    const route = pathTo(tr.prev, from, pick.edge);
+    if (!route) return null;
+    let destS = -1;
+    if (pick.s >= 0) {
+      const lane = this.edgeLanes[pick.edge][0];
+      destS = lane.length * (0.3 + this.rnd() * 0.4);
+    }
+    return { route, dest: pick.edge, destS };
+  }
+
+  /** Neuer Weg ab der aktuellen Kante zum bisherigen Ziel */
+  private replan(v: Vehicle, from: number): boolean {
+    if (v.dest < 0) return false;
+    const cls = v.track.lane?.lane.cls ?? (v.kind === 'bike' ? 'bike' : v.kind === 'tram' ? 'tram' : 'car');
+    const tr = this.tree(cls, from);
+    const route = tr && Number.isFinite(tr.dist[v.dest]) ? pathTo(tr.prev, from, v.dest) : null;
+    if (!route) return false;
+    v.route = route;
+    v.ri = 0;
+    return true;
+  }
+
+  /** Ausfahrt einer Spur passend zur Route (k = Lage der Spurkante in der Route) */
+  private pickExit(t: Track, v: Vehicle, k: number): Exit | null {
+    const L = t.lane;
+    const outs = L?.outs ?? [];
+    if (!outs.length) return null;
+    if (v.route && k >= 0 && k + 1 < v.route.length) {
+      const cands = L!.byNext.get(v.route[k + 1]);
+      if (cands?.length) {
+        if (cands.length === 1) return cands[0];
+        // Zielspur, von der es zur übernächsten Kante weitergeht; Busspuren nur für Busse
+        const n2 = k + 2 < v.route.length ? v.route[k + 2] : -1;
+        const ok = (x: Exit) => (n2 < 0 || x.conn.conn!.to.lane!.byNext.has(n2)) && (v.kind === 'bus' || !x.conn.conn!.to.lane!.bus);
+        const good = cands.filter(ok);
+        const list = good.length ? good : cands;
+        return list[Math.floor(this.rnd() * list.length)];
+      }
+    } else if (v.route && k === v.route.length - 1 && v.destS >= 0) return null;
+    // ohne Route oder falsche Spur: irgendeine Ausfahrt (Busspuren nur für Busse)
+    const free = v.kind === 'bus' ? outs : outs.filter((o) => !o.conn.conn!.to.lane!.bus);
+    const list = free.length ? free : outs;
+    return list[Math.floor(this.rnd() * list.length)];
+  }
+
+  /** Führt die Spur auf der Route weiter? */
+  private onRoute(t: Track, v: Vehicle): boolean {
+    if (!v.route || v.ri + 1 >= v.route.length) return true;
+    return t.lane!.byNext.has(v.route[v.ri + 1]);
   }
 
   // ---- Schritt -----------------------------------------------------------------
 
   step(dt: number) {
     this.time += dt;
+    this.stepNo++;
     this.spawn(dt);
     this.updateRing();
     // Beschleunigungen zuerst für alle berechnen, dann gemeinsam bewegen
-    const acc = this.vehicles.map((v) => this.accel(v));
-    this.vehicles.forEach((v, i) => {
+    const n = this.vehicles.length;
+    if (this.accBuf.length < n) this.accBuf = new Float64Array(n * 2);
+    const acc = this.accBuf;
+    for (let i = 0; i < n; i++) acc[i] = this.accel(this.vehicles[i]);
+    for (let i = 0; i < n; i++) {
+      const v = this.vehicles[i];
+      v.acc = acc[i];
       v.v = Math.max(0, v.v + acc[i] * dt);
       v.s += v.v * dt;
       if (v.v < 0.3) v.stopped = true;
-    });
+      if (v.lat) {
+        v.lat = Math.sign(v.lat) * Math.max(0, Math.abs(v.lat) - dt * Math.max(0.9, v.v * 0.25));
+        if (v.lcFrom && Math.abs(v.lat) < 0.4) this.dropGhost(v);
+      }
+    }
+    if (this.cfg.laneChange) for (let i = 0; i < n; i++) {
+      const v = this.vehicles[i];
+      if (v.lcAt <= this.time && v.track.lane && (v.track.lane.left || v.track.lane.right)) this.tryLaneChange(v);
+    }
     for (const v of this.vehicles.slice()) this.advance(v);
-    for (const t of this.tracks) t.vehicles.sort((a, b) => a.s - b.s);
+    // Reihenfolge je Strecke nach Lage (fast sortiert: Einfügen genügt)
+    for (const v of this.vehicles) {
+      const t = v.track;
+      if (t.stamp === this.stepNo) continue;
+      t.stamp = this.stepNo;
+      const a = t.vehicles;
+      for (let i = 1; i < a.length; i++) {
+        const x = a[i];
+        let j = i - 1;
+        while (j >= 0 && a[j].s > x.s) {
+          a[j + 1] = a[j];
+          j--;
+        }
+        a[j + 1] = x;
+      }
+      for (let i = 0; i < a.length; i++) a[i].i = i;
+    }
     for (const v of this.vehicles) {
       this.record(v);
-      const n = v.track.conn?.node;
-      if (n && v.v > 0.3) this.nodeMoved.set(n.id, this.time);
+      const node = v.track.conn?.node;
+      if (node && v.v > 0.3) this.nodeMoved.set(node.id, this.time);
     }
+    if (this.time - this.lastMetrics >= 1) this.measure();
   }
 
-  /** Weg der Front mitschreiben (alle 0,4 m), nur so lang wie das Fahrzeug */
+  /** Front des Fahrzeugs (mit seitlichem Versatz beim Spurwechsel) */
+  private front(v: Vehicle): { p: Vec; h: Vec } {
+    const f = pose(v.track, v.s);
+    if (!v.lat) return f;
+    return { p: [f.p[0] - f.h[1] * v.lat, f.p[1] + f.h[0] * v.lat], h: f.h };
+  }
+
+  /** Weg der Front mitschreiben (alle 0,4 m), nur so lang wie das Fahrzeug; Lage für die Anzeige */
   private record(v: Vehicle) {
-    const p = pose(v.track, v.s).p;
+    if (v.rt === v.track && Math.abs(v.s - v.rs) < 0.01 && !v.lat) return;
+    v.rt = v.track;
+    v.rs = v.s;
+    v.pt = null;
+    const f = this.front(v);
+    const p = f.p;
     const tr = v.trail;
     const last = tr[tr.length - 1];
-    if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.4) return;
-    tr.push(p);
-    let total = 0;
-    for (let i = tr.length - 1; i > 0; i--) {
-      total += Math.hypot(tr[i][0] - tr[i - 1][0], tr[i][1] - tr[i - 1][1]);
-      if (total > v.len + 2) {
-        tr.splice(0, i - 1);
-        break;
+    const d = last ? Math.hypot(p[0] - last[0], p[1] - last[1]) : 0;
+    if (!last || d >= 0.4) {
+      tr.push(p);
+      v.tl += d;
+      // vorne abschneiden, was länger als das Fahrzeug ist
+      while (tr.length > 2) {
+        const s0 = Math.hypot(tr[1][0] - tr[0][0], tr[1][1] - tr[0][1]);
+        if (v.tl - s0 < v.len + 2) break;
+        v.tl -= s0;
+        tr.shift();
       }
     }
   }
 
+  /** Mitte und Richtung für die Anzeige (nur neu, wenn sich das Fahrzeug bewegt hat) */
+  displayPose(v: Vehicle) {
+    if (v.pt === v.track && v.ps === v.s) return;
+    v.pt = v.track;
+    v.ps = v.s;
+    const f = this.front(v);
+    const p = f.p;
+    const back = this.pointBehind(v, v.len, f);
+    const hx = p[0] - back[0], hy = p[1] - back[1];
+    const l = Math.hypot(hx, hy);
+    v.cx = (p[0] + back[0]) / 2;
+    v.cy = (p[1] + back[1]) / 2;
+    if (l > 0.2) (v.hx = hx / l), (v.hy = hy / l);
+    else (v.hx = f.h[0]), (v.hy = f.h[1]);
+  }
+
   /** Punkt auf dem gefahrenen Weg, d Meter hinter der Front */
-  pointBehind(v: Vehicle, d: number): Vec {
-    const front = pose(v.track, v.s);
+  pointBehind(v: Vehicle, d: number, f?: { p: Vec; h: Vec }): Vec {
+    const front = f ?? this.front(v);
     let prev = front.p;
     let dir: Vec = front.h;
     for (let i = v.trail.length - 1; i >= 0; i--) {
@@ -301,31 +835,215 @@ export class Simulation {
     return [prev[0] - dir[0] * d, prev[1] - dir[1] * d];
   }
 
+  // ---- Nachfrage -----------------------------------------------------------------
+
+  /** Nachfrage einer Zufahrt jetzt (Kfz/h) */
+  private demandOf(src: Source): number {
+    const c = this.clock;
+    const prof = this.cfg.profile ? hourly(this.cfg.profile, c) : 1;
+    const own = this.cfg.entries[src.id]?.flow;
+    const base = src.counts ? hourly(src.counts, c) : (own ?? this.cfg.flow * src.lanes.length) * prof;
+    return Math.max(0, base * this.cfg.demand);
+  }
+
+  private newVehicle(kind: VehicleKind, lane: Track, s: number, vFrac: number): Vehicle {
+    const p = PARAMS[kind];
+    const vf = 0.9 + this.rnd() * 0.2;
+    const v0 = Math.min(p.vmax, lane.lane!.edge.speed) * vf;
+    return {
+      id: this.nextId++, kind, len: p.len, track: lane, s, v: v0 * vFrac, exit: null, v0, a: p.a, T: p.T, s0: p.s0, born: this.time,
+      stopped: false, waitFrom: null, trail: [], cleared: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
+      lcAt: this.time + 2 + this.rnd() * 2, replanAt: this.time + 30, vf, edgeT: this.time, free: 0, acc: 0, color: Math.floor(this.rnd() * 9),
+      tl: 0, rt: null, rs: 0, pt: null, ps: 0, cx: 0, cy: 0, hx: 1, hy: 0, lcFrom: null,
+    };
+  }
+
+  /** Fahrzeug auf die Spur setzen (sortiert) */
+  private insert(v: Vehicle, lane: Track) {
+    const a = lane.vehicles;
+    let j = 0;
+    while (j < a.length && a[j].s < v.s) j++;
+    a.splice(j, 0, v);
+    for (let i = j; i < a.length; i++) a[i].i = i;
+    v.track = lane;
+    v.k = this.vehicles.length;
+    this.vehicles.push(v);
+  }
+
+  /** Route und Ziel ab einer Kante festlegen */
+  private assign(v: Vehicle, cls: LaneClass, from: number, src: string | null, k = 0) {
+    if (!this.cfg.routing) return;
+    const p = this.plan(cls, from, src);
+    if (!p) return;
+    v.route = p.route;
+    v.dest = p.dest;
+    v.destS = p.destS;
+    v.ri = k;
+    let free = 0;
+    for (const e of p.route) free += this.freeTT[e];
+    v.free = free;
+  }
+
+  private kindFor(): VehicleKind {
+    const r = this.rnd();
+    return r < 0.06 ? 'truck' : r < 0.16 ? 'van' : r < 0.2 ? 'bus' : 'car';
+  }
+
   private spawn(dt: number) {
-    for (const sp of this.spawns) {
-      sp.next -= dt;
-      if (sp.next > 0) continue;
-      const rate = (sp.cls === 'car' ? this.flow : sp.cls === 'bike' ? this.flow * 0.3 : 12) / 3600;
-      sp.next = -Math.log(1 - this.rnd()) / Math.max(rate, 1e-6);
-      const first = sp.lane.vehicles[0];
-      if (first && first.s - first.len < 10) continue; // Einfahrt belegt
-      const r = this.rnd();
-      const kind: VehicleKind =
-        sp.cls === 'bike' ? 'bike' : sp.cls === 'tram' ? 'tram' : sp.bus ? 'bus' : r < 0.06 ? 'truck' : r < 0.16 ? 'van' : r < 0.2 ? 'bus' : 'car';
-      const p = PARAMS[kind];
-      const e = sp.lane.lane!.edge;
-      const v0 = Math.min(p.vmax, e.speed) * (0.9 + this.rnd() * 0.2);
-      const v: Vehicle = { id: this.nextId++, kind, len: p.len, track: sp.lane, s: 0, v: v0 * 0.7, exit: null, v0, a: p.a, T: p.T, s0: p.s0, born: this.time, stopped: false, waitFrom: null, trail: [], cleared: null, nextExit: null };
-      v.exit = this.chooseExit(sp.lane);
-      sp.lane.vehicles.unshift(v);
-      this.vehicles.push(v);
+    for (const src of this.sources) {
+      src.rate = this.demandOf(src);
+      if (src.lanes.length) {
+        src.acc += (src.rate / 3600) * dt;
+        while (src.acc >= src.need) {
+          src.acc -= src.need;
+          src.need = this.expo();
+          if (src.backlog < 300) src.backlog++;
+        }
+        // wartende Fahrzeuge einlassen: höchstens eines je Spur und Schritt
+        for (let tries = 0; src.backlog > 0 && tries < src.lanes.length; tries++) if (!this.enter(src)) break;
+      }
+      // Busspuren, Radwege, Gleise
+      const prof = this.cfg.profile ? hourly(this.cfg.profile, this.clock) : 1;
+      for (const x of src.extra) {
+        const perH = x.cls === 'bike' ? this.cfg.flow * 0.3 * prof * this.cfg.demand : x.cls === 'tram' ? 12 * Math.max(0.3, prof) : 12 * Math.max(0.3, prof);
+        x.acc += (perH / 3600) * dt;
+        if (x.acc < x.need) continue;
+        x.acc -= x.need;
+        x.need = this.expo();
+        const room = this.entryRoom(x.lane);
+        if (room < 10) continue; // Einfahrt belegt
+        const kind: VehicleKind = x.cls === 'bike' ? 'bike' : x.cls === 'tram' ? 'tram' : 'bus';
+        const v = this.newVehicle(kind, x.lane, 0, 0.7);
+        v.v = this.entrySpeed(v, room);
+        this.assign(v, x.cls, x.lane.lane!.ei, src.id);
+        v.exit = this.pickExit(x.lane, v, 0);
+        this.insert(v, x.lane);
+      }
+    }
+    // Gebiete: Fahrten beginnen mitten im Netz
+    for (const a of this.areas) {
+      const prof = this.cfg.profile ? hourly(this.cfg.profile, this.clock) : 1;
+      a.acc += ((a.trips * prof * this.cfg.demand) / 3600) * dt;
+      if (a.acc < a.need) continue;
+      a.acc -= a.need;
+      a.need = this.expo();
+      const ei = a.edges[Math.floor(this.rnd() * a.edges.length)];
+      const lanes = this.edgeLanes[ei].filter((t) => t.lane!.lane.cls === 'car' && !t.lane!.bus);
+      const lane = lanes[Math.floor(this.rnd() * lanes.length)];
+      if (!lane) continue;
+      const s = lane.length * (0.2 + this.rnd() * 0.5);
+      if (!this.roomAt(lane, s, 4.5)) continue;
+      const v = this.newVehicle(this.rnd() < 0.1 ? 'van' : 'car', lane, s, 0);
+      this.assign(v, 'car', ei, null);
+      v.exit = this.pickExit(lane, v, 0);
+      if (v.exit && v.exit.stop - s < 15) continue;
+      this.insert(v, lane);
     }
   }
 
-  private chooseExit(t: Track): Exit | null {
-    const outs = t.lane?.outs ?? [];
-    return outs.length ? outs[Math.floor(this.rnd() * outs.length)] : null;
+  /** Platz für ein Fahrzeug der Länge len mit Front bei s? */
+  private roomAt(lane: Track, s: number, len: number): boolean {
+    for (const x of lane.vehicles) if (x.s > s - len - 6 && x.s - x.len < s + 8) return false;
+    return true;
   }
+
+  /** Freier Platz am Anfang einer Spur (auch Hecks, die schon in den Knoten ragen) */
+  private entryRoom(t: Track): number {
+    const first = t.vehicles[0];
+    let room = first ? first.s - first.len : t.length;
+    const tail = this.tailBack(t);
+    if (tail) room = Math.min(room, tail.pos);
+    return room;
+  }
+
+  /** Startgeschwindigkeit, mit der vor dem Hindernis noch gebremst werden kann */
+  private entrySpeed(v: Vehicle, room: number): number {
+    return Math.min(v.v0 * 0.7, Math.sqrt(2 * B * Math.max(0, room - v.s0 - 3)));
+  }
+
+  /** Ein wartendes Fahrzeug an einer Zufahrt einlassen */
+  private enter(src: Source): boolean {
+    if (!src.lanes.some((t) => this.entryRoom(t) >= 10)) return false;
+    const kind = this.kindFor();
+    const lane0 = src.lanes[0];
+    const v = this.newVehicle(kind, lane0, 0, 0.7);
+    this.assign(v, 'car', lane0.lane!.ei, src.id);
+    // Spur passend zur Route, sonst die freieste
+    let best: Track | null = null, bs = -Infinity, bestRoom = 0;
+    for (const t of src.lanes) {
+      const room = this.entryRoom(t);
+      if (room < 10) continue;
+      const score = Math.min(room, 200) + (v.route && v.route.length > 1 && t.lane!.byNext.has(v.route[1]) ? 1000 : 0);
+      if (score > bs) [best, bs, bestRoom] = [t, score, room];
+    }
+    if (!best) {
+      this.nextId--;
+      return false;
+    }
+    v.v0 = Math.min(PARAMS[kind].vmax, best.lane!.edge.speed) * v.vf;
+    v.v = this.entrySpeed(v, bestRoom);
+    v.exit = this.pickExit(best, v, 0);
+    this.insert(v, best);
+    src.backlog--;
+    src.entered++;
+    return true;
+  }
+
+  /**
+   * Netz mit Verkehr füllen: n Fahrzeuge mit Route auf freie Plätze entlang ihrer Wege setzen
+   * (statt leer zu beginnen). Ergebnis: tatsächlich gesetzte Fahrzeuge.
+   */
+  populate(n: number): number {
+    const srcs = this.sources.filter((s) => s.lanes.length);
+    if (!srcs.length) return 0;
+    let placed = 0;
+    for (let tries = 0; placed < n && tries < n * 6; tries++) {
+      const src = srcs[Math.floor(this.rnd() * srcs.length)];
+      const lane0 = src.lanes[Math.floor(this.rnd() * src.lanes.length)];
+      const p = this.cfg.routing ? this.plan('car', lane0.lane!.ei, src.id) : null;
+      const route = p?.route ?? Int32Array.of(lane0.lane!.ei);
+      const k = Math.floor(this.rnd() * route.length);
+      const lanes = this.edgeLanes[route[k]].filter((t) => t.lane!.lane.cls === 'car' && !t.lane!.bus);
+      const fit = lanes.filter((t) => k + 1 >= route.length || t.lane!.byNext.has(route[k + 1]));
+      const pool = fit.length ? fit : lanes;
+      const lane = pool[Math.floor(this.rnd() * pool.length)];
+      if (!lane || lane.length < 20) continue;
+      const kind = this.kindFor();
+      const len = PARAMS[kind].len;
+      const v = this.newVehicle(kind, lane, 0, 0.6);
+      if (p) {
+        v.route = p.route;
+        v.dest = p.dest;
+        v.destS = p.destS;
+        v.ri = k;
+        for (let j = k; j < route.length; j++) v.free += this.freeTT[route[j]];
+      }
+      const ex = this.pickExit(lane, v, k);
+      const maxS = (ex ? ex.stop : lane.length) - 12;
+      if (maxS < len + 2) continue;
+      v.s = len + 2 + this.rnd() * (maxS - len - 2);
+      if (k === route.length - 1 && v.destS >= 0 && v.s > v.destS - 5) continue;
+      if (!this.roomAt(lane, v.s, len + 6)) continue;
+      v.exit = ex;
+      // Weg der Front nach hinten, damit das Heck auf der Spur liegt
+      for (let d = len + 1; d >= 0; d -= 0.5) v.trail.push(pose(lane, v.s - d).p);
+      v.tl = len + 1;
+      this.insert(v, lane);
+      placed++;
+    }
+    return placed;
+  }
+
+  /** Fahrzeugzahl für einen eingeschwungenen Zustand bei der aktuellen Nachfrage (Schätzung) */
+  autoCount(): number {
+    let km = 0, q = 0, lanes = 0;
+    for (const t of this.laneTracks) if (t.lane!.lane.cls === 'car' && !t.lane!.bus) km += t.length / 1000;
+    for (const s of this.sources) (q += this.demandOf(s)), (lanes += s.lanes.length);
+    // Dichte bei etwa 35 km/h; nicht jede Spur ist gleich belastet
+    return Math.round(km * ((lanes ? q / lanes : 0) / 35) * 0.5);
+  }
+
+  // ---- Fahrverhalten -------------------------------------------------------------
 
   /** IDM-Beschleunigung mit Blick auf Vorderfahrzeug, Haltelinie und nächste Strecke */
   private accel(v: Vehicle): number {
@@ -336,11 +1054,45 @@ export class Simulation {
     else if (t.conn && t.conn.turn !== 'straight') v0 = Math.min(v0, v.kind === 'bike' ? 4 : 6);
     let gap = Infinity, dv = 0;
 
-    const idx = t.vehicles.indexOf(v);
-    const ahead = t.vehicles[idx + 1];
+    const ahead = t.vehicles[v.i + 1];
     if (ahead) {
       gap = ahead.s - ahead.len - v.s;
       dv = v.v - ahead.v;
+    }
+    // Fahrweg mit gemeinsamem Anfang: wer dort vor mir ist, ist Vorderfahrzeug
+    if (t.siblings)
+      for (const sb of t.siblings) {
+        if (v.s > sb.split) continue;
+        for (const x of sb.other.vehicles) {
+          if (x.s <= v.s || x.s - x.len > sb.split + 1) continue;
+          const d = x.s - x.len - v.s;
+          if (d < gap) [gap, dv] = [d, v.v - x.v];
+        }
+      }
+    // Fahrzeug, das gerade von meiner Spur weggewechselt ist, ragt noch herein
+    if (t.ghosts?.length)
+      for (const g of t.ghosts) {
+        if (g.track.lane?.edge !== t.lane?.edge) continue;
+        const gs = mapS(g.track, t, g.s);
+        const d = gs - g.len - v.s;
+        if (gs > v.s && d < gap) [gap, dv] = [d, v.v - g.v];
+      }
+    // im Knoten: Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert
+    if (t.conflicts && t.conn && t.conn.node.kind === 'junction' && !t.conn.node.ring)
+      for (const cf of t.conflicts) {
+        const before = cf.mine - 2.5 - v.s;
+        if (before < 0 || before > 30) continue;
+        for (const u of cf.other.vehicles)
+          if (u.s >= cf.theirs - 2.5 && u.s - u.len <= cf.theirs + 2.5) {
+            const g = Math.max(0.1, before);
+            if (g < gap) [gap, dv] = [g, v.v];
+            break;
+          }
+      }
+    // Ziel mitten auf der Kante (Gebiet): dort anhalten
+    if (v.destS >= 0 && v.route && v.ri === v.route.length - 1 && t.lane) {
+      const g = v.destS - v.s + 3;
+      if (g < gap) [gap, dv] = [g, v.v];
     }
     // Haltlinie: gilt auch, wenn das Vorderfahrzeug schon darüber ist
     let blocked = false;
@@ -400,36 +1152,34 @@ export class Simulation {
       const end = t.lane ? (v.exit ? v.exit.at : t.length) : t.length;
       const rest = end - v.s;
       if (rest < LOOK) {
-        {
-          const next = t.lane ? v.exit?.conn : t.conn?.to;
-          const entry = t.lane ? 0 : t.conn!.entryS;
-          let lead = next?.vehicles.find((x) => x.s >= entry - 1);
-          // gerade erst abgebogene Fahrzeuge derselben Spur auf anderen Fahrwegen
-          if (t.lane && v.exit)
-            for (const o of t.lane.outs) {
-              const x = o.conn.vehicles[0];
-              if (x && x.s < 12 && Math.abs(o.at - v.exit.at) < 2 && (!lead || x.s < lead.s)) lead = x;
+        const next = t.lane ? v.exit?.conn : t.conn?.to;
+        const entry = t.lane ? 0 : t.conn!.entryS;
+        let lead = firstFrom(next, entry - 1);
+        // gerade erst abgebogene Fahrzeuge derselben Spur auf anderen Fahrwegen
+        if (t.lane && v.exit)
+          for (const o of t.lane.outs) {
+            const x = o.conn.vehicles[0];
+            if (x && x.s < 12 && Math.abs(o.at - v.exit.at) < 2 && (!lead || x.s < lead.s)) lead = x;
+          }
+        if (lead) follow(rest + (lead.s - entry) - lead.len, lead);
+        else {
+          // weiter vorausschauen: kurze Übergänge und Fahrwege bis zur nächsten Spur
+          let cur = next, from = entry, dist = rest;
+          for (let hop = 0; cur && dist < LOOK && hop < 4; hop++) {
+            const x = hop ? firstFrom(cur, from - 1) : null;
+            if (x) {
+              follow(dist + x.s - from - x.len, x);
+              break;
             }
-          if (lead) follow(rest + (lead.s - entry) - lead.len, lead);
-          else {
-            // weiter vorausschauen: kurze Übergänge und Fahrwege bis zur nächsten Spur
-            let cur = next, from = entry, dist = rest;
-            for (let hop = 0; cur && dist < LOOK && hop < 4; hop++) {
-              const x = hop ? cur.vehicles.find((y) => y.s >= from - 1) : null;
-              if (x) {
-                follow(dist + x.s - from - x.len, x);
-                break;
-              }
-              if (cur.lane) {
-                // Spur leer: Heck eines Fahrzeugs, das schon in den nächsten Knoten eingefahren ist
-                const tail = this.tailBack(cur);
-                if (tail) follow(dist + tail.pos - from, tail.v);
-                break;
-              }
-              dist += cur.length - from;
-              from = cur.conn!.entryS;
-              cur = cur.conn!.to;
+            if (cur.lane) {
+              // Spur leer: Heck eines Fahrzeugs, das schon in den nächsten Knoten eingefahren ist
+              const tail = this.tailBack(cur);
+              if (tail) follow(dist + tail.pos - from, tail.v);
+              break;
             }
+            dist += cur.length - from;
+            from = cur.conn!.entryS;
+            cur = cur.conn!.to;
           }
         }
       }
@@ -437,14 +1187,14 @@ export class Simulation {
     // Reißverschluss: Fahrwege, die auf dieselbe Spur führen — dem Fahrzeug folgen, das näher am
     // Zusammenführungspunkt ist; gilt schon auf der Zufahrt, nicht erst auf dem Fahrweg
     const myConn = t.conn ? t : t.lane && v.exit ? v.exit.conn : null;
-    if (myConn) {
+    if (myConn && (myConn.conn!.to.feeders?.length ?? 0) > 1) {
       const mine = t.conn ? t.length - v.s : v.exit!.at - v.s + myConn.length;
       if (mine < LOOK)
-        for (const f of myConn.conn!.to.feeders ?? []) {
+        for (const f of myConn.conn!.to.feeders!) {
           if (f === myConn) continue;
           const consider = (x: Vehicle, theirs: number) => {
-            const ahead = theirs < mine || (theirs === mine && x.id < v.id);
-            if (!ahead || mine - theirs > 40 || mine - theirs - x.len >= gap) return;
+            const isAhead = theirs < mine || (theirs === mine && x.id < v.id);
+            if (!isAhead || mine - theirs > 40 || mine - theirs - x.len >= gap) return;
             gap = mine - theirs - x.len;
             dv = v.v - x.v;
           };
@@ -452,8 +1202,8 @@ export class Simulation {
           // Fahrzeuge noch auf der Zufahrt nur bei Fahrstreifen-Zusammenführung (Übergang);
           // an Kreuzungen und Kreiseln warten sie ohnehin, bis Einfädeln frei ist
           if (f.conn!.node.kind === 'pass')
-          for (const lane of this.lanesInto(f))
-            for (const x of lane.vehicles) if (x.exit?.conn === f) consider(x, x.exit.at - x.s + f.length);
+            for (const lane of this.lanesInto(f))
+              for (const x of lane.vehicles) if (x.exit?.conn === f) consider(x, x.exit.at - x.s + f.length);
         }
     }
     // Kreisfahrbahn: Abstand zum vorausfahrenden Fahrzeug auf dem Ring (auch auf anderen Fahrwegen)
@@ -479,6 +1229,108 @@ export class Simulation {
     return Math.max(-9, v.a * (free - inter));
   }
 
+  // ---- Spurwechsel (MOBIL) ---------------------------------------------------------
+
+  private tryLaneChange(v: Vehicle) {
+    v.lcAt = this.time + 0.8 + this.rnd() * 0.4;
+    const cur = v.track;
+    const L = cur.lane!;
+    if (v.cleared || v.s < 4 || v.kind === 'tram') return;
+    const ex = v.exit;
+    const rest = (ex ? ex.stop : cur.length) - v.s;
+    if (rest < 6) return;
+    // Pflichtwechsel: aktuelle Spur führt nicht auf der Route weiter
+    let want: 'left' | 'right' | null = null;
+    if (v.route && !this.onRoute(cur, v)) {
+      for (const side of ['left', 'right'] as const) {
+        for (let t = L[side]; t; t = t.lane![side]) if (this.onRoute(t, v) && (v.kind === 'bus' || !t.lane!.bus)) {
+          want ??= side;
+          break;
+        }
+      }
+      if (!want) return;
+    }
+    const urgent = !!want && rest < 60;
+    const sides = want ? [want] : (['left', 'right'] as const);
+    for (const side of sides) {
+      const T = L[side];
+      if (!T || (T.lane!.bus && v.kind !== 'bus')) continue;
+      // freiwillig nur auf Spuren, die ebenfalls auf der Route weiterführen
+      if (!want && !this.onRoute(T, v)) continue;
+      const s2 = mapS(cur, T, v.s);
+      if (s2 < v.len || s2 > T.length - 5) continue;
+      const tEx = this.pickExitPeek(T, v);
+      if (tEx && tEx.stop - s2 < 6) continue;
+      // Nachbarn auf der Zielspur
+      const a = T.vehicles;
+      let j = 0;
+      while (j < a.length && a[j].s <= s2) j++;
+      const lead = a[j] ?? null, foll = a[j - 1] ?? null;
+      const gapF = lead ? lead.s - lead.len - s2 : Infinity;
+      const gapB = foll ? s2 - v.len - foll.s : Infinity;
+      const minGap = urgent ? 1.5 : 3;
+      if (gapF < minGap || gapB < minGap) continue;
+      const aFoll = foll ? idm(foll, gapB, foll.v - v.v) : 0;
+      if (aFoll < -(urgent ? 5 : want ? 3.5 : 2)) continue;
+      if (!want) {
+        // Anreiz: eigener Vorteil plus Rücksicht auf die Folgefahrzeuge, Rechtsfahrgebot
+        const myLead = cur.vehicles[v.i + 1];
+        const meOld = idm(v, myLead ? myLead.s - myLead.len - v.s : Infinity, myLead ? v.v - myLead.v : 0);
+        const meNew = idm(v, gapF, lead ? v.v - lead.v : 0);
+        const follOld = foll ? idm(foll, lead ? lead.s - lead.len - foll.s : Infinity, lead ? foll.v - lead.v : 0) : 0;
+        const back = cur.vehicles[v.i - 1];
+        const backOld = back ? idm(back, v.s - v.len - back.s, back.v - v.v) : 0;
+        const backNew = back ? idm(back, myLead ? myLead.s - myLead.len - back.s : Infinity, myLead ? back.v - myLead.v : 0) : 0;
+        const gain = meNew - meOld + 0.3 * (aFoll - follOld + backNew - backOld) + (side === 'right' ? 0.15 : -0.15);
+        if (gain < 0.5 || v.v < 2) continue;
+      }
+      this.changeLane(v, T, s2, side);
+      return;
+    }
+  }
+
+  /** Ausfahrt, die das Fahrzeug auf Spur T wählen würde (ohne Zufall: die erste passende) */
+  private pickExitPeek(T: Track, v: Vehicle): Exit | null {
+    const outs = T.lane!.outs;
+    if (!outs.length) return null;
+    if (v.route && v.ri + 1 < v.route.length) {
+      const c = T.lane!.byNext.get(v.route[v.ri + 1]);
+      if (c?.length) return c[0];
+    }
+    return outs[0];
+  }
+
+  private dropGhost(v: Vehicle) {
+    const g = v.lcFrom?.ghosts;
+    if (g) g.splice(g.indexOf(v) >>> 0, 1);
+    v.lcFrom = null;
+  }
+
+  private changeLane(v: Vehicle, T: Track, s2: number, side: 'left' | 'right') {
+    if (v.lcFrom) this.dropGhost(v);
+    v.lcFrom = v.track;
+    (v.track.ghosts ??= []).push(v);
+    const from = v.track.vehicles;
+    from.splice(v.i, 1);
+    for (let i = v.i; i < from.length; i++) from[i].i = i;
+    const d = (v.track.lane!.lane.width + T.lane!.lane.width) / 2;
+    const a = T.vehicles;
+    let j = 0;
+    while (j < a.length && a[j].s < s2) j++;
+    a.splice(j, 0, v);
+    for (let i = j; i < a.length; i++) a[i].i = i;
+    v.track = T;
+    v.s = s2;
+    // alte Lage liegt auf der anderen Seite: Versatz baut sich ab
+    v.lat = side === 'left' ? -d : d;
+    v.exit = this.pickExit(T, v, v.ri);
+    v.cleared = null;
+    v.nextExit = null;
+    v.waitFrom = null;
+    v.lcAt = this.time + 4;
+    this.counters.laneChanges++;
+  }
+
   /** Einfädeln: Zielspur am Einfädelpunkt frei und niemand sonst gerade dorthin unterwegs? */
   private mergeFree(v: Vehicle, conn: Track): boolean {
     const target = conn.conn!.to;
@@ -502,7 +1354,7 @@ export class Simulation {
     v.waitFrom ??= this.time;
     if (this.time - v.waitFrom < 8) return;
     const c = conn.conn!;
-    const key = why === 'merge' ? 'm:' + c.to.id : why === 'busy' ? 'n:' + c.node.id : null;
+    const key = why === 'merge' ? 'm:' + c.to.id : why === 'busy' ? 'n:' + c.node.id : why === 'room' ? 'r:' + c.to.id : null;
     if (!key) return;
     const h = this.holds.get(key);
     // wer deutlich länger wartet, übernimmt den Vorrang
@@ -518,12 +1370,18 @@ export class Simulation {
     const passConn = t.lane ? v.exit?.conn : t;
     const c = passConn?.conn;
     if (!passConn || !c || c.node.kind !== 'pass') return null;
-    v.nextExit ??= this.chooseExit(c.to);
+    v.nextExit ??= this.pickExit(c.to, v, this.nextIndex(v, c.to));
     const ne = v.nextExit;
     if (!ne) return null;
     const toConnEnd = t.lane ? v.exit!.at - v.s + passConn.length : passConn.length - v.s;
     const rest = toConnEnd + ne.stop - c.entryS;
     return rest < LOOK ? { exit: ne, rest } : null;
+  }
+
+  /** Lage der Spur `to` in der Route (nächste Kante), -1 = nicht auf der Route */
+  private nextIndex(v: Vehicle, to: Track): number {
+    if (!v.route) return -1;
+    return v.route[v.ri + 1] === to.lane!.ei ? v.ri + 1 : -1;
   }
 
   /** Lage (auf der Spur) des hintersten Hecks, das aus einem Fahrweg am Spurende noch zurückragt */
@@ -544,7 +1402,7 @@ export class Simulation {
     const entry = conn.conn!.entryS;
     let need = v.len + 3;
     for (const f of target.feeders ?? []) for (const x of f.vehicles) need += x.len + 2;
-    const last = target.vehicles.find((x) => x.s >= entry - 1);
+    const last = firstFrom(target, entry - 1);
     if (!last) {
       // Heck eines Fahrzeugs, das die Spur gerade in den nächsten Knoten verlässt
       const tail = this.tailBack(target);
@@ -556,7 +1414,7 @@ export class Simulation {
         if (!o || o.conn.conn!.node.kind !== 'pass') break;
         const c = o.conn.conn!;
         free += o.conn.length;
-        const first = c.to.vehicles.find((x) => x.s >= c.entryS);
+        const first = firstFrom(c.to, c.entryS);
         if (first) {
           free += first.s - first.len - c.entryS;
           break;
@@ -607,9 +1465,7 @@ export class Simulation {
   }
 
   private nodeConns(id: string): Track[] {
-    let l = this.connsByNode.get(id);
-    if (!l) this.connsByNode.set(id, (l = this.tracks.filter((t) => t.conn?.node.id === id)));
-    return l;
+    return this.connsByNode.get(id) ?? [];
   }
 
   /** Darf das Fahrzeug jetzt in die Kreuzung einfahren? */
@@ -621,23 +1477,28 @@ export class Simulation {
   blockedBy(v: Vehicle, conn: Track, rest: number, spaceOnly = false): string | null {
     const c = conn.conn!;
     const node = c.node;
-    if (node.ring && node.kind === 'junction') return this.ringFree(v, conn) ? null : 'ring';
+    // Kreisverkehr: nur einfahren, wenn hinter der Ausfahrt Platz ist (sonst staut der Ring)
+    if (node.ring && node.kind === 'junction') return !spaceOnly && !this.roomAfter(v, conn) ? 'room' : this.ringFree(v, conn) ? null : 'ring';
     if (!this.mergeFree(v, conn)) return 'merge';
     // Kreuzung nicht blockieren: nur einfahren, wenn hinter dem Knoten Platz ist
     if (node.kind === 'junction' && !this.roomAfter(v, conn)) return 'room';
     if (node.kind !== 'junction') return null;
-    const signal = this.signalFor(node.id, c.from.id);
     // hinter der Haltlinie zählen nur noch Platz und kreuzender Verkehr (Ampel und Vorfahrt sind geklärt)
-    if (spaceOnly) return this.conflictBusy(conn) ? 'busy' : null;
-    if (signal) {
+    if (spaceOnly) return this.conflictBusy(conn, v) ? 'busy' : null;
+    // Platz hinter dem Knoten bekommt zuerst, wer schon lange darauf wartet (Reißverschluss)
+    const hr = this.holds.get('r:' + c.to.id);
+    if (hr && hr.by !== c.from.id && this.time < hr.until) return 'room';
+    const sig = this.signalOf(conn);
+    if (sig) {
+      const signal = sig.state;
       if (signal === 'red') return 'red';
       // Linksabbieger, die bei Grün auf eine Lücke gewartet haben, räumen bei Gelb die Kreuzung
-      if (signal === 'amber' && c.turn === 'left' && v.waitFrom !== null && rest < 4) return this.conflictBusy(conn) ? 'busy' : null;
+      if (signal === 'amber' && c.turn === 'left' && v.waitFrom !== null && rest < 4) return this.conflictBusy(conn, v) ? 'busy' : null;
       // bei Gelb nur weiter, wenn Anhalten nicht mehr möglich
       if (signal === 'amber' && rest > (v.v * v.v) / (2 * B) + 1) return 'amber';
-      // Linksabbieger lassen den Gegenverkehr durch (im Knoten und gleich ankommend)
-      if (c.turn === 'left' && this.oncomingSoon(conn)) return 'oncoming';
-      return this.conflictBusy(conn) ? 'busy' : null;
+      // Linksabbieger lassen den Gegenverkehr durch (im Knoten und gleich ankommend) — außer geschützt
+      if (c.turn === 'left' && !sig.prot && this.oncomingSoon(conn)) return 'oncoming';
+      return this.conflictBusy(conn, v) ? 'busy' : null;
     }
     // Stopp: erst anhalten
     if ((node.control === 'allstop' || node.control === 'priority') && !v.stopped && rest > 3) return null; // noch nicht an der Linie
@@ -645,7 +1506,7 @@ export class Simulation {
     // sonst: einfahren, wenn kein Fahrzeug auf einem kreuzenden Weg den Konfliktpunkt noch vor sich hat
     const hold = this.holds.get('n:' + node.id);
     if (hold && hold.by !== c.from.id && this.time < hold.until) return 'busy';
-    return this.conflictBusy(conn) ? 'busy' : null;
+    return this.conflictBusy(conn, v) ? 'busy' : null;
   }
 
   /**
@@ -655,7 +1516,7 @@ export class Simulation {
    */
   private findConflicts() {
     const byNode = new Map<string, Track[]>();
-    for (const t of this.tracks) if (t.conn) byNode.set(t.conn.node.id, [...(byNode.get(t.conn.node.id) ?? []), t]);
+    for (const t of this.tracks) if (t.conn) (byNode.get(t.conn.node.id) ?? byNode.set(t.conn.node.id, []).get(t.conn.node.id)!).push(t);
     const sample = (t: Track) => {
       const out: { p: Vec; s: number }[] = [];
       for (let s = 0; s <= t.length; s += 1) out.push({ p: pose(t, s).p, s });
@@ -671,6 +1532,16 @@ export class Simulation {
           // gleiche Startspur: erst dort, wo sich die Wege wieder treffen (nach dem Auseinanderlaufen)
           const sameStart = Math.hypot(sx[0].p[0] - sy[0].p[0], sx[0].p[1] - sy[0].p[1]) < 0.5;
           let hit: [number, number] | null = null, apart = !sameStart;
+          if (sameStart) {
+            // gemeinsamer Anfang: bis dorthin, wo die Wege auseinander sind
+            let split = 0;
+            for (let k = 0; k < Math.min(sx.length, sy.length); k++) {
+              split = sx[k].s;
+              if (Math.hypot(sx[k].p[0] - sy[k].p[0], sx[k].p[1] - sy[k].p[1]) > 2.6) break;
+            }
+            (X.siblings ??= []).push({ other: Y, split });
+            (Y.siblings ??= []).push({ other: X, split });
+          }
           for (const a of sx) {
             for (const b of sy) {
               const d = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
@@ -689,12 +1560,31 @@ export class Simulation {
     }
   }
 
-  /** Ein Fahrzeug auf einem kreuzenden Fahrweg hat den Konfliktpunkt noch nicht ganz passiert */
-  private conflictBusy(conn: Track): boolean {
-    // Stillstand im Knoten seit 10 s: gegenseitige Blockade — dann nicht mehr warten
-    if (this.time - (this.nodeMoved.get(conn.conn!.node.id) ?? 0) > 10) return false;
-    for (const cf of conn.conflicts ?? []) for (const u of cf.other.vehicles) if (u.s - u.len < cf.theirs + 1) return true;
+  /** letzte Bewegung eines Fahrzeugs im Knoten (Erkennung gegenseitiger Blockaden) */
+  private nodeMoved = new Map<string, number>();
+
+  /**
+   * Ein Fahrzeug auf einem kreuzenden Fahrweg hat den Konfliktpunkt noch nicht ganz passiert.
+   * Ausnahme gegenseitige Blockade: steht der Knoten still und das Fahrzeug dort wartet seinerseits
+   * auf meinen Fahrweg (es steht vor dem Konfliktpunkt, ich wäre vor ihm dort), darf ich fahren —
+   * aber nur, wenn mein eigener Weg bis hinter den Konfliktpunkt frei ist.
+   */
+  private conflictBusy(conn: Track, me?: Vehicle): boolean {
+    const still = this.time - (this.nodeMoved.get(conn.conn!.node.id) ?? 0) > 8;
+    for (const cf of conn.conflicts ?? [])
+      for (const u of cf.other.vehicles) {
+        if (u.s - u.len >= cf.theirs + 1) continue;
+        // steht weit vor dem Konfliktpunkt im Stau: wartet, kommt nicht in meinen Weg
+        if (still && me && u.v < 0.1 && cf.theirs - u.s > 3 && this.pathClear(conn, cf.mine)) continue;
+        return true;
+      }
     return false;
+  }
+
+  /** Mein Fahrweg ist bis hinter s frei (niemand darauf steht davor) */
+  private pathClear(conn: Track, s: number): boolean {
+    for (const x of conn.vehicles) if (x.s - x.len < s + 2) return false;
+    return true;
   }
 
   /** Linksabbieger: bevorrechtigter Verkehr auf kreuzenden Wegen ist gerade unterwegs zur Kreuzung */
@@ -713,9 +1603,7 @@ export class Simulation {
 
   private laneOfConn = new Map<Track, Track[]>();
   private lanesInto(conn: Track): Track[] {
-    let l = this.laneOfConn.get(conn);
-    if (!l) this.laneOfConn.set(conn, (l = this.tracks.filter((t) => t.lane?.conns?.includes(conn))));
-    return l;
+    return this.laneOfConn.get(conn) ?? [];
   }
 
   /** Strecke wechseln, wenn das Ende erreicht ist */
@@ -723,6 +1611,8 @@ export class Simulation {
     for (let guard = 0; guard < 4; guard++) {
       const t = v.track;
       if (t.lane) {
+        // Ziel mitten auf der Kante erreicht
+        if (v.destS >= 0 && v.route && v.ri === v.route.length - 1 && v.s >= v.destS - 0.5) return this.remove(v, true);
         const end = v.exit ? v.exit.at : t.length;
         if (v.s < end) return;
         if (!v.exit) return this.remove(v, true);
@@ -735,6 +1625,7 @@ export class Simulation {
         // Überhang begrenzen: nie über die nächste Haltelinie hinweg schieben (sehr nahe Knoten)
         // (bei vorgezogenem Kreuzungsrand ist der Abstand bauartbedingt und bleibt erhalten)
         const rest = end < 0 ? v.s - end : Math.min(v.s - end, 1);
+        if (v.route && v.ri + 1 < v.route.length && v.exit.to !== v.route[v.ri + 1]) this.counters.wrongLane++;
         this.move(v, v.exit.conn, rest);
         v.stopped = false;
       } else {
@@ -742,15 +1633,35 @@ export class Simulation {
         const rest = Math.min(v.s - t.length, 1);
         const to = t.conn!.to;
         this.move(v, to, t.conn!.entryS + rest);
-        v.exit = v.nextExit ?? this.chooseExit(to);
+        this.enterEdge(v, to);
+        v.exit = v.nextExit ?? this.pickExit(to, v, v.ri);
         v.nextExit = null;
       }
     }
   }
 
+  /** Neue Kante erreicht: Fahrzeit messen, Route fortschreiben oder neu planen */
+  private enterEdge(v: Vehicle, to: Track) {
+    const ei = to.lane!.ei;
+    const prev = v.route && v.ri >= 0 ? v.route[v.ri] : -1;
+    if (prev >= 0 && v.kind !== 'bike' && v.kind !== 'tram') {
+      this.ttSum[prev] += this.time - v.edgeT;
+      this.ttN[prev]++;
+    }
+    v.edgeT = this.time;
+    v.v0 = Math.min(PARAMS[v.kind].vmax, to.lane!.edge.speed) * v.vf;
+    if (!v.route) return;
+    if (v.route[v.ri + 1] === ei) v.ri++;
+    else if ((this.counters.detours++, !this.replan(v, ei))) {
+      v.route = null;
+      v.ri = -1;
+    }
+  }
+
   private move(v: Vehicle, to: Track, s: number) {
     const from = v.track.vehicles;
-    from.splice(from.indexOf(v), 1);
+    from.splice(v.i, 1);
+    for (let i = v.i; i < from.length; i++) from[i].i = i;
     v.track = to;
     v.s = s;
     v.waitFrom = null;
@@ -763,41 +1674,175 @@ export class Simulation {
     if (c) {
       const hn = this.holds.get('n:' + c.node.id);
       if (hn?.by === c.from.id) this.holds.delete('n:' + c.node.id);
+      const hr = this.holds.get('r:' + c.to.id);
+      if (hr?.by === c.from.id) this.holds.delete('r:' + c.to.id);
       const hm = this.holds.get('m:' + c.to.id);
       if (hm?.by === to.id) this.holds.delete('m:' + c.to.id);
     }
+    v.i = to.vehicles.length;
     to.vehicles.push(v);
   }
 
   private remove(v: Vehicle, arrived: boolean) {
+    if (v.lcFrom) this.dropGhost(v);
     const list = v.track.vehicles;
-    list.splice(list.indexOf(v), 1);
-    this.vehicles.splice(this.vehicles.indexOf(v), 1);
+    list.splice(v.i, 1);
+    for (let i = v.i; i < list.length; i++) list[i].i = i;
+    const all = this.vehicles;
+    const last = all.pop()!;
+    if (last !== v) {
+      all[v.k] = last;
+      last.k = v.k;
+    }
     if (arrived) {
       this.arrived++;
-      this.travel += this.time - v.born;
+      if (v.dest >= 0) v.track.lane?.ei === v.dest ? this.counters.atDest++ : this.counters.offDest++;
+      const tt = this.time - v.born;
+      this.travel += tt;
+      if (v.kind !== 'bike' && v.kind !== 'tram' && v.free > 0) this.recent.push({ t: this.time, delay: Math.max(0, tt - v.free) });
+      else this.recent.push({ t: this.time, delay: -1 });
+    }
+  }
+
+  // ---- Messung -----------------------------------------------------------------
+
+  /** Verkehrslage je Kante, Rückstau, Fahrzeitschätzung für die Wegewahl; Verlauf je Minute */
+  private measure() {
+    this.lastMetrics = this.time;
+    const { level, queue, count } = this.metrics;
+    const E = this.net.edges.length;
+    for (let e = 0; e < E; e++) {
+      let n = 0, sv = 0, q = 0, occ = 0, cap = 0;
+      for (const t of this.edgeLanes[e]) {
+        const a = t.vehicles;
+        if (t.lane!.lane.cls === 'car') cap += t.length;
+        if (!a.length) continue;
+        n += a.length;
+        for (const x of a) (sv += x.v), (occ += x.len + 2);
+        // Rückstau: zusammenhängend stehende Fahrzeuge ab dem vordersten
+        const front = a[a.length - 1];
+        const stopAt = front.exit ? front.exit.stop : t.length;
+        if (front.v < 1.5 && stopAt - front.s < 15) {
+          let tail = front.s - front.len;
+          for (let i = a.length - 2; i >= 0; i--) {
+            const x = a[i];
+            if (x.v > 2 || tail - x.s > 12) break;
+            tail = x.s - x.len;
+          }
+          q = Math.max(q, stopAt - tail);
+        }
+      }
+      count[e] = n;
+      queue[e] = q;
+      const ref = this.edgeSpeed[e];
+      // langsam und dicht = rot; zwei Wagen an der Ampel färben die Strecke nicht
+      const slow = n ? 1 - Math.min(1, sv / n / Math.max(ref * 0.85, 1)) : 0;
+      level[e] = 1 - slow * Math.min(1, (occ / Math.max(cap, 1)) * 2.5);
+      // Fahrzeitschätzung: gemessene Durchfahrten, dazu der aktuelle Stau
+      const len = this.edgeLanes[e][0]?.length ?? 0;
+      const meas = this.ttN[e] ? this.ttSum[e] / this.ttN[e] : this.freeTT[e];
+      const jam = n && sv / n < 2 ? len / Math.max(sv / n, 0.5) : 0;
+      const target = Math.min(600, Math.max(this.freeTT[e], meas, jam + q / 7 * 2));
+      this.cost[e] = this.cost[e] * 0.8 + target * 0.2;
+      if (this.ttN[e] > 20) (this.ttSum[e] /= 2), (this.ttN[e] /= 2);
+      else if (!n && this.ttN[e]) (this.ttSum[e] *= 0.9), (this.ttN[e] *= 0.9);
+    }
+    // Neuplanung im Stau: wer lange steht, sucht einen anderen Weg
+    if (this.cfg.routing)
+      for (const v of this.vehicles) {
+        if (!v.route || !v.track.lane || v.cleared || v.replanAt > this.time || v.v > 1) continue;
+        v.replanAt = this.time + 30 + this.rnd() * 30;
+        if (v.waitFrom === null && v.track.vehicles.length - v.i < 4) continue;
+        const ei = v.track.lane.ei;
+        const old = v.route, oldRi = v.ri;
+        let oldCost = 0;
+        for (let j = oldRi; j < old.length; j++) oldCost += this.cost[old[j]];
+        if (!this.replan(v, ei)) {
+          v.route = old;
+          v.ri = oldRi;
+          continue;
+        }
+        let nc = 0;
+        for (const e of v.route!) nc += this.cost[e];
+        // nur wechseln, wenn deutlich schneller
+        if (nc > oldCost * 0.85 - 10) {
+          v.route = old;
+          v.ri = oldRi;
+        } else {
+          this.counters.replans++;
+          if (!v.cleared) v.exit = this.pickExit(v.track, v, v.ri);
+        }
+      }
+    // Verlauf
+    while (this.recentHead < this.recent.length && this.recent[this.recentHead].t < this.time - 900) this.recentHead++;
+    if (this.recentHead > 2000) (this.recent = this.recent.slice(this.recentHead)), (this.recentHead = 0);
+    if (this.time - this.lastSeries >= 60) {
+      this.lastSeries = this.time;
+      const s = this.stats();
+      this.series.push({ clock: s.clock, vehicles: s.vehicles, speed: s.meanSpeed * 3.6, throughput: s.throughput, delay: s.meanDelay });
+      if (this.series.length > 24 * 60) this.series.shift();
     }
   }
 
   /** Lage eines Fahrzeugs (Mitte) und Fahrtrichtung */
   vehiclePose(v: Vehicle): { p: Vec; h: Vec } {
-    const front = pose(v.track, v.s);
-    const back = this.pointBehind(v, v.len);
-    const h: Vec = [front.p[0] - back[0], front.p[1] - back[1]];
-    const l = Math.hypot(h[0], h[1]) || 1;
-    return { p: [(front.p[0] + back[0]) / 2, (front.p[1] + back[1]) / 2], h: l > 0.2 ? [h[0] / l, h[1] / l] : front.h };
+    this.displayPose(v);
+    return { p: [v.cx, v.cy], h: [v.hx, v.hy] };
+  }
+
+  /** Zufahrten mit aktueller Nachfrage */
+  entries(): EntryInfo[] {
+    return this.sources.map((s) => ({
+      id: s.id,
+      key: s.node.key,
+      pos: s.node.pos,
+      inLanes: s.lanes.length,
+      outLanes: s.outLanes,
+      roadId: (s.lanes[0] ?? s.extra[0]?.lane)?.lane!.edge.roadId ?? '',
+      demand: this.demandOf(s),
+      entered: s.entered,
+      backlog: s.backlog,
+      counted: !!s.counts,
+    }));
   }
 
   stats(): SimStats {
     const n = this.vehicles.length;
+    let sv = 0;
+    for (const v of this.vehicles) sv += v.v;
+    let dsum = 0, dn = 0, arr = 0;
+    for (let i = this.recentHead; i < this.recent.length; i++) {
+      const r = this.recent[i];
+      if (r.t < this.time - 900) continue;
+      arr++;
+      if (r.delay >= 0) (dsum += r.delay), dn++;
+    }
+    const win = Math.min(900, Math.max(60, this.time));
+    let backlog = 0, demand = 0, maxQueue = 0;
+    for (const s of this.sources) (backlog += s.backlog), (demand += s.rate);
+    for (const q of this.metrics.queue) maxQueue = Math.max(maxQueue, q);
     return {
       time: this.time,
+      clock: this.clock,
       vehicles: n,
       arrived: this.arrived,
-      meanSpeed: n ? this.vehicles.reduce((s, v) => s + v.v, 0) / n : 0,
+      meanSpeed: n ? sv / n : 0,
       meanTravel: this.arrived ? this.travel / this.arrived : 0,
+      meanDelay: dn ? dsum / dn : 0,
+      throughput: (arr / win) * 3600,
+      backlog,
+      demand,
+      maxQueue,
     };
   }
+}
+
+/** erstes Fahrzeug einer Strecke ab Lage s (Liste ist nach Lage sortiert) */
+function firstFrom(t: Track | undefined, s: number): Vehicle | undefined {
+  if (!t) return undefined;
+  const a = t.vehicles;
+  for (let i = 0; i < a.length; i++) if (a[i].s >= s) return a[i];
+  return undefined;
 }
 
 /** Winkel von a bis b gegen den Uhrzeigersinn, 0 … 2π */
@@ -809,7 +1854,7 @@ function ccw(a: number, b: number): number {
 }
 
 /** kleiner, reproduzierbarer Zufallsgenerator */
-function mulberry(seed: number) {
+export function mulberry(seed: number) {
   let a = seed;
   return () => {
     a |= 0;
