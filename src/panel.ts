@@ -4,7 +4,7 @@ import { LngLatBounds } from 'maplibre-gl';
 import { stripColor } from './decor';
 import type { Editor } from './editor';
 import { exportSvg } from './export';
-import { addTurnLane, approachesAt } from './lanes';
+import { addTurnLane, approachesAt, type Approach } from './lanes';
 import { BASEMAPS, exportPng, exportSize, setBasemap, setDesignOpacity, type Basemap } from './map';
 import {
   CONTROL_LABELS,
@@ -27,7 +27,8 @@ import {
   type StripType,
 } from './model';
 import { buildNetwork } from './network';
-import { armsAt, detachEnd, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setJunction, type Net } from './core/net';
+import { armsAt, detachEnd, removeCorridor, removeEvent, setCorridorProps, setEventProfile, type Net } from './core/net';
+import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { presetPicker } from './presets';
 import type { SimStats } from './sim';
@@ -472,11 +473,16 @@ export class Panel {
   // ---- Kreuzung --------------------------------------------------------------
 
   private nodeView(key: string): (Node | null)[] {
-    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key].junction) };
-    const set = (patch: Partial<JunctionSettings>) => this.change((net) => setJunction(net, key, { ...st, ...patch }));
+    // Kreuzungsbereich aus mehreren Knoten: Einstellungen gelten für alle
+    const info = this.getBuilt().junctions?.get(key);
+    const net0 = this.store.project.net;
+    const { members, settings } = areaOf(net0, key, info);
+    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(settings) };
+    const set = (patch: Partial<JunctionSettings>) => this.change((net) => setClusterJunction(net, members, { ...st, ...patch }));
     const rb = st.kind !== 'cross';
     const control = controlOf(st);
-    const arms = approachesAt(this.store.project.net, key);
+    const outer = info ? new Set(info.arms.map((a) => a.armId)) : null;
+    const arms = members.flatMap((m) => approachesAt(net0, m)).filter((a) => !outer || outer.has(a.armId));
     const laneEdit = this.editor.laneEdit;
     const crossingOptions = Object.entries(CROSSING_LABELS).map(([value, label]) => ({ value: value as Crossing, label }));
 
@@ -484,7 +490,7 @@ export class Panel {
       h(
         'header',
         { class: 'inspector-head' },
-        h('div', { class: 'kicker' }, this.back(), h('span', {}, 'Knotenpunkt')),
+        h('div', { class: 'kicker' }, this.back(), h('span', {}, members.length > 1 ? `Kreuzungsbereich · ${members.length} Knoten` : 'Knotenpunkt')),
         h('div', { class: 'title' }, KIND_LABELS[st.kind]),
         h('div', { class: 'muted small' }, [...new Set(arms.map((a) => a.name))].join(' · ')),
       ),
@@ -534,7 +540,7 @@ export class Panel {
         h(
           'div',
           { class: 'arms' },
-          ...arms.map((x, i) =>
+          ...arms.map((x) =>
             h(
               'div',
               { class: 'arm', 'data-arm': x.label },
@@ -572,8 +578,8 @@ export class Panel {
                 : h(
                     'div',
                     { class: 'arm-controls' },
-                    button('Linksabbieger', () => this.turnLane(key, i, 'left'), { icon: 'plus', kind: 'ghost', action: 'turn-left', title: 'Abbiegespur (50 m) mit Verziehung anlegen' }),
-                    button('Rechtsabbieger', () => this.turnLane(key, i, 'right'), { icon: 'plus', kind: 'ghost', action: 'turn-right' }),
+                    button('Linksabbieger', () => this.turnLane(x, 'left'), { icon: 'plus', kind: 'ghost', action: 'turn-left', title: 'Abbiegespur (50 m) mit Verziehung anlegen' }),
+                    button('Rechtsabbieger', () => this.turnLane(x, 'right'), { icon: 'plus', kind: 'ghost', action: 'turn-right' }),
                   ),
             ),
           ),
@@ -622,7 +628,7 @@ export class Panel {
             title: 'Straßenenden voneinander trennen (Alt beim Ziehen eines Punkts löst nur eine Straße)',
             action: 'detach',
           }),
-          button('Standard wiederherstellen', () => this.change((net) => setJunction(net, key, undefined)), { kind: 'ghost' }),
+          button('Standard wiederherstellen', () => this.change((net) => setClusterJunction(net, members, undefined)), { kind: 'ghost' }),
         ),
       ),
     ];
@@ -639,9 +645,8 @@ export class Panel {
     });
   }
 
-  private turnLane(key: string, i: number, turn: 'left' | 'right') {
-    const a = approachesAt(this.store.project.net, key)[i];
-    const ok = !!a && this.store.edit((net) => addTurnLane(net, a, turn));
+  private turnLane(a: Approach, turn: 'left' | 'right') {
+    const ok = this.store.edit((net) => addTurnLane(net, a, turn));
     if (!ok) alert('Hier lässt sich keine Abbiegespur anlegen: In dieser Zufahrt gibt es keinen Fahrstreifen.');
   }
 

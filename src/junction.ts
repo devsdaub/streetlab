@@ -11,6 +11,7 @@ import {
   mul,
   offsetPolyline,
   pointAt,
+  simpleRing,
   slicePolyline,
   type Vec,
 } from './geometry';
@@ -33,6 +34,8 @@ const DEG = Math.PI / 180;
 const WHITE = '#f4f4f0';
 const YELLOW = '#f2c230';
 const CURB = '#ece4d8';
+/** größter Rückschnitt an spitzen Ecken (Gabelungen unter 60°), sonst wird der Bogen kleiner (m) */
+const ACUTE_TRIM = 15;
 /** Länge einer Fußgängerquerung in Fahrtrichtung (m) */
 const CROSSING_LEN = 4;
 
@@ -58,6 +61,12 @@ export interface ArmInput {
   uniform?: number;
   /** Fingerabdruck des Arms (Geometrie + Querschnitt) für den Zwischenspeicher */
   sig?: string;
+  /** Knoten-ID, an dem der Arm hängt (Kreuzungsbereich aus mehreren Knoten) */
+  node?: string;
+  /** Verbindungsstück zwischen zwei Knoten desselben Bereichs */
+  internal?: boolean;
+  /** Länge ab Knoten, die diesem Knoten zusteht (Rest gehört dem Knoten am anderen Ende) */
+  share?: number;
 }
 
 interface ArmStrip {
@@ -73,9 +82,13 @@ interface ArmStrip {
 interface Arm extends ArmInput {
   local: Vec[];
   len: number;
+  /** Lage des eigenen Knotens (Ursprung der Armgeraden) */
+  o: Vec;
   d: Vec;
   n: Vec;
   ang: number;
+  /** Winkel für die Reihenfolge um den Knoten bzw. um die Kreismitte */
+  pa: number;
   strips: ArmStrip[];
   hasCw: boolean;
   /** Fahrbahnkanten */
@@ -107,7 +120,16 @@ export type Move = 'left' | 'straight' | 'right';
 
 /** Daten für den Kreuzungseditor (Spurverbindungen wie im Traffic Manager) */
 export interface JunctionInfo {
-  arms: { armId: string; roadId: string; ang: number }[];
+  /** Schlüssel der Kreuzung: führender Knoten (Einstellungen), bei einem Knoten dessen ID */
+  key: string;
+  /** Knoten des Kreuzungsbereichs (einer oder mehrere) */
+  nodes: string[];
+  /** Mitte des Bereichs */
+  center: LngLat;
+  /** Segmente der Verbindungsstücke innerhalb des Bereichs (gehören zur Kreuzungsfläche) */
+  inner: string[];
+  /** äußere Arme (ohne Verbindungsstücke) mit ihrem Knoten */
+  arms: { armId: string; roadId: string; ang: number; node: string }[];
   /** Fahrstreifen-Enden am Kreuzungsrand (bike = Radstreifen) */
   lanes: { id: string; armId: string; kind: 'in' | 'out'; bike: boolean; pos: LngLat; stop?: LngLat }[];
   links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[] }[];
@@ -153,13 +175,16 @@ function makeArm(input: ArmInput, toLocal: (p: LngLat) => Vec): Arm | null {
     while (last < strips.length - 1 && STRIP_TYPES[strips[last + 1].type].carriageway) last++;
   }
 
+  const ang = Math.atan2(d[1], d[0]);
   return {
     ...input,
     local,
     len,
+    o: local[0],
     d,
     n: leftNormal(d),
-    ang: Math.atan2(d[1], d[0]),
+    ang,
+    pa: ang,
     strips,
     hasCw,
     cL: strips[first].l,
@@ -168,6 +193,17 @@ function makeArm(input: ArmInput, toLocal: (p: LngLat) => Vec): Arm | null {
     right: hasCw ? strips.slice(last + 1) : [],
     trim: 0.5,
   };
+}
+
+/** schmaler Rest: mittlere Breite (2·Fläche/Umfang) unter 0,3 m bei mehr als 3 m Umfang */
+function sliver(pts: Vec[]): boolean {
+  let a = 0, per = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [p, q] = [pts[i], pts[(i + 1) % pts.length]];
+    a += p[0] * q[1] - q[0] * p[1];
+    per += Math.hypot(q[0] - p[0], q[1] - p[1]);
+  }
+  return per > 3 && Math.abs(a) / per < 0.3;
 }
 
 function arcPoints(c: Vec, r: number, a0: number, sweep: number, r1 = r): Vec[] {
@@ -228,12 +264,12 @@ const angleOf = (v: Vec, c: Vec = [0, 0]) => Math.atan2(v[1] - c[1], v[0] - c[0]
 
 /** Kreisbogen (Radius r), der die linke Kante von a mit der rechten Kante von b verbindet. */
 function fillet(a: Arm, offA: number, b: Arm, offB: number, r: number) {
-  const hit = intersectLines(mul(a.n, offA + r), a.d, mul(b.n, offB - r), b.d);
+  const hit = intersectLines(add(a.o, mul(a.n, offA + r)), a.d, add(b.o, mul(b.n, offB - r)), b.d);
   if (!hit || hit[0] < 0 || hit[1] < 0) return null;
   const [s, t] = hit;
-  const c = add(mul(a.d, s), mul(a.n, offA + r));
-  const ta = add(mul(a.d, s), mul(a.n, offA));
-  const tb = add(mul(b.d, t), mul(b.n, offB));
+  const c = add(a.o, add(mul(a.d, s), mul(a.n, offA + r)));
+  const ta = add(a.o, add(mul(a.d, s), mul(a.n, offA)));
+  const tb = add(b.o, add(mul(b.d, t), mul(b.n, offB)));
   const a0 = angleOf(ta, c);
   return { s, t, arc: arcPoints(c, r, a0, shortSweep(a0, angleOf(tb, c))) };
 }
@@ -244,17 +280,25 @@ function fillet(a: Arm, offA: number, b: Arm, offB: number, r: number) {
  */
 function circleFillet(arm: Arm, off: number, sigma: 1 | -1, R: number, rf: number) {
   const oc = off + sigma * rf;
-  const h = (R + rf) ** 2 - oc ** 2;
-  if (h <= 0) return null;
-  const s = Math.sqrt(h);
-  const c = add(mul(arm.d, s), mul(arm.n, oc));
-  const t1 = add(mul(arm.d, s), mul(arm.n, off));
+  const s = alongToRadius(arm, oc, R + rf);
+  if (s === null) return null;
+  const c = add(arm.o, add(mul(arm.d, s), mul(arm.n, oc)));
+  const t1 = add(arm.o, add(mul(arm.d, s), mul(arm.n, off)));
   const t2 = mul(c, R / (R + rf));
   const a0 = angleOf(t1, c);
   return { s, pts: arcPoints(c, rf, a0, shortSweep(a0, angleOf(t2, c))), end: t2 };
 }
 
-/** Seitenstreifen beider Seiten passend zusammenführen. */
+/** Strecke entlang der Armgeraden (Querversatz off), bis sie den Kreis mit Radius r um die Mitte schneidet */
+function alongToRadius(arm: Arm, off: number, r: number): number | null {
+  const q = add(arm.o, mul(arm.n, off));
+  const b = q[0] * arm.d[0] + q[1] * arm.d[1];
+  const h = b * b - (q[0] * q[0] + q[1] * q[1] - r * r);
+  if (h <= 0) return null;
+  const s = -b + Math.sqrt(h);
+  return s > 0 ? s : null;
+}
+
 /**
  * Seitenstreifen beider Arme um die Ecke zusammenführen. Zugeordnet wird von außen nach innen
  * (gleiche Typen gehen ineinander über); was nur auf einer Seite existiert, läuft um die Ecke
@@ -267,7 +311,7 @@ function sideLayout(A: ArmStrip[], B: ArmStrip[]) {
   for (let i = n - 1; i >= 0; i--)
     for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i].type === b[j].type ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
   const w = (x: ArmStrip) => x.l - x.r;
-  const rows: { type: StripType; wa: number; wb: number }[] = [];
+  let rows: { type: StripType; wa: number; wb: number }[] = [];
   let i = 0, j = 0;
   while (i < n || j < m) {
     if (i < n && j < m && a[i].type === b[j].type) rows.push({ type: a[i].type, wa: w(a[i++]), wb: w(b[j++]) });
@@ -275,6 +319,19 @@ function sideLayout(A: ArmStrip[], B: ArmStrip[]) {
     else rows.push({ type: b[j].type, wa: 0, wb: w(b[j++]) });
   }
   rows.reverse();
+  // Streifen nur auf einer Seite (Grün an der einen Straße, an der anderen nicht) enden an der
+  // Ecke; ihre Breite übernimmt ein durchgehender Streifen, bevorzugt der Gehweg
+  const both = rows.filter((r) => r.wa > 0 && r.wb > 0);
+  if (both.length && both.length < rows.length) {
+    const walk = both.find((r) => r.type === 'sidewalk');
+    rows.forEach((r, i) => {
+      if (r.wa > 0 && r.wb > 0) return;
+      const target = walk ?? rows.slice(i + 1).find((x) => x.wa > 0 && x.wb > 0) ?? rows.slice(0, i).reverse().find((x) => x.wa > 0 && x.wb > 0)!;
+      target.wa += r.wa;
+      target.wb += r.wb;
+    });
+    rows = both;
+  }
   return { types: rows.map((r) => r.type), wa: rows.map((r) => r.wa), wb: rows.map((r) => r.wb) };
 }
 
@@ -290,70 +347,112 @@ export function buildJunction(
     .map((i) => makeArm(i, proj.fwd))
     .filter((a): a is Arm => !!a)
     .sort((x, y) => x.ang - y.ang);
-  const res: JunctionResult = { info: { arms: [], lanes: [], links: [] }, surfaces: [], markings: [], decor: [], trims: [] };
+  const nodes = [...new Set(inputs.map((i) => i.node ?? key))];
+  const inner0 = [...new Set(inputs.filter((i) => i.internal).flatMap((i) => i.segId.split('+')))].sort();
+  const res: JunctionResult = { info: { key, nodes, center: node, inner: inner0, arms: [], lanes: [], links: [] }, surfaces: [], markings: [], decor: [], trims: [] };
   if (arms.length < 2) return res;
-  const roundabout = st.kind !== 'cross' && arms.every((a) => a.hasCw);
+  /** Kreuzungsbereich aus mehreren Knoten */
+  const cluster = nodes.length > 1;
+  /** äußere Arme: alle außer den Verbindungsstücken innerhalb des Bereichs */
+  const ext = arms.filter((a) => !a.internal);
+  const roundabout = st.kind !== 'cross' && ext.every((a) => a.hasCw);
   const mini = roundabout && st.kind === 'mini';
   const R = st.rbRadius;
   const crossingOf = (x: { armId: string }) => st.armCrossing?.[x.armId] ?? st.crossing;
 
-  // 1. Ecken: Ausrundungen je Kante, daraus die Rückschnitte der Arme
-  const corners: Corner[] = arms.map((a, i) => {
-    const b = arms[(i + 1) % arms.length];
-    let gap = b.ang - a.ang;
+  // 1. Ecken: Ausrundungen je Kante, daraus die Rückschnitte der Arme. Reihenfolge je Knoten;
+  // im Kreisverkehr aus mehreren Knoten um die Kreismitte (Verbindungsstücke liegen unter dem Ring)
+  const groups: Arm[][] = [];
+  if (roundabout) {
+    if (cluster)
+      for (const a of ext) {
+        const s = alongToRadius(a, 0, R + 1);
+        const q = s === null ? a.d : add(a.o, mul(a.d, s));
+        a.pa = Math.atan2(q[1], q[0]);
+      }
+    groups.push(ext.slice().sort((x, y) => x.pa - y.pa));
+  } else {
+    const byNode = new Map<string, Arm[]>();
+    for (const a of arms) {
+      const k = a.node ?? key;
+      const g = byNode.get(k);
+      if (g) g.push(a);
+      else byNode.set(k, [a]);
+    }
+    groups.push(...byNode.values());
+  }
+  const corners: Corner[] = groups.flatMap((g) => g.map((a, i) => {
+    const b = g[(i + 1) % g.length];
+    let gap = b.pa - a.pa;
     if (gap <= 0) gap += 2 * Math.PI;
     const { types, wa, wb } = sideLayout(a.left, b.right);
     const radius = a.hasCw && b.hasCw ? st.radius : 1.5;
-    const bounds: Boundary[] = [];
-    let da = 0, db = 0;
-    for (let k = 0; k <= types.length; k++) {
-      const offA = a.cL + da, offB = b.cR - db;
-      const r = Math.max(radius - (da + db) / 2, 0.75);
-      let mid: Vec[] = [];
-      if (roundabout) {
-        const fa = circleFillet(a, offA, 1, R + da, r);
-        const fb = circleFillet(b, offB, -1, R + db, r);
-        if (fa && fb) {
-          const a0 = angleOf(fa.end);
-          let sweep = angleOf(fb.end) - a0;
-          while (sweep < 0) sweep += 2 * Math.PI;
-          // Ausrundungen überlappen (Arme zu dicht) → ohne Kreisstück verbinden
-          const ring = sweep < Math.min(gap + 0.5, 2 * Math.PI - 0.05) ? arcPoints([0, 0], R + da, a0, sweep, R + db) : [];
-          mid = [...fa.pts, ...ring, ...fb.pts.slice().reverse()];
-          a.trim = Math.max(a.trim, fa.s + 0.5);
-          b.trim = Math.max(b.trim, fb.s + 0.5);
-        }
-      } else if (gap < 175 * DEG) {
-        let f = fillet(a, offA, b, offB, r);
-        for (let rr = r * 0.7; f && (f.s > (a.maxTrim ?? Infinity) || f.t > (b.maxTrim ?? Infinity)) && rr >= 0.4; rr *= 0.7) {
-          f = fillet(a, offA, b, offB, rr);
-        }
-        if (f) {
-          mid = f.arc;
-          a.trim = Math.max(a.trim, f.s);
-          b.trim = Math.max(b.trim, f.t);
-        }
-      } else if (gap > 185 * DEG) {
-        // Außenseite eines Knicks: Gehrung statt Ausrundung
-        const hit = intersectLines(mul(a.n, offA), a.d, mul(b.n, offB), b.d);
-        if (hit && Math.abs(hit[0]) < 30 && Math.abs(hit[1]) < 30) mid = [add(mul(a.d, hit[0]), mul(a.n, offA))];
-      }
-      bounds.push({ offA, offB, mid });
+    // Kanten der Ecke: Bordstein (k = 0) und die Grenzen der Seitenstreifen nach außen
+    const offs: { offA: number; offB: number; dd: number }[] = [];
+    for (let k = 0, da = 0, db = 0; k <= types.length; k++) {
+      offs.push({ offA: a.cL + da, offB: b.cR - db, dd: (da + db) / 2 });
       da += wa[k] ?? 0;
       db += wb[k] ?? 0;
     }
+    let mids: Vec[][] = offs.map(() => []);
+    if (roundabout) {
+      mids = offs.map(({ offA, offB, dd }) => {
+        const r = Math.max(radius - dd, 0.75);
+        const [da, db] = [offA - a.cL, b.cR - offB];
+        const fa = circleFillet(a, offA, 1, R + da, r);
+        const fb = circleFillet(b, offB, -1, R + db, r);
+        if (!fa || !fb) return [];
+        const a0 = angleOf(fa.end);
+        let sweep = angleOf(fb.end) - a0;
+        while (sweep < 0) sweep += 2 * Math.PI;
+        // Ausrundungen überlappen (Arme zu dicht) → ohne Kreisstück verbinden
+        const ring = sweep < Math.min(gap + 0.5, 2 * Math.PI - 0.05) ? arcPoints([0, 0], R + da, a0, sweep, R + db) : [];
+        a.trim = Math.max(a.trim, fa.s + 0.5);
+        b.trim = Math.max(b.trim, fb.s + 0.5);
+        return [...fa.pts, ...ring, ...fb.pts.slice().reverse()];
+      });
+    } else if (gap < 175 * DEG) {
+      // ein Radius für die ganze Ecke (Kanten bleiben gleichlaufend); so weit verkleinert, dass die
+      // Ausrundung in den Anteil des Arms passt — spitze Ecken (Gabelungen) höchstens ACUTE_TRIM lang
+      const cap = (x: Arm) => Math.min(x.maxTrim ?? Infinity, x.len - 0.3, ARM_LOOKAHEAD - 1, gap < 60 * DEG ? ACUTE_TRIM : Infinity);
+      const [capA, capB] = [cap(a), cap(b)];
+      for (let r0 = radius; ; r0 *= 0.7) {
+        const fs = offs.map((o) => fillet(a, o.offA, b, o.offB, Math.max(r0 - o.dd, Math.min(0.75, r0))));
+        if (r0 * 0.7 >= 0.4 && fs.some((f) => f && (f.s > capA || f.t > capB))) continue;
+        mids = fs.map((f) => f?.arc ?? []);
+        for (const f of fs) {
+          if (!f) continue;
+          a.trim = Math.max(a.trim, f.s);
+          b.trim = Math.max(b.trim, f.t);
+        }
+        break;
+      }
+    } else if (gap > 185 * DEG) {
+      // Außenseite eines Knicks: Gehrung statt Ausrundung, bei spitzem Knick abgeschrägt
+      mids = offs.map(({ offA, offB }) => {
+        const hit = intersectLines(add(a.o, mul(a.n, offA)), a.d, add(b.o, mul(b.n, offB)), b.d);
+        const limit = Math.max(3, 1.5 * Math.max(Math.abs(offA), Math.abs(offB)));
+        return hit && Math.abs(hit[0]) < limit && Math.abs(hit[1]) < limit ? [add(a.o, add(mul(a.d, hit[0]), mul(a.n, offA)))] : [];
+      });
+    }
+    const bounds: Boundary[] = offs.map((o, k) => ({ offA: o.offA, offB: o.offB, mid: mids[k] }));
     return { a, b, bounds, types, wa, wb };
-  });
+  }));
 
   for (const a of arms) {
-    if (roundabout) a.trim = Math.max(a.trim, R + 1);
+    if (roundabout && a.internal) {
+      // Verbindungsstück unter dem Ring: ganz der Kreuzung zugeschlagen
+      a.trim = Math.min(a.share ?? a.len / 2, a.len);
+      continue;
+    }
+    if (roundabout) a.trim = Math.max(a.trim, cluster ? alongToRadius(a, 0, R + 1) ?? R + 1 : R + 1);
     a.trim = Math.min(a.trim, Math.max(0, a.len - 0.3), a.maxTrim ?? Infinity, ARM_LOOKAHEAD - 1);
   }
   /**
    * Bis wohin (Bogenlänge ab Knoten) dieser Knoten Elemente auf einen Arm setzen darf: Liegt am
-   * anderen Ende ein weiterer Knoten, gehört jedem die Hälfte. Was nicht passt, wird verkürzt oder entfällt.
+   * anderen Ende ein weiterer Knoten, gehört jedem sein Anteil. Was nicht passt, wird verkürzt oder entfällt.
    */
-  const reach = (x: Arm) => Math.min(x.len, x.both ? (x.length ?? x.len) / 2 : x.length ?? x.len);
+  const reach = (x: Arm) => Math.min(x.len, x.share ?? (x.both ? (x.length ?? x.len) / 2 : x.length ?? x.len));
 
   // 2. Flächen
   const ends = new Map(
@@ -382,19 +481,64 @@ export function buildJunction(
       a += p[0] * q[1] - q[0] * p[1];
     }
     if (Math.abs(a) < 0.004) return; // doppelte Fläche: unter 0,002 m² ist nichts zu sehen
-    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}) }, geometry: { type: 'Polygon', coordinates: [ring(pts)] } });
+    // Flächen ohne gefaltete Ecken (Markierungen sind einfache Formen)
+    const shape = to === res.surfaces && pts.length > 3 ? simpleRing(dedupe(pts, 0.01)) : pts;
+    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}) }, geometry: { type: 'Polygon', coordinates: [ring(shape)] } });
   };
   const anyCw = arms.some((a) => a.hasCw);
 
-  const asphalt: Vec[] = [];
   /** Ausrundung auf den tatsächlichen Rückschnitt begrenzen: Punkte jenseits davon würden die Ecke falten */
   const clip = (c: Corner, mid: Vec[]) => mid.filter((p) => projS(c.a, p) <= c.a.trim + 0.01 && projS(c.b, p) <= c.b.trim + 0.01);
-  for (const c of corners) asphalt.push(at(c.a, c.a.cR), at(c.a, c.a.cL), ...clip(c, c.bounds[0].mid));
-  // Nur Fußwege (Fußgängerzone, Platz): Hülle der Armenden — Ausrundungen zwischen schräg
-  // einmündenden Wegen würden die Fläche sonst falten
-  push(res.surfaces, anyCw ? asphalt : convexHull(asphalt), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
+  /** Ecken am Außenrand der Fläche (bei mehreren Knoten nicht die Innenecken zwischen Verbindungsstücken) */
+  let outer: Set<Corner> | null = null;
+  if (cluster && !roundabout) {
+    // Umlauf um den Bereich: Arm → Ecke → nächster Arm; Verbindungsstücke entlang ihrer Kante
+    const cornerOf = new Map(corners.map((c) => [c.a, c]));
+    const twinOf = new Map<Arm, Arm>();
+    for (const a of arms) {
+      if (!a.internal) continue;
+      const t = arms.find((b) => b !== a && b.internal && b.segId === a.segId && b.atStart !== a.atStart);
+      if (t) twinOf.set(a, t);
+    }
+    outer = new Set();
+    const seen = new Set<Arm>();
+    for (const e of ext) {
+      if (seen.has(e)) continue;
+      const path: Vec[] = [];
+      let cur = e;
+      for (let guard = 0; guard <= 2 * arms.length; guard++) {
+        let from = cur;
+        const tw = twinOf.get(cur);
+        if (tw) {
+          path.push(at(cur, cur.cR));
+          const s0 = cur.trim, s1 = cur.len - tw.trim;
+          if (s1 - s0 > 0.2) path.push(...offsetPolyline(slicePolyline(cur.local, s0, s1), cur.cR).slice(1, -1));
+          path.push(at(tw, tw.cL));
+          from = tw;
+        } else {
+          seen.add(cur);
+          path.push(at(cur, cur.cR), at(cur, cur.cL));
+        }
+        const c = cornerOf.get(from);
+        if (!c) break;
+        outer.add(c);
+        path.push(...clip(c, c.bounds[0].mid));
+        cur = c.b;
+        if (cur === e) break;
+      }
+      push(res.surfaces, path, anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
+    }
+  } else {
+    const asphalt: Vec[] = [];
+    for (const c of corners) asphalt.push(at(c.a, c.a.cR), at(c.a, c.a.cL), ...clip(c, c.bounds[0].mid));
+    // Nur Fußwege (Fußgängerzone, Platz) oder gefaltete Fläche (spitz zusammenlaufende
+    // Einbahnen, Wendestelle): Hülle der Armenden
+    const folded = anyCw && sliver(simpleRing(dedupe(asphalt, 0.01)));
+    push(res.surfaces, anyCw && !folded ? asphalt : convexHull(asphalt), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
+  }
 
   for (const c of corners) {
+    if (outer && !outer.has(c)) continue;
     const paths = c.bounds.map((bd) => [at(c.a, bd.offA), ...clip(c, bd.mid), at(c.b, bd.offB)]);
     /**
      * Streifen, den es nur auf einer Seite der Ecke gibt (Gehweg an der einen Straße, an der
@@ -410,9 +554,11 @@ export function buildJunction(
       const color = type === 'median' ? STRIP_TYPES.sidewalk.color : STRIP_TYPES[type].color;
       // auch wenn eine der Ausrundungen fehlt (Bogenmitte läge hinter dem Knoten): dann endet der
       // Streifen an der Armkante, statt bis zum Rückschnitt des anderen Arms auszulaufen
-      const oneSided = (c.wa[k] === 0 || c.wb[k] === 0) && (c.bounds[k].mid.length > 1 || c.bounds[k + 1].mid.length > 1);
+      const oneSided = c.wa[k] === 0 || c.wb[k] === 0;
       const side = c.wb[k] === 0 ? 'a' : 'b';
       const poly = oneSided ? [...half(k, side), ...half(k + 1, side).reverse()] : [...paths[k], ...paths[k + 1].slice().reverse()];
+      // auslaufender Streifen, der nur noch ein schmaler Rest wäre: endet am Rückschnitt
+      if (oneSided && sliver(poly)) return;
       push(res.surfaces, poly, color, STRIP_TYPES[type].rank, type === 'median' ? 'sidewalk' : type);
     });
     if (c.types.length && anyCw) {
@@ -463,7 +609,7 @@ export function buildJunction(
       for (const poly of linePolygons(circle([0, 0], R - st.rbLane / 2, 96), 0.12, [3, 3])) push(res.markings, poly, WHITE);
     }
     // Fahrbahnteiler: sandfarbene Keile zwischen Zu- und Ausfahrt (nicht beim Mini-Kreisel)
-    for (const a of mini ? [] : arms) {
+    for (const a of mini ? [] : ext) {
       const lanes = a.strips.filter((s) => STRIP_TYPES[s.type].carriageway && STRIP_TYPES[s.type].directional);
       const split = lanes.findIndex((s, i) => i > 0 && s.dir !== lanes[i - 1].dir);
       if (split < 0) continue;
@@ -533,7 +679,7 @@ export function buildJunction(
     return out;
   };
   /** Verbindungsstück zwischen zwei nahen Knoten — wird wie Kreuzungsinneres behandelt */
-  const inner = (x: Arm) => !!x.both && (x.length ?? Infinity) < 30;
+  const inner = (x: Arm) => !!x.internal || (!!x.both && (x.length ?? Infinity) < 30);
   for (const a of arms) {
     let keepOut = 1.3;
     let lineAt = a.trim + 0.3;
@@ -586,7 +732,7 @@ export function buildJunction(
     }
     lineAtOf.set(a, lineAt);
     // Abbiegepfeile brauchen Platz vor der Haltlinie: Leitlinien dort aussparen
-    if (!roundabout && arms.length >= 3) keepOut = Math.max(keepOut, lineAt - a.trim + 9);
+    if (!roundabout && ext.length >= 3) keepOut = Math.max(keepOut, lineAt - a.trim + 9);
     keepOut = Math.min(keepOut, Math.max(0.5, reach(a) - a.trim));
     keepOutOf.set(a, keepOut);
     // Mittelinsel zwischen den Fahrtrichtungen läuft bei einer Querung als Fußgänger-Insel bis an den Knoten
@@ -630,12 +776,23 @@ export function buildJunction(
     return { p: add(p, mul(leftNormal(t), (l.l + l.r) / 2)), t };
   };
   const outOwner = new Map<string, { arm: Arm; lane: ArmStrip }>();
-  for (const x of arms) for (const l of [...outLanes(x), ...outLanes(x, true)]) outOwner.set(l.id, { arm: x, lane: l });
+  for (const x of ext) for (const l of [...outLanes(x), ...outLanes(x, true)]) outOwner.set(l.id, { arm: x, lane: l });
   const links: { from: Arm; inL: ArmStrip; to: Arm; outL: ArmStrip; move: Move }[] = [];
-  if (!roundabout && arms.length >= 3) {
+  if (!roundabout && ext.length >= 3) {
     for (const bike of [false, true])
-    for (const x of arms) {
+    for (const x of ext) {
       const L = inLanes(x, bike);
+      // erreichbare Richtungen: eine Spur ohne passendes Ziel (z. B. rechts, wo es nur nach links
+      // geht) übernimmt die vorhandenen, statt im Nichts zu enden
+      const avail = new Set<Move>();
+      for (const y of ext) {
+        const m = moveOf(x, y);
+        if (m && outLanes(y, bike).length) avail.add(m);
+      }
+      const allowedHere = (q: ArmStrip, k: number, n: number) => {
+        const a = [...allowed(q, k, n)].filter((m) => avail.has(m));
+        return new Set<Move>(a.length ? a : avail);
+      };
       for (const [i, l] of L.entries()) {
         const explicit = st.connections?.[l.id];
         if (explicit) {
@@ -648,10 +805,10 @@ export function buildJunction(
           continue;
         }
         for (const m of ['left', 'straight', 'right'] as Move[]) {
-          if (!allowed(l, i, L.length).has(m)) continue;
-          const Lm = L.filter((q, k) => !st.connections?.[q.id] && allowed(q, k, L.length).has(m));
+          if (!allowedHere(l, i, L.length).has(m)) continue;
+          const Lm = L.filter((q, k) => !st.connections?.[q.id] && allowedHere(q, k, L.length).has(m));
           const idx = Lm.indexOf(l);
-          for (const y of arms.filter((y) => moveOf(x, y) === m)) {
+          for (const y of ext.filter((y) => moveOf(x, y) === m)) {
             const O = outLanes(y, bike);
             if (!O.length) continue;
             const j =
@@ -666,7 +823,7 @@ export function buildJunction(
       }
     }
   }
-  const curve = (k: (typeof links)[number]) => {
+  const curve = (k: { from: Arm; inL: ArmStrip; to: Arm; outL: ArmStrip }) => {
     const A = laneEnd(k.from, k.inL), B = laneEnd(k.to, k.outL);
     const d = Math.hypot(B.p[0] - A.p[0], B.p[1] - A.p[1]) * 0.42;
     // Griffe nicht über den Schnittpunkt der Fahrlinien hinaus: sonst schwingt ein langer Weg
@@ -688,9 +845,9 @@ export function buildJunction(
       ] as Vec;
     });
   };
-  res.info.arms = arms.map((x) => ({ armId: x.armId, roadId: x.roadId, ang: x.ang }));
-  if (!roundabout && arms.length >= 3) {
-    for (const x of arms) {
+  res.info.arms = ext.map((x) => ({ armId: x.armId, roadId: x.roadId, ang: x.ang, node: x.node ?? key }));
+  if (!roundabout && ext.length >= 3) {
+    for (const x of ext) {
       for (const bike of [false, true]) {
         // Haltlinie (vor der Querung) — dort warten Fahrzeuge in der Simulation
         const stopS = bike ? x.trim + 0.5 : lineAtOf.get(x)!;
@@ -711,17 +868,28 @@ export function buildJunction(
     const cur = furtOf.get(k.inL.id);
     if (!cur || bend(k) < bend(cur)) furtOf.set(k.inL.id, k);
   }
+  /** Zweirichtungsradweg: beide Furten zwischen denselben Armen als ein breites Band */
+  const touching = (p: ArmStrip, q: ArmStrip) => Math.abs(p.r - q.l) < 0.05 || Math.abs(q.r - p.l) < 0.05;
+  const span = (p: ArmStrip, q: ArmStrip): ArmStrip => ({ ...p, l: Math.max(p.l, q.l), r: Math.min(p.r, q.r) });
+  const paired = new Set<(typeof links)[number]>();
   for (const k of links) {
     const pts = curve(k);
     const bike = isBike(k.inL);
     res.info.links.push({ from: k.inL.id, to: k.outL.id, move: k.move, bike, pts: pts.map(proj.inv) });
     if (bike) {
       // Radfurt entlang der Verbindung: grünes Band mit unterbrochenen Rändern
-      if (!st.bikeCrossing || furtOf.get(k.inL.id) !== k) continue;
-      const w = Math.min(k.inL.l - k.inL.r, k.outL.l - k.outL.r);
-      push(res.surfaces, band(pts, w / 2, -w / 2), STRIP_TYPES.bike.color, 6, 'furt');
+      if (!st.bikeCrossing || furtOf.get(k.inL.id) !== k || paired.has(k)) continue;
+      const back = [...furtOf.values()].find((o) => o !== k && o.from === k.to && o.to === k.from && touching(o.outL, k.inL) && touching(o.inL, k.outL));
+      let pts2 = pts, w = Math.min(k.inL.l - k.inL.r, k.outL.l - k.outL.r);
+      if (back) {
+        paired.add(back);
+        const [a, b] = [span(k.inL, back.outL), span(k.outL, back.inL)];
+        pts2 = curve({ from: k.from, inL: a, to: k.to, outL: b });
+        w = Math.min(a.l - a.r, b.l - b.r);
+      }
+      push(res.surfaces, band(pts2, w / 2, -w / 2), STRIP_TYPES.bike.color, 6, 'furt');
       for (const side of [w / 2, -w / 2]) {
-        for (const poly of linePolygons(offsetPolyline(pts, side), 0.25, [0.5, 0.5])) push(res.markings, poly, WHITE);
+        for (const poly of linePolygons(offsetPolyline(pts2, side), 0.25, [0.5, 0.5])) push(res.markings, poly, WHITE);
       }
       continue;
     }
@@ -735,10 +903,10 @@ export function buildJunction(
   // Gleise durch den Knoten: jede ankommende Schiene zum am besten passenden Gegenarm
   if (!roundabout) {
     const trams = (x: Arm, dir: 1 | -1) => x.strips.filter((s) => s.type === 'tram' && s.dir === dir);
-    for (const x of arms) {
+    for (const x of ext) {
       for (const tin of trams(x, -1)) {
         let best: { arm: Arm; lane: ArmStrip; score: number } | null = null;
-        for (const y of arms) {
+        for (const y of ext) {
           if (y === x) continue;
           for (const tout of trams(y, 1)) {
             const straight = Math.cos(shortSweep(x.ang + Math.PI, y.ang));
@@ -770,8 +938,8 @@ export function buildJunction(
   const control = controlOf(st);
   const mainPair = (() => {
     let best: [Arm, Arm] | null = null, score = -1;
-    arms.forEach((x, i) =>
-      arms.slice(i + 1).forEach((y) => {
+    ext.forEach((x, i) =>
+      ext.slice(i + 1).forEach((y) => {
         const straightness = Math.cos(shortSweep(x.ang, y.ang) - Math.PI) + 1;
         const sc = straightness * (x.cL - x.cR + y.cL - y.cR);
         if (sc > score) [score, best] = [sc, [x, y]];
@@ -784,7 +952,7 @@ export function buildJunction(
     if (control !== 'priority') return null;
     return st.roles?.[x.armId] ?? (mainPair?.includes(x) ? 'main' : 'yield');
   };
-  for (const x of arms) {
+  for (const x of ext) {
     const lineAt = lineAtOf.get(x)!;
     const groups: ArmStrip[][] = [];
     let group: ArmStrip[] = [];
@@ -804,11 +972,11 @@ export function buildJunction(
         }
         // Kreisverkehrspfeil hinter Querung und Fahrbahnteiler
         const sArrow = x.trim + Math.max(keepOutOf.get(x)!, mini ? 2 : 11) + 7;
-        for (const lane of g.filter(isLane)) if (sArrow < reach(x) - 3) place(x, sArrow, (lane.l + lane.r) / 2, fitToLane(roundaboutArrow(), lane.l - lane.r), res.markings, 'arrow');
+        for (const lane of g.filter(isLane)) if (sArrow < Math.min(reach(x), x.uniform ?? Infinity) - 3) place(x, sArrow, (lane.l + lane.r) / 2, fitToLane(roundaboutArrow(), lane.l - lane.r), res.markings, 'arrow');
       }
       continue;
     }
-    if (arms.length < 3) continue;
+    if (ext.length < 3) continue;
     const role = roleOf(x);
     const line = slicePolyline(x.local, lineAt, lineAt + 0.5);
     for (const g of groups) {

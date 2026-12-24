@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 run() { echo "== $1"; node "scripts/$1" "$out" 2>&1 | grep -v "^\s*at " | tail -${2:-4}; }
 echo "== symbols-test.mjs"; node scripts/symbols-test.mjs 2>&1 | tail -1
 echo "== core-test.mjs"; node scripts/core-test.mjs 2>&1 | grep -v "^ok" | tail -6
+echo "== cluster-test.mjs"; node scripts/cluster-test.mjs 2>&1 | grep -v "^ok" | tail -6
 echo "== bench-net.mjs"; node scripts/bench-net.mjs 2>&1 | tail -14
 run projects.mjs 4
 run chain.mjs 2
@@ -13,6 +14,7 @@ run snap-guides.mjs 15
 run curve-tool.mjs 15
 run section-brush.mjs 13
 run roundabout-tool.mjs 10
+run cluster-ui.mjs 11
 run osm-import.mjs 13
 run ui2.mjs 6
 run sections.mjs 4

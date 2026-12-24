@@ -103,3 +103,38 @@ scenes.skew = {
   ],
 };
 export { ll };
+// Kreuzungsbereiche aus mehreren Knoten: Richtungsfahrbahn × Richtungsfahrbahn, versetzte
+// T-Einmündung, Kreuzung mit fünf Armen, Kreisverkehr nahe einer Kreuzung
+const einbahn = () => [S('drive', 3.25, 1), S('drive', 3.25, 1), S('sidewalk', 2.5)];
+const sig = { kind: 'cross', radius: 6, crossing: 'furt', bikeCrossing: true, stopLines: true, control: 'signals', rbRadius: 15, rbLane: 6.5 };
+scenes.cluster = {
+  version: 1, name: 'Kreuzungsbereiche', view: { center: ll(380, 0), zoom: 16.4 },
+  junctions: {
+    [key(ll(8, 8))]: sig,
+    [key(ll(516, 0))]: { ...sig, crossing: 'zebra', control: 'priority' },
+    [key(ll(750, 0))]: { kind: 'roundabout', radius: 6, crossing: 'zebra', bikeCrossing: false, stopLines: false, rbRadius: 15, rbLane: 6.5 },
+    [key(ll(782, 0))]: { ...sig, crossing: 'zebra' },
+  },
+  roads: [
+    // Richtungsfahrbahnen: Nord/Süd bei x = ±8, Ost/West bei y = ±8
+    road('dd-nord', [[8, -70], [8, -8], [8, 8], [8, 70]], einbahn()),
+    road('dd-sued', [[-8, 70], [-8, 8], [-8, -8], [-8, -70]], einbahn()),
+    road('dd-ost', [[-70, -8], [-8, -8], [8, -8], [70, -8]], einbahn()),
+    road('dd-west', [[70, 8], [8, 8], [-8, 8], [-70, 8]], einbahn()),
+    // versetzte T-Einmündung (18 m)
+    road('vt-achse', [[160, 0], [240, 0], [258, 0], [340, 0]], wohn()),
+    road('vt-nord', [[240, 0], [240, 60]], wohn()),
+    road('vt-sued', [[258, 0], [258, -60]], wohn()),
+    // fünf Arme an zwei Knoten (16 m)
+    road('f-achse', [[420, 0], [500, 0], [516, 0], [600, 0]], haupt()),
+    road('f-nord', [[500, 0], [495, 60]], wohn()),
+    road('f-nordost', [[516, 0], [560, 45]], wohn()),
+    road('f-sued', [[516, 0], [520, -60]], wohn()),
+    // Kreisverkehr und Kreuzung 32 m daneben
+    road('rk-west', [[680, 0], [750, 0]], rbProf()),
+    road('rk-nord', [[750, 0], [750, 60]], rbProf()),
+    road('rk-sued', [[750, 0], [750, -60]], rbProf()),
+    road('rk-ost', [[750, 0], [782, 0], [860, 0]], rbProf()),
+    road('rk-quer', [[782, 60], [782, 0], [782, -60]], wohn()),
+  ],
+};

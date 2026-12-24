@@ -76,9 +76,16 @@ function catmullRom(p0: Vec, p1: Vec, p2: Vec, p3: Vec, u: number): Vec {
 }
 
 /** Parallelverschiebung einer Polylinie; d > 0 = nach links (in Laufrichtung). */
-export function offsetPolyline(pts: Vec[], d: number): Vec[] {
+export function offsetPolyline(pts0: Vec[], d: number): Vec[] {
+  // Stücke ohne Länge (Schnitt genau auf einem Stützpunkt) hätten keine Normale
+  let pts = pts0;
+  for (let i = 1; i < pts0.length; i++)
+    if (Math.abs(pts0[i][0] - pts0[i - 1][0]) + Math.abs(pts0[i][1] - pts0[i - 1][1]) < 1e-9) {
+      pts = dedupe(pts0, 1e-9);
+      break;
+    }
   const n = pts.length;
-  if (n < 2 || d === 0) return pts.slice();
+  if (n < 2 || d === 0) return pts0.slice();
   // Normalen je Stück (ohne Zwischen-Arrays — läuft für jede Linie jedes Streifens)
   const nx = new Float64Array(n - 1), ny = new Float64Array(n - 1);
   for (let i = 0; i < n - 1; i++) {
@@ -139,6 +146,46 @@ export function removeLoops(pts: Vec[], window = 80): Vec[] {
     }
   }
   return out;
+}
+
+/**
+ * Fläche ohne Selbstüberschneidung: Schneiden sich zwei Kanten des Rings (gefaltete Ecke,
+ * überlappende Bögen), wird am Schnittpunkt geteilt und die kleinere Schleife verworfen.
+ */
+export function simpleRing(pts: Vec[]): Vec[] {
+  let ring = pts.slice();
+  const area = (r: Vec[]) => {
+    let a = 0;
+    for (let i = 0; i < r.length; i++) {
+      const [p, q] = [r[i], r[(i + 1) % r.length]];
+      a += p[0] * q[1] - q[0] * p[1];
+    }
+    return Math.abs(a / 2);
+  };
+  for (let round = 0; round < 20 && ring.length >= 4; round++) {
+    const n = ring.length;
+    let hit: { i: number; j: number; x: Vec } | null = null;
+    for (let i = 0; i < n && !hit; i++) {
+      const a = ring[i], b = ring[(i + 1) % n];
+      const ax0 = Math.min(a[0], b[0]), ax1 = Math.max(a[0], b[0]), ay0 = Math.min(a[1], b[1]), ay1 = Math.max(a[1], b[1]);
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const c = ring[j], e = ring[(j + 1) % n];
+        if ((c[0] < ax0 && e[0] < ax0) || (c[0] > ax1 && e[0] > ax1) || (c[1] < ay0 && e[1] < ay0) || (c[1] > ay1 && e[1] > ay1)) continue;
+        const x = segmentHit(a, b, c, e);
+        if (x) {
+          hit = { i, j, x };
+          break;
+        }
+      }
+    }
+    if (!hit) break;
+    const { i, j, x } = hit;
+    const inner = [x, ...ring.slice(i + 1, j + 1)];
+    const outer = [...ring.slice(0, i + 1), x, ...ring.slice(j + 1)];
+    ring = area(inner) > area(outer) ? inner : outer;
+  }
+  return ring;
 }
 
 /** Summe der Richtungsänderungen (Betrag) entlang der Linie */

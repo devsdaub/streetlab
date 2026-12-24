@@ -9,7 +9,8 @@ import type { Editor } from './editor';
 import { localProjection, type Vec } from './geometry';
 import { EMPTY, setData } from './map';
 import { defaultJunction, type LngLat } from './model';
-import { armsAt, setJunction } from './core/net';
+import { armsAt } from './core/net';
+import { areaOf, setClusterJunction } from './core/cluster';
 import type { Store } from './store';
 
 /** gleiche Grenzen wie im Inspektor (panel.ts) */
@@ -18,7 +19,7 @@ const MIN_R = 6, MAX_R = 40;
 const MINI_BELOW = 10;
 
 export class RoundaboutTool {
-  private drag: { key: string; center: LngLat; arms: number; r: number; moved: boolean; start: { x: number; y: number } } | null = null;
+  private drag: { key: string; members: string[]; center: LngLat; arms: number; r: number; moved: boolean; start: { x: number; y: number } } | null = null;
   private label: HTMLDivElement;
 
   constructor(
@@ -48,20 +49,26 @@ export class RoundaboutTool {
     const net = this.store.project.net;
     const mpp = (40075016.686 * Math.cos((e.lngLat.lat * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
     let best: { key: string; p: LngLat; arms: number; d: number } | null = null;
-    for (const id of this.store.index.near(e.lngLat.toArray() as LngLat, 30 * mpp + 1).nodes) {
+    // Kreuzungsbereiche zählen mit ihrer Mitte (Knoten liegen bis 20 m daneben)
+    for (const id of this.store.index.near(e.lngLat.toArray() as LngLat, 30 * mpp + 21).nodes) {
       const n = net.nodes[id];
       const arms = n ? armsAt(net, id).length : 0;
       if (arms < 3) continue;
-      const q = this.map.project(n.pos);
+      const info = this.editor.getInfo(id);
+      const q = this.map.project(info && info.nodes.length > 1 ? info.center : n.pos);
       const d = Math.hypot(q.x - e.point.x, q.y - e.point.y);
       if (d < 30 && (!best || d < best.d)) best = { key: id, p: n.pos, arms, d };
     }
     if (!best) return;
     e.preventDefault();
     this.map.dragPan.disable();
-    const st = this.store.junction(best.key);
+    // Kreuzungsbereich aus mehreren Knoten wird als Ganzes zum Kreisverkehr
+    const info = this.editor.getInfo(best.key);
+    const area = areaOf(net, best.key, info);
+    const st = area.settings;
     const r = st && st.kind !== 'cross' ? st.rbRadius : defaultJunction().rbRadius;
-    this.drag = { key: best.key, center: best.p, arms: best.arms, r, moved: false, start: { x: e.point.x, y: e.point.y } };
+    const multi = area.members.length > 1 && info;
+    this.drag = { key: area.lead, members: area.members, center: multi ? info.center : best.p, arms: multi ? info.arms.length : best.arms, r, moved: false, start: { x: e.point.x, y: e.point.y } };
     this.draw(e.point);
   }
 
@@ -101,14 +108,14 @@ export class RoundaboutTool {
 
   private up() {
     if (!this.drag) return;
-    const { key, r } = this.drag;
+    const { key, members, r } = this.drag;
     const rbLane = this.laneFor(r);
     this.reset();
-    const st = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key]?.junction) };
+    const st = { ...defaultJunction(), ...structuredClone(areaOf(this.store.project.net, key, { key, nodes: members }).settings) };
     // Kreisverkehr regelt die Vorfahrt selbst; Spurverbindungen der Kreuzung passen nicht mehr
     const next = { ...st, kind: r < MINI_BELOW ? 'mini' : 'roundabout', rbRadius: r, rbLane, control: 'none' } as const;
     delete (next as { connections?: unknown }).connections;
-    this.store.edit((net) => setJunction(net, key, { ...next }), { reason: 'structure' });
+    this.store.edit((net) => setClusterJunction(net, members, { ...next }), { reason: 'structure' });
     this.editor.selectNode(key);
   }
 }

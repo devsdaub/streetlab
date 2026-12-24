@@ -6,7 +6,8 @@
 import type { LngLatLike } from 'maplibre-gl';
 import type { Editor } from './editor';
 import { CONTROL_LABELS, KIND_LABELS, controlOf, defaultJunction, type Control, type JunctionKind, type JunctionSettings, type Strip } from './model';
-import { setJunction, setStripLink, setTransition, type Corridor } from './core/net';
+import { setStripLink, setTransition, type Corridor } from './core/net';
+import { areaOf, setClusterJunction } from './core/cluster';
 import type { Built } from './render';
 import type { Store } from './store';
 import { stripDetails, stripLabel } from './stripeditor';
@@ -63,8 +64,8 @@ export class MapEditor {
   }
 
   /** Einstellungen eines Knotens ändern (ein Rückgängig-Schritt) */
-  private setJunction(key: string, st: JunctionSettings) {
-    this.store.edit((net) => setJunction(net, key, st), { reason: 'structure' });
+  private setJunction(members: string[], st: JunctionSettings) {
+    this.store.edit((net) => setClusterJunction(net, members, st), { reason: 'structure' });
   }
 
   private render() {
@@ -160,8 +161,9 @@ export class MapEditor {
 
   private nodeView(key: string) {
     if (!this.store.project.net.nodes[key]) return null;
-    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(this.store.project.net.nodes[key].junction) };
-    const set = (patch: Partial<JunctionSettings>) => this.setJunction(key, { ...st, ...patch });
+    const { members, settings } = areaOf(this.store.project.net, key, this.getBuilt().junctions?.get(key));
+    const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(settings) };
+    const set = (patch: Partial<JunctionSettings>) => this.setJunction(members, { ...st, ...patch });
     return h(
       'div',
       { class: 'me' },

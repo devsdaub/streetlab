@@ -18,6 +18,7 @@ import {
 import { stripColor, stripDecor } from './decor';
 import { speedSign } from './glyphs';
 import { buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
+import { clusterLead, clusterSettings } from './core/cluster';
 import {
   STRIP_TYPES,
   defaultJunction,
@@ -570,8 +571,8 @@ function uniformLength(c: Chain, atStart: boolean) {
   return k === 0 ? Infinity : c.length - c.bounds[k] - TRANSITION / 2 - 2;
 }
 
-/** Arm eines Zugs an seinem Anfang bzw. Ende */
-function toArm(c: Chain, atStart: boolean): ArmInput {
+/** Arm eines Zugs an seinem Anfang bzw. Ende; share = Länge, die dem Knoten dort zusteht */
+function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length / 2 : c.length, node?: string, internal = false): ArmInput {
   const local = atStart ? c.center : c.center.slice().reverse();
   const part = atStart ? c.parts[0] : c.parts[c.parts.length - 1];
   // verlässt die Straße den Knoten in ihrer Zeichenrichtung? Dann beginnt sie dort (Ende „a“)
@@ -583,13 +584,43 @@ function toArm(c: Chain, atStart: boolean): ArmInput {
     pts: slicePolyline(local, 0, 80).map(c.proj.inv),
     profile: atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1],
     atStart,
-    // beide Enden an Knoten: jeder Knoten darf höchstens die Hälfte beanspruchen
-    maxTrim: Math.max(0.5, (c.start && c.end ? c.length / 2 : c.length) - 0.5),
+    // beide Enden an Knoten: jeder Knoten darf höchstens seinen Anteil beanspruchen
+    maxTrim: Math.max(0.5, share - 0.5),
     both: !!(c.start && c.end),
     length: c.length,
     uniform: uniformLength(c, atStart),
-    sig: `${c.geomKey}|${atStart}`,
+    sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
+    ...(node ? { node } : {}),
+    ...(internal ? { internal } : {}),
+    share,
   };
+}
+
+/** Kreuzungsbereich: Verbindungsstücke bis zu dieser Länge (m) können Knoten zusammenfassen */
+const CLUSTER_MAX = 30;
+/** größter Abstand zweier Knoten eines Bereichs (m) */
+const CLUSTER_SPAN = 40;
+/** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */
+const SHARE_RANGE = 70;
+
+/** Breite der Fahrbahn: Fahrstreifen samt direkt anliegender Rad- und Parkstreifen (m) */
+function carriageway(p: Strip[]): number {
+  const core = p.map((s, i) => (s.type === 'drive' || s.type === 'bus' || s.type === 'tram' ? i : -1)).filter((i) => i >= 0);
+  if (!core.length) return 0;
+  let first = core[0], last = core[core.length - 1];
+  while (first > 0 && STRIP_TYPES[p[first - 1].type].carriageway) first--;
+  while (last < p.length - 1 && STRIP_TYPES[p[last + 1].type].carriageway) last++;
+  let w = 0;
+  for (let i = first; i <= last; i++) w += p[i].width;
+  return w;
+}
+
+/** Richtung eines Zugs vom Knoten weg (Sehne über die ersten 10 m) */
+function chainDir(c: Chain, atStart: boolean): Vec {
+  const line = atStart ? c.center : c.center.slice().reverse();
+  const q = pointAt(line, Math.min(10, c.length)).p;
+  const l = Math.hypot(q[0] - line[0][0], q[1] - line[0][1]) || 1;
+  return [(q[0] - line[0][0]) / l, (q[1] - line[0][1]) / l];
 }
 
 type Trims = [number, number, number, number, number, number];
@@ -652,14 +683,13 @@ function chainFeatures(
     const zOut = zone[k];
     const lo = k === 0 ? t0 : zone[k - 1] ? zStart[k - 1] + zone[k - 1] - OVERLAP : c.bounds[k] - OVERLAP;
     const hi = k === last ? c.length - t1 : zOut ? zStart[k] + OVERLAP : c.bounds[k + 1] + OVERLAP;
-    const roadId = part.seg.road.id;
     // Strichmuster ab dem Kreuzungsrand takten, vor Haltlinien/Querungen frei lassen
     const keepOut: [number, number] = [k === 0 ? k0 : 0, k === last ? k1 : 0];
     const noses: [number, number] = [k === 0 ? m0 : 0, k === last ? m1 : 0];
     if (hi - lo >= 0.05) {
       // Liegt das Stück (wegen einer verschobenen Verziehung) teils auf der Nachbarstraße, an der
       // Straßengrenze teilen: jedes Teilstück gehört der Straße, auf der es liegt (Auswahl, Greifen)
-      const cuts = [lo, ...c.bounds.slice(1, -1).filter((b) => b > lo + 0.05 && b < hi - 0.05), hi];
+      const cuts = [lo, ...c.bounds.slice(1, -1).filter((b) => b > lo + 0.5 && b < hi - 0.5), hi];
       for (let q = 0; q < cuts.length - 1; q++) {
         const [p0, p1] = [cuts[q], cuts[q + 1]];
         const m = (p0 + p1) / 2;
@@ -670,7 +700,9 @@ function chainFeatures(
         const ko: [number, number] = [q === 0 ? keepOut[0] : 0, q === cuts.length - 2 ? keepOut[1] : 0];
         const no: [number, number] = [q === 0 ? noses[0] : 0, q === cuts.length - 2 ? noses[1] : 0];
         const ph = Math.max(0, p0) - t0;
-        addAll(stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, p1)), c.proj, ph, ko, opts, no));
+        // an der Straßengrenze knapp überlappend (keine Haarfuge)
+        const end = q < cuts.length - 2 ? p1 + 0.02 : p1;
+        addAll(stripFeatures(owner.seg.road.id, owner.seg.section, c.profiles[k], slicePolyline(c.center, Math.max(0, p0), Math.min(c.length, end)), c.proj, ph, ko, opts, no));
       }
     }
     if (zOut > 0) {
@@ -691,11 +723,11 @@ function chainFeatures(
           ...stripCenters(c.profiles[k + 1], c.center, Math.min(c.length, zs + zOut), c.proj).map((e) => ({ ...e, side: 'b' as const })),
         ],
       });
-      const halves: [number, number, string, number][] = [];
-      if (b > zs) halves.push([zs - OVERLAP, Math.min(b, ze) + OVERLAP, roadId, part.seg.section]);
-      if (b < ze) halves.push([Math.max(b, zs) - OVERLAP, ze + OVERLAP, c.parts[k + 1].seg.road.id, c.parts[k + 1].seg.section]);
-      for (const [from, to, rid, sec] of halves)
-        addAll(morphFeatures(rid, sec, tKey, morph, slicePolyline(c.center, Math.max(0, from), Math.min(c.length, to)), Math.max(0, from), zs, zOut, c.proj, Math.max(0, from) - t0, style));
+      // als ein Stück (geteilt entstünden Splitter aus Keilen und einsetzenden Streifen); es gehört
+      // der Straße, auf der die Mitte der Verziehung liegt
+      const owner = zs + zOut / 2 < b ? part.seg : c.parts[k + 1].seg;
+      const [from, to] = [Math.max(0, zs - OVERLAP), Math.min(c.length, ze + OVERLAP)];
+      addAll(morphFeatures(owner.road.id, owner.section, tKey, morph, slicePolyline(c.center, from, to), from, zs, zOut, c.proj, from - t0, style));
     }
   });
   return { feats: out, transitions };
@@ -854,7 +886,11 @@ export class RoadRenderer {
   private drivenOf = new Map<string, { cells: string[]; feats: Feature[] }>();
   /** Zellen, deren befahrene Flächen sich geändert haben (Schilder dort neu prüfen) */
   private cellsTouched = new Set<string>();
-  /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID */
+  /** Knoten → Schlüssel seines Kreuzungsbereichs (führender Knoten) */
+  private clusterOf = new Map<string, string>();
+  /** Bereich → seine Knoten */
+  private members = new Map<string, string[]>();
+  /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID (alle Knoten eines Bereichs teilen sie) */
   readonly junctionInfo = new Map<string, JunctionInfo>();
   /** Verziehungen, Schlüssel = Grenze */
   readonly transitionInfo = new Map<string, TransitionInfo>();
@@ -886,6 +922,163 @@ export class RoadRenderer {
     this.cellsTouched.clear();
     this.junctionInfo.clear();
     this.transitionInfo.clear();
+    this.clusterOf.clear();
+    this.members.clear();
+  }
+
+  /** Züge, die an einem Knoten enden, mit ihrem Ende dort */
+  private armsAt(k: string): { c: Chain; atStart: boolean }[] {
+    const out: { c: Chain; atStart: boolean }[] = [];
+    if (!this.nodeOn.has(k)) return out;
+    const seen = new Set<Chain>();
+    for (const e of this.segAt.get(k) ?? []) {
+      const c = this.chainOf.get(e.seg.id);
+      if (!c || seen.has(c)) continue;
+      seen.add(c);
+      if (c.start === k) out.push({ c, atStart: true });
+      if (c.end === k) out.push({ c, atStart: false });
+    }
+    return out;
+  }
+
+  /** Verbindungsstück innerhalb eines Bereichs */
+  private isInner(c: Chain, inside: Set<string>) {
+    return !!c.start && !!c.end && c.start !== c.end && inside.has(c.start) && inside.has(c.end) && c.length < CLUSTER_MAX;
+  }
+
+  /** Platzbedarf eines Knotens entlang des Zugs c (m): halbe Fahrbahn der Querstraßen plus Eckradius */
+  private need(k: string, c: Chain, junctions: Record<string, JunctionSettings>): number {
+    const st = junctions[k];
+    if (st && st.kind !== 'cross') return (st.rbRadius ?? 15) + (st.radius ?? 6) + 2;
+    const own = chainDir(c, c.start === k);
+    let w = 0;
+    for (const a of this.armsAt(k)) {
+      if (a.c === c) continue;
+      const d = chainDir(a.c, a.atStart);
+      // Fortsetzung geradeaus braucht keinen Platz entlang c
+      if (d[0] * own[0] + d[1] * own[1] < -0.82) continue;
+      w = Math.max(w, carriageway(a.atStart ? a.c.profiles[0] : a.c.profiles[a.c.profiles.length - 1]) / 2);
+    }
+    return w + (st?.radius ?? defaultJunction().radius);
+  }
+
+  /** Länge des Zugs ab diesem Ende, die dem Knoten dort zusteht */
+  private shareOf(c: Chain, atStart: boolean, junctions: Record<string, JunctionSettings>): number {
+    if (!c.start || !c.end) return c.length;
+    if (c.start === c.end || c.length >= SHARE_RANGE) return c.length / 2;
+    const [k, o] = atStart ? [c.start, c.end] : [c.end, c.start];
+    const ck = this.clusterOf.get(k);
+    if (ck && ck === this.clusterOf.get(o)) return c.length / 2;
+    const nk = this.need(k, c, junctions), no = this.need(o, c, junctions);
+    if (nk + no + 1 <= c.length) return c.length / 2;
+    return (c.length * nk) / (nk + no);
+  }
+
+  private centerOf(members: string[]): LngLat {
+    if (members.length === 1) return this.nodePos.get(members[0])!;
+    let x = 0, y = 0;
+    for (const m of members) {
+      const p = this.nodePos.get(m)!;
+      x += p[0];
+      y += p[1];
+    }
+    return [x / members.length, y / members.length];
+  }
+
+  /**
+   * Kreuzungsbereiche neu bestimmen, wo sich etwas geändert hat: nahe Kreuzungsknoten gleicher
+   * Bauform, verbunden über einen kurzen Zug (kürzer als der Platzbedarf beider Knoten), werden
+   * zusammengefasst — die kürzesten Verbindungen zuerst, solange der Bereich klein bleibt. Ergebnis
+   * hängt nur an den zusammenhängenden Knotengruppen, also ist der schrittweise Aufbau gleich dem
+   * vollständigen. Gibt die Schlüssel der neu zu bauenden Kreuzungen zurück.
+   */
+  private updateClusters(touched: Set<string>, junctions: Record<string, JunctionSettings>): Set<string> {
+    const build = new Set<string>();
+    const cand = new Map<string, boolean>();
+    const isCand = (k: string) => {
+      let v = cand.get(k);
+      if (v === undefined) cand.set(k, (v = this.armsAt(k).length >= 3));
+      return v;
+    };
+    const kindOf = (k: string) => junctions[k]?.kind ?? 'cross';
+    // betroffene Knotengruppen vollständig (samt früherer Bereiche ihrer Knoten)
+    const comp = new Set<string>();
+    const stack = [...touched].filter((k) => !isBoundary(k));
+    while (stack.length) {
+      const k = stack.pop()!;
+      if (comp.has(k)) continue;
+      comp.add(k);
+      const old = this.clusterOf.get(k);
+      if (old) for (const m of this.members.get(old) ?? []) stack.push(m);
+      if (!isCand(k)) continue;
+      for (const { c } of this.armsAt(k)) {
+        const o = c.start === k ? c.end : c.start;
+        if (o && o !== k && c.length < CLUSTER_MAX && isCand(o)) stack.push(o);
+      }
+    }
+    const links: { c: Chain; a: string; b: string }[] = [];
+    for (const k of comp) {
+      if (!isCand(k)) continue;
+      for (const { c, atStart } of this.armsAt(k)) {
+        const o = c.end;
+        if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || kindOf(k) !== kindOf(o)) continue;
+        if (c.length < Math.min(CLUSTER_MAX, this.need(k, c, junctions) + this.need(o, c, junctions) + 3)) links.push({ c, a: k, b: o });
+      }
+    }
+    links.sort((x, y) => x.c.length - y.c.length || (x.c.id < y.c.id ? -1 : x.c.id > y.c.id ? 1 : 0));
+    const root = new Map<string, string>();
+    const group = new Map<string, string[]>();
+    for (const k of comp) {
+      root.set(k, k);
+      group.set(k, [k]);
+    }
+    const find = (k: string): string => {
+      let r = k;
+      while (root.get(r) !== r) r = root.get(r)!;
+      root.set(k, r);
+      return r;
+    };
+    const metres = (p: LngLat, q: LngLat) => Math.hypot((p[0] - q[0]) * 111320 * Math.cos((p[1] * Math.PI) / 180), (p[1] - q[1]) * 111320);
+    for (const l of links) {
+      const [ra, rb] = [find(l.a), find(l.b)];
+      if (ra === rb) continue;
+      const all = [...group.get(ra)!, ...group.get(rb)!];
+      if (all.length > 8 || all.some((p, i) => all.slice(i + 1).some((q) => metres(this.nodePos.get(p)!, this.nodePos.get(q)!) > CLUSTER_SPAN))) continue;
+      root.set(rb, ra);
+      group.set(ra, all);
+      group.delete(rb);
+    }
+    // alt und neu vergleichen
+    const oldKey = new Map<string, string | undefined>();
+    const oldMembers = new Map<string, string>();
+    for (const k of comp) {
+      const o = this.clusterOf.get(k);
+      oldKey.set(k, o);
+      if (o) oldMembers.set(o, (this.members.get(o) ?? [o]).join(','));
+    }
+    const fresh = new Set<string>();
+    for (const [r, list] of group) {
+      if (find(r) !== r) continue;
+      const ms = list.filter((m) => this.nodeOn.has(m)).sort();
+      for (const m of list) if (!this.nodeOn.has(m)) this.clusterOf.delete(m);
+      if (!ms.length) continue;
+      const key = clusterLead(ms, (id) => junctions[id]);
+      fresh.add(key);
+      const changed = oldMembers.get(key) !== ms.join(',') || ms.some((m) => oldKey.get(m) !== key || touched.has(m));
+      for (const m of ms) this.clusterOf.set(m, key);
+      this.members.set(key, ms);
+      if (changed) build.add(key);
+    }
+    // weggefallene Bereiche
+    for (const [k, o] of oldKey) {
+      if (o && !fresh.has(o)) {
+        this.junctionRes.delete(o);
+        this.members.delete(o);
+        this.setItem(`j:${o}`, null);
+      }
+      if (!this.clusterOf.has(k)) this.junctionInfo.delete(k);
+    }
+    return build;
   }
 
   item(key: string): RenderItem | undefined {
@@ -1105,36 +1298,41 @@ export class RoadRenderer {
           nodesToBuild.add(k);
         }
     const chainsToFeature = new Set<Chain>(fresh);
-    for (const k of nodesToBuild) {
+    // Anteil kurzer Züge hängt am Bedarf beider Enden: Knoten am anderen Ende mitbauen
+    for (const k of [...nodesToBuild]) {
       if (isBoundary(k)) continue;
-      const armsOf: { c: Chain; atStart: boolean }[] = [];
-      if (this.nodeOn.has(k)) {
-        const seen = new Set<Chain>();
-        for (const e of this.segAt.get(k) ?? []) {
-          const c = this.chainOf.get(e.seg.id);
-          if (!c || seen.has(c)) continue;
-          seen.add(c);
-          if (c.start === k) armsOf.push({ c, atStart: true });
-          if (c.end === k) armsOf.push({ c, atStart: false });
-        }
+      for (const { c } of this.armsAt(k)) {
+        const o = c.start === k ? c.end : c.start;
+        if (o && o !== k && c.length < SHARE_RANGE) nodesToBuild.add(o);
       }
+    }
+    for (const key of this.updateClusters(nodesToBuild, junctions)) {
+      const members = this.members.get(key) ?? [key];
+      const inside = new Set(members);
+      const armsOf: { c: Chain; atStart: boolean; node: string }[] = [];
+      for (const m of members) for (const a of this.armsAt(m)) armsOf.push({ ...a, node: m });
       if (!armsOf.length) {
-        this.junctionRes.delete(k);
-        this.junctionInfo.delete(k);
-        this.setItem(`j:${k}`, null);
+        this.junctionRes.delete(key);
+        for (const m of members) this.junctionInfo.delete(m);
+        this.setItem(`j:${key}`, null);
         continue;
       }
-      const st = { ...defaultJunction(), ...junctions[k] };
-      const sig = `${idOf(junctions[k])}|${opts.style}|` + armsOf.map((a) => `${a.c.geomKey}|${a.atStart}`).sort().join('#');
-      const hit = this.junctionRes.get(k);
+      const st = { ...defaultJunction(), ...clusterSettings(members, key, (id) => junctions[id]) };
+      const inputs = armsOf.map(({ c, atStart, node }) => {
+        const internal = members.length > 1 && this.isInner(c, inside);
+        return toArm(c, atStart, this.shareOf(c, atStart, junctions), members.length > 1 ? node : undefined, internal);
+      });
+      const center = this.centerOf(members);
+      const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|` + inputs.map((a) => a.sig).sort().join('#');
+      const hit = this.junctionRes.get(key);
       let res: JunctionResult;
       if (hit && hit.sig === sig) res = hit.res;
       else {
-        res = buildJunction(k, this.nodePos.get(k)!, armsOf.map((a) => toArm(a.c, a.atStart)), st, opts.style);
-        this.junctionRes.set(k, { sig, res });
-        this.junctionInfo.set(k, res.info);
-        this.setItem(`j:${k}`, { feats: res, chunk: chunkAt(this.nodePos.get(k)!), roads: [], nodes: [k] });
+        res = buildJunction(key, center, inputs, st, opts.style);
+        this.junctionRes.set(key, { sig, res });
+        this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members });
       }
+      for (const m of members) this.junctionInfo.set(m, res.info);
       for (const t of res.trims) {
         const c = this.chains.get(t.segId);
         if (!c) continue;

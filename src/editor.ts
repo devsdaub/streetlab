@@ -7,6 +7,7 @@ import { defaultJunction, leftEdge, presetProfile, sectionProfile, type LngLat, 
 import { localProjection, tangentArc, type Vec } from './geometry';
 import { locateOnCorridor, roadOutline } from './brush';
 import type { Store } from './store';
+import { areaOf, setClusterJunction } from './core/cluster';
 import {
   addBoundary,
   addCorridor,
@@ -22,7 +23,6 @@ import {
   moveShapePoint,
   removeShapePoint,
   resolveAnchor,
-  setJunction,
   setStripLink,
   shortenFreeEnd,
   splitCorridor,
@@ -435,11 +435,13 @@ export class Editor {
     const info = this.getInfo(key);
     this.store.edit(
       (net) => {
-        const st = structuredClone(net.nodes[key]?.junction ?? defaultJunction());
+        // im Kreuzungsbereich gelten die Einstellungen aller Knoten zusammen
+        const area = areaOf(net, key, info);
+        const st = structuredClone(area.settings ?? defaultJunction());
         const conns = (st.connections ??= {});
         const current = conns[lane] ?? info?.links.filter((l) => l.from === lane).map((l) => l.to) ?? [];
         conns[lane] = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
-        setJunction(net, key, st);
+        setClusterJunction(net, area.members, st);
       },
       { reason: 'structure' },
     );

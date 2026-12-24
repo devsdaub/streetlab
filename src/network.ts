@@ -79,7 +79,17 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   const edges: EdgeDef[] = [];
   const conns: ConnDef[] = [];
 
-  const node = (key: string, at: LngLat) => {
+  // Kreuzungsbereich aus mehreren Knoten: ein Knoten in der Mitte, Verbindungsstücke entfallen
+  const areaOf = new Map<string, JunctionInfo>();
+  const inner = new Set<string>();
+  for (const info of junctionInfo.values()) {
+    if (info.nodes.length < 2) continue;
+    for (const m of info.nodes) areaOf.set(m, info);
+    for (const id of info.inner) inner.add(id);
+  }
+  const node = (key0: string, at0: LngLat) => {
+    const area = areaOf.get(key0);
+    const [key, at] = area ? [area.key, area.center] : [key0, at0];
     let n = nodes.get(key);
     if (!n) {
       const st = { ...defaultJunction(), ...project.junctions?.[key] };
@@ -94,6 +104,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   /** Kante je Segment und Richtung */
   const edgeOf = new Map<string, EdgeDef>();
   segments.forEach((seg, si) => {
+    if (inner.has(seg.id)) return;
     const center = seg.center.map(proj.fwd);
     const a = node(seg.start, seg.center[0]);
     const b = node(seg.end, seg.center[seg.center.length - 1]);
@@ -142,7 +153,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
 
   // Knoten, an denen nur zwei Straßenstücke zusammentreffen, sind Übergänge — keine Kreuzung
   const degree = new Map<string, number>();
-  for (const s of segments) for (const k of [s.start, s.end]) if (k) degree.set(k, (degree.get(k) ?? 0) + 1);
+  for (const s of segments) if (!inner.has(s.id)) for (const k of [s.start, s.end]) if (k) degree.set(areaOf.get(k)?.key ?? k, (degree.get(areaOf.get(k)?.key ?? k) ?? 0) + 1);
   for (const n of nodes.values()) if (n.kind === 'junction' && (degree.get(n.key) ?? 0) <= 2) n.kind = 'pass';
 
   // ---- Verbindungen aus dem Kreuzungseditor ----
@@ -154,13 +165,15 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   };
   const handled = new Set<string>();
   for (const [key, info] of junctionInfo) {
-    if (!info.links.length) continue;
+    // Knoten eines Bereichs teilen dieselben Daten: einmal je Bereich
+    if (!info.links.length || key !== info.key) continue;
     handled.add(key);
+    const nodeOf = new Map(info.arms.map((a) => [a.armId, a.node]));
     for (const link of info.links) {
       const inL = info.lanes.find((l) => l.id === link.from && l.kind === 'in');
       const outL = info.lanes.find((l) => l.id === link.to && l.kind === 'out');
       if (!inL || !outL) continue;
-      const sIn = segAt(key, inL.armId), sOut = segAt(key, outL.armId);
+      const sIn = segAt(nodeOf.get(inL.armId) ?? key, inL.armId), sOut = segAt(nodeOf.get(outL.armId) ?? key, outL.armId);
       if (!sIn || !sOut) continue;
       // Zufahrt am Arm „a“ fährt gegen die Zeichenrichtung zum Knoten, Ausfahrt am Arm „a“ mit ihr
       const eIn = edgeOf.get(`${sIn.id}|${inL.armId.endsWith(':a') ? 'b' : 'f'}`);

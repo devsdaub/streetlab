@@ -77,16 +77,41 @@ vollständigen Neubau gleicht.
    Straßen ausdrücklich; Punkt- und Straßenziehen, Teilen, Abschnitt ziehen, Kurve, Kreisverkehr.
 3. **Import** erzeugt das Netz direkt: Straßenzüge verdichten, Richtungsfahrbahn-Paare zu einer
    Straße mit Mittelstreifen, Spurwechsel als Ereignisse mit Mindestlänge.
-4. **Kreuzungsbereiche**: nahe Knoten als eine Kreuzung bauen (Richtungsfahrbahnen, versetzte
-   Einmündungen). Ansatzpunkte: Im Renderer baut Schritt 5 von `build()` je Knoten-ID eine
-   Kreuzung aus den Zügen, die dort enden (`armsOf`); ein Cluster ordnet mehrere Knoten-IDs
-   einem Schlüssel zu, sammelt die Arme aller Knoten außer den Zügen zwischen ihnen und legt das
-   Ergebnis als Eintrag `j:<Cluster>` ab. Nachbarschaft im Netz liefern `armsAt(net, id)`,
-   `corridorsAt(net, id)` und `store.index.near(pos, m)`; Einstellungen des Clusters gehören
-   (wie heute) an einen Knoten, Arme bleiben `Straßenzug:a|b`.
+4. **Kreuzungsbereiche** (erledigt): nahe Knoten werden als eine Kreuzung gebaut — siehe unten.
 5. **Aufräumen** (erledigt): `topology.ts` und die `nodeKey`-Logik in Editor, Darstellung, Spurnetz
    und Werkzeugen sind entfernt; Koordinaten-Schlüssel gibt es nur noch beim Einlesen alter
    Stände und des OSM-Imports (`src/core/legacy.ts`).
 
 Jede Stufe endet mit grüner Testsuite (`scripts/all.sh`) und den Qualitätsregeln aus
 `scripts/checks.mjs` an den OSM-Testdaten.
+
+## Kreuzungsbereiche (Stufe 4)
+
+Nahe Kreuzungsknoten gleicher Bauform bilden einen **Bereich** (`RoadRenderer.updateClusters` in
+`src/render.ts`): Zwei Knoten mit mindestens drei Armen gehören zusammen, wenn der Zug zwischen
+ihnen kürzer ist als der Platzbedarf beider Knoten (halbe Fahrbahnbreite der Querstraßen plus
+Eckradius, beim Kreisverkehr Radius plus Einfahrt; höchstens 30 m). Die kürzesten Verbindungen
+werden zuerst zusammengefasst, solange der Bereich höchstens 40 m groß bleibt und höchstens acht
+Knoten hat. Bestimmt wird je zusammenhängender Knotengruppe — so ist der schrittweise Aufbau gleich
+dem vollständigen.
+
+- **Schlüssel** des Bereichs ist der führende Knoten (`clusterLead`: eingestellt vor Standard, Ampel
+  vor Schild, dann ID); der Eintrag heißt `j:<Schlüssel>`, `Built.junctions` liefert für jeden Knoten
+  des Bereichs dieselben `JunctionInfo` (`key`, `nodes`, `center`, `inner`, Arme mit `node`).
+- **Fläche** (`buildJunction` mit Armen mehrerer Knoten): Ecken je Knoten, die Kreuzungsfläche als
+  Umlauf am Außenrand — Arm, Ecke, nächster Arm; ein Verbindungsstück wird entlang seiner Kante
+  durchlaufen. Seitenstreifen nur an Außenecken. Verbindungsstücke werden weiter als Zug gezeichnet
+  (ohne Markierung), liegen aber in der Fläche. Kreisverkehr aus mehreren Knoten: Ring um die Mitte,
+  Verbindungsstücke ganz darunter.
+- **Regelung**: Haltlinien, Querungen, Pfeile, Schilder, Ampeln und Spurverbindungen nur an den
+  äußeren Armen; Spurverbindungen führen über den ganzen Bereich.
+- **Spurnetz** (`buildNetwork`): ein Knoten in der Mitte je Bereich, Verbindungsstücke sind keine
+  Kanten — die Simulation sieht eine Kreuzung mit einer Signalgruppe.
+- **Einstellungen** (`src/core/cluster.ts`): Gemeinsames (Bauform, Regelung, Radien, Querung) gilt
+  vom führenden Knoten und wird beim Bearbeiten (`setClusterJunction`) an alle Knoten geschrieben;
+  Rollen und Querungen je Arm stehen am Knoten des Arms, Spurverbindungen am Knoten der Zufahrt.
+  Zerfällt der Bereich (Knoten weggezogen), behalten alle Knoten ihre Einstellungen; bildet er sich
+  neu, gilt alles wieder gemeinsam. Inspektor, Kartenfenster, Spurverbindungs-Editor und
+  Kreisverkehr-Werkzeug arbeiten auf dem ganzen Bereich (`areaOf`).
+- **Anteil am Zug**: Zwei getrennte Knoten an einem kurzen Zug teilen ihn nach Bedarf statt je zur
+  Hälfte (`shareOf`), z. B. ein Kreisverkehr neben einer Kreuzung.

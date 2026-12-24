@@ -10,7 +10,9 @@ npm run dev        # http://localhost:5173
 - Daten: Straßennetz mit Knoten-IDs und Straßenzügen als einzige Wahrheit (`src/core/net.ts`,
   siehe [docs/SPURMODELL.md](docs/SPURMODELL.md)); Straßen für Darstellung und Simulation werden
   daraus abgeleitet (`src/store.ts`)
-- Geometrie: Streifen, Markierungen (`src/render.ts`, inkrementell), Knotenpunkte (`src/junction.ts`)
+- Geometrie: Streifen, Markierungen (`src/render.ts`, inkrementell), Knotenpunkte (`src/junction.ts`);
+  nahe Knoten (Richtungsfahrbahnen, versetzte Einmündungen) werden ein Kreuzungsbereich mit einer
+  Fläche, gemeinsamen Spurverbindungen und Einstellungen (`src/core/cluster.ts`)
 - Speichern: mehrere Projekte im Browser, Projektdatei verknüpfen oder herunterladen
   (`.streetlab.json`, Format `src/core/format.ts`), Rückgängig je Objekt
 - Export: PNG gekachelt bis 100 MP, SVG (1 Einheit = 1 m)
@@ -39,6 +41,7 @@ Ohne Browser:
 ```
 node scripts/core-test.mjs                     # Netz, Umschlüsselung, Rückgängig, Migration, Darstellung inkrementell = vollständig
 node scripts/bench-net.mjs                     # 5.000 Straßenzüge: Laden < 2 s, Änderungen < 50 ms
+node scripts/cluster-test.mjs                  # Kreuzungsbereiche aus mehreren Knoten: Fläche, Spurverbindungen, Spurnetz, Einstellungen
 ```
 
 Tests mit Edge (Dev-Server auf Port 5180 starten: `npx vite --port 5180`, anderer Port: `PORT=…`; anderer Browser: `BROWSER=chrome`):
@@ -58,5 +61,6 @@ node scripts/snap-guides.mjs <ordner>          # Richtungsfang beim Zeichnen, Fa
 node scripts/curve-tool.mjs <ordner>           # Kurven-Werkzeug
 node scripts/section-brush.mjs <ordner>        # Abschnitt entlang einer Straße ziehen
 node scripts/roundabout-tool.mjs <ordner>      # Kreisverkehr aufziehen
+node scripts/cluster-ui.mjs <ordner>           # Kreuzungsbereich: Inspektor, Regelung, Spurverbindungen, Kreisverkehr
 node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Fortschritt, Abbrechen)
 ```
