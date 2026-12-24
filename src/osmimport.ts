@@ -48,6 +48,10 @@ interface Job {
   lastCommit: number;
   /** Undo-Schritte dieses Imports zusammenfassen */
   key: string;
+  /** Rohdaten bis zur gelungenen Umrechnung */
+  pending: Map<string, [string, string]>;
+  /** Hintergrund-Rechner ausgefallen */
+  broken: boolean;
 }
 
 const tk = (t: TileId) => `${t[0]},${t[1]}`;
@@ -83,6 +87,8 @@ export class OsmImporter {
   /** Werkzeug verlassen: Lasso weg, Import hält an */
   reset() {
     const job = this.job;
+    // eigener Dialog offen: mit schließen
+    if (this.ring || (job && !job.committed)) this.dock.close();
     if (job) {
       this.flush(job);
       this.stop();
@@ -247,6 +253,8 @@ export class OsmImporter {
       timer: 0,
       lastCommit: 0,
       key: `import:${performance.now()}`,
+      pending: new Map(),
+      broken: false,
     });
     let finished: (() => void) | null = null;
     worker.onmessage = (e: MessageEvent) => {
@@ -254,18 +262,26 @@ export class OsmImporter {
       if (this.job !== job) return;
       if (m.type === 'error') {
         console.error('Umrechnung fehlgeschlagen', m.message);
-        if (m.tile) job.state.set(tk(m.tile), 'error');
+        // ohne Kachel: Rechner unbrauchbar
+        if (!m.tile) return this.fail(job, finished);
+        job.state.set(tk(m.tile), 'error');
+        job.pending.delete(tk(m.tile));
       } else {
         this.enqueue(job, m.res as OsmImport, !!m.final);
-        if (m.tile) job.state.set(tk(m.tile), 'done');
+        if (m.tile) {
+          job.state.set(tk(m.tile), 'done');
+          // erst gelungene Kacheln zwischenspeichern
+          const raw = job.pending.get(tk(m.tile));
+          job.pending.delete(tk(m.tile));
+          if (raw) void cacheTile(raw[0], raw[1]);
+        }
       }
-      if (m.final || (m.type === 'error' && !m.tile)) finished?.();
+      if (m.final) finished?.();
       this.update();
     };
     worker.onerror = (e) => {
       console.error('Hintergrund-Rechner', e.message);
-      job.note = 'Umrechnung fehlgeschlagen';
-      finished?.();
+      if (this.job === job) this.fail(job, finished);
     };
     worker.postMessage({ type: 'start', ring, grid, tiles });
     this.showProgress();
@@ -282,7 +298,7 @@ export class OsmImporter {
         this.update();
         try {
           text = await fetchOverpass(tileBox(grid, t, TILE_MARGIN), job.abort.signal, (s) => ((job.note = s.note), this.update()));
-          void cacheTile(key, text);
+          job.pending.set(tk(t), [key, text]);
         } catch (err) {
           if (this.job !== job) return;
           console.error(`Kachel ${tk(t)}`, err);
@@ -309,6 +325,17 @@ export class OsmImporter {
     this.stop();
     this.editor.setMode('select');
     this.summary(job, false);
+  }
+
+  /** Rechner ausgefallen: anhalten, Fertiges bleibt */
+  private fail(job: Job, finished: (() => void) | null) {
+    job.broken = true;
+    for (const t of job.tiles) if (job.state.get(tk(t)) !== 'done') job.state.set(tk(t), 'error');
+    this.flush(job);
+    this.stop();
+    this.editor.setMode('select');
+    this.summary(job, false);
+    finished?.();
   }
 
   /** Ergebnis vormerken: erstes sofort, dann gesammelt */
@@ -381,7 +408,7 @@ export class OsmImporter {
     const roads = Object.keys(this.store.project.net.corridors).length - job.before;
     const done = [...job.state.values()].filter((s) => s === 'done').length;
     const failed = [...job.state.values()].filter((s) => s === 'error').length;
-    if (!job.received && !failed && !cancelled) {
+    if (!job.received && !failed && !cancelled && !job.broken) {
       // nichts gefunden: zurück zum Dialog mit Hinweis
       this.editor.setMode('import');
       this.ring = this.lastRing;
@@ -398,18 +425,22 @@ export class OsmImporter {
     this.dock.show(
       h(
         'div',
-        { class: 'me', 'data-dialog': 'osm-done', 'data-status': cancelled ? 'cancelled' : failed ? 'partial' : 'done' },
-        h('div', { class: 'me-head' }, h('span', { class: 'kicker' }, cancelled ? 'Import abgebrochen' : 'Bestand übernommen'), h('span', {}, `${Math.max(0, roads)} Straßen`)),
+        { class: 'me', 'data-dialog': 'osm-done', 'data-status': cancelled ? 'cancelled' : job.broken ? 'failed' : failed ? 'partial' : 'done' },
+        h('div', { class: 'me-head' }, h('span', { class: 'kicker' }, cancelled ? 'Import abgebrochen' : job.broken ? 'Import fehlgeschlagen' : 'Bestand übernommen'), h('span', {}, `${Math.max(0, roads)} Straßen`)),
         h(
           'div',
           { class: 'me-sub' },
           cancelled
             ? `${done} von ${job.tiles.length} Kacheln übernommen. Rückgängig mit Strg+Z.`
-            : !job.committed
+            : job.broken
+              ? `${done} von ${job.tiles.length} Kacheln übernommen.${job.committed ? ' Rückgängig mit Strg+Z.' : ''}`
+              : !job.committed
               ? 'Alle Straßen dieses Bereichs waren schon im Projekt.'
               : `${job.signals} Ampelkreuzungen · ${job.roundabouts} Kreisverkehre. Rückgängig mit Strg+Z.`,
         ),
-        failed ? h('div', { class: 'me-sub', 'data-status': 'error' }, `${failed} ${failed === 1 ? 'Kachel konnte' : 'Kacheln konnten'} nicht geladen werden (Server überlastet oder nicht erreichbar).`) : null,
+        job.broken
+          ? h('div', { class: 'me-sub', 'data-status': 'error' }, 'Umrechnung fehlgeschlagen: Der Hintergrund-Rechner ist ausgefallen.')
+          : failed ? h('div', { class: 'me-sub', 'data-status': 'error' }, `${failed} ${failed === 1 ? 'Kachel konnte' : 'Kacheln konnten'} nicht geladen werden (Server überlastet oder nicht erreichbar).`) : null,
         failed || cancelled ? h('div', { class: 'row' }, button(cancelled ? 'Fortsetzen' : 'Erneut versuchen', retry, { kind: 'primary', action: 'osm-retry' })) : null,
         h('div', { class: 'me-sub' }, 'Daten © OpenStreetMap-Mitwirkende, ODbL'),
       ),
