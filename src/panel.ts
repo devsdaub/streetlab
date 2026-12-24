@@ -33,7 +33,7 @@ import {
   type StructureKind,
 } from './model';
 import { buildNetwork } from './network';
-import { armsAt, corridorLength, detachEnd, endCapOf, liftCrossings, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setNodeCap, setStructure, type Net } from './core/net';
+import { armsAt, corridorLength, detachEnd, endCapOf, filtersIn, liftCrossings, removeCorridor, removeEvent, setCorridorFilter, setCorridorProps, setEventProfile, setNodeCap, setSectionFilter, setStructure, type Net } from './core/net';
 import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { lookControls } from './mapstyle';
@@ -41,6 +41,8 @@ import { presetPicker } from './presets';
 import type { SimStats } from './sim';
 import { showSimStats, signalGroup, simPanel } from './simpanel';
 import type { SimView } from './simview';
+import { roadCompareLine, variantsPanel } from './variantpanel';
+import type { VariantView } from './variantview';
 import { downloadSumo, sumoFiles } from './sumo';
 import type { Built } from './render';
 import type { Store } from './store';
@@ -65,6 +67,8 @@ export class Panel {
   sim: SimView | null = null;
   /** so viele Straßen zeigt die Liste (große Netze: weitere auf Wunsch) */
   private listLimit = 200;
+  /** Varianten vergleichen (gesetzt von main) */
+  variants: VariantView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
   dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
   /** wird nach jedem Neuaufbau aufgerufen (z. B. für die Werkzeugleiste) */
@@ -215,6 +219,7 @@ export class Panel {
         ...this.extraLook(),
       ),
       this.simGroup(),
+      this.variants ? variantsPanel(this.variants) : null,
       this.exportGroup(),
       projectsGroup(this.store, this.map, this.editor),
       foldGroup(
@@ -390,6 +395,7 @@ export class Panel {
             : null,
         ),
       ),
+      this.filterGroup(road, sec, k, count),
       this.structureGroup(road, sec, k, count),
       group(
         'Querschnitt',
@@ -471,6 +477,21 @@ export class Panel {
         ),
       ),
     ];
+  }
+
+  /** Durchfahrtsperre für Kfz (Modalfilter): Abschnitt oder ganze Straße */
+  private filterGroup(road: Road, sec: number, k: number, count: number) {
+    const id = road.id;
+    const c = this.store.project.net.corridors[id];
+    const here = filtersIn(c, k).length > 0;
+    const all = c.filters?.length ?? 0;
+    return group(
+      'Durchfahrt',
+      toggle(count > 1 ? `Abschnitt ${sec + 1} für Kfz sperren` : 'Für Kfz sperren (Poller)', here, (v) => this.change((net) => setSectionFilter(net, id, k, v)), 'filter-section'),
+      count > 1 ? toggle('Ganze Straße für Kfz sperren', all > 0 && c.cross.every((_, j) => filtersIn(c, j).length > 0), (v) => this.change((net) => setCorridorFilter(net, id, v)), 'filter-road') : null,
+      h('div', { class: 'hint muted small' }, all ? `Rad- und Fußverkehr frei. Die Simulation leitet Kfz um${count > 1 ? ` · Poller in ${new Set(c.cross.flatMap((_, j) => (filtersIn(c, j).length ? [j] : []))).size} von ${count} Abschnitten` : ''}.` : 'Modalfilter: Kfz kommen nicht durch, Rad- und Fußverkehr schon.'),
+      this.variants ? roadCompareLine(this.variants, id) : null,
+    );
   }
 
   /**

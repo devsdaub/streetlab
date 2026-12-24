@@ -54,6 +54,8 @@ interface LaneInfo {
 interface ConnInfo {
   node: NodeDef;
   from: EdgeDef;
+  /** Index der Zufahrtskante */
+  fromEi: number;
   to: Track;
   entryS: number;
   turn: Turn;
@@ -165,6 +167,32 @@ export interface EdgeMetrics {
   queue: Float32Array;
   count: Uint16Array;
 }
+
+/** Messlauf: Summen seit startMeasure() */
+export interface MeasureRaw {
+  /** gemessene Dauer (s) */
+  seconds: number;
+  /** Fz-s, Fz-m Kfz, Rad-m je Kante */
+  vt: Float64Array;
+  vd: Float64Array;
+  bd: Float64Array;
+  /** Rückstau je Kante (m) */
+  qMax: Float32Array;
+  qMean: Float32Array;
+  /** zulässige Geschwindigkeit je Kante (m/s) */
+  speed: Float64Array;
+  /** Fahrten, Reisezeit, Verlustzeit (s) */
+  trips: number;
+  travel: number;
+  delay: number;
+  delayN: number;
+  /** begonnen, wartend, im Netz (Ende) */
+  started: number;
+  backlog: number;
+  vehicles: number;
+}
+
+const isKfz = (k: VehicleKind) => k !== 'bike' && k !== 'tram';
 
 export interface SimConfig {
   seed: number;
@@ -367,6 +395,8 @@ export class Simulation {
   counters = { laneChanges: 0, replans: 0, detours: 0, wrongLane: 0, atDest: 0, offDest: 0 };
   private lastMetrics = -1;
   private lastSeries = 0;
+  /** laufender Messlauf */
+  private rec: { t0: number; vt: Float64Array; vd: Float64Array; bd: Float64Array; qMax: Float32Array; qSum: Float64Array; qN: number; trips: number; travel: number; delay: number; delayN: number; started: number } | null = null;
 
   constructor(
     public net: Network,
@@ -416,6 +446,8 @@ export class Simulation {
       for (const l of e.lanes) {
         // Gehwege nicht; entartete Stücke ohne Länge (z. B. zwei Knoten übereinander) überspringen
         if (l.cls === 'ped' || l.shape.length < 2 || l.length < 0.2) continue;
+        // Durchfahrtsperre: keine Kfz-Spuren
+        if (e.noCar && l.cls === 'car') continue;
         const t = track(`${e.id}_${l.index}`, l.shape);
         t.lane = { edge: e, lane: l, outs: [], ei, byNext: new Map(), bus: l.type === 'bus' };
         laneTrack.set(t.id, t);
@@ -454,7 +486,7 @@ export class Simulation {
       const pts = c.explicit ? [start, ...c.pts.slice(1, -1), pose(to, entryS).p] : [start, pose(to, entryS).p];
       const ct = track(`${c.from}>${c.to}:${c.fromLane}>${c.toLane}`, pts.length >= 2 ? pts : [pts[0], pts[0]]);
       const node = connNode(nodeById, eFrom, eTo);
-      ct.conn = { node, from: eFrom, to, entryS, turn: turnOf(heading(from.pts, true), heading(to.pts, false)) };
+      ct.conn = { node, from: eFrom, fromEi: from.lane!.ei, to, entryS, turn: turnOf(heading(from.pts, true), heading(to.pts, false)) };
       // Kreisverkehr: Winkel, an dem der Fahrweg auf die Kreisfahrbahn trifft
       if (node.ring && c.explicit && c.pts.length > 2) ct.conn.ringIn = Math.atan2(c.pts[1][1] - node.pos[1], c.pts[1][0] - node.pos[0]);
       // Haltlinie darf vor dem Spuranfang liegen (kurzer Arm hinter einem Übergang): dann negativ
@@ -740,6 +772,7 @@ export class Simulation {
       v.acc = acc[i];
       v.v = Math.max(0, v.v + acc[i] * dt);
       v.s += v.v * dt;
+      if (this.rec) this.tally(v, dt);
       if (v.v < 0.3) v.stopped = true;
       if (v.lat) v.lat = Math.sign(v.lat) * Math.max(0, Math.abs(v.lat) - dt * Math.max(0.9, v.v * 0.25));
       // alte Spur frei, wenn Heck drüben
@@ -870,8 +903,53 @@ export class Simulation {
     };
   }
 
+  // ---- Messlauf -----------------------------------------------------------------
+
+  /** Messung ab jetzt (Summen zurückgesetzt) */
+  startMeasure() {
+    const E = this.net.edges.length;
+    this.rec = { t0: this.time, vt: new Float64Array(E), vd: new Float64Array(E), bd: new Float64Array(E), qMax: new Float32Array(E), qSum: new Float64Array(E), qN: 0, trips: 0, travel: 0, delay: 0, delayN: 0, started: 0 };
+  }
+
+  /** Stand der Messung */
+  measureResult(): MeasureRaw | null {
+    const r = this.rec;
+    if (!r) return null;
+    let backlog = 0;
+    for (const s of this.sources) backlog += s.backlog;
+    return {
+      seconds: this.time - r.t0,
+      vt: r.vt.slice(),
+      vd: r.vd.slice(),
+      bd: r.bd.slice(),
+      qMax: r.qMax.slice(),
+      qMean: Float32Array.from(r.qSum, (q) => (r.qN ? q / r.qN : 0)),
+      speed: this.edgeSpeed.slice(),
+      trips: r.trips,
+      travel: r.travel,
+      delay: r.delay,
+      delayN: r.delayN,
+      started: r.started,
+      backlog,
+      vehicles: this.vehicles.length,
+    };
+  }
+
+  /** Schritt der Kante zuschreiben */
+  private tally(v: Vehicle, dt: number) {
+    const t = v.track;
+    const ei = t.lane ? t.lane.ei : t.conn ? t.conn.fromEi : -1;
+    if (ei < 0) return;
+    const r = this.rec!;
+    if (isKfz(v.kind)) {
+      r.vt[ei] += dt;
+      r.vd[ei] += v.v * dt;
+    } else if (v.kind === 'bike') r.bd[ei] += v.v * dt;
+  }
+
   /** Fahrzeug auf die Spur setzen (sortiert) */
   private insert(v: Vehicle, lane: Track) {
+    if (this.rec && isKfz(v.kind)) this.rec.started++;
     const a = lane.vehicles;
     let j = 0;
     while (j < a.length && a[j].s < v.s) j++;
@@ -1790,6 +1868,13 @@ export class Simulation {
       this.travel += tt;
       if (v.kind !== 'bike' && v.kind !== 'tram' && v.free > 0) this.recent.push({ t: this.time, delay: Math.max(0, tt - v.free) });
       else this.recent.push({ t: this.time, delay: -1 });
+      // Messlauf: nur geplante Kfz-Fahrten
+      const r = this.rec;
+      if (r && isKfz(v.kind) && (v.dest >= 0 || !this.cfg.routing)) {
+        r.trips++;
+        r.travel += tt;
+        if (v.free > 0) (r.delay += Math.max(0, tt - v.free)), r.delayN++;
+      }
     }
   }
 
@@ -1823,6 +1908,10 @@ export class Simulation {
       }
       count[e] = n;
       queue[e] = q;
+      if (this.rec) {
+        if (q > this.rec.qMax[e]) this.rec.qMax[e] = q;
+        this.rec.qSum[e] += q;
+      }
       const ref = this.edgeSpeed[e];
       // langsam und dicht = rot; zwei Wagen an der Ampel färben die Strecke nicht
       const slow = n ? 1 - Math.min(1, sv / n / Math.max(ref * 0.85, 1)) : 0;
@@ -1836,6 +1925,7 @@ export class Simulation {
       if (this.ttN[e] > 20) (this.ttSum[e] /= 2), (this.ttN[e] /= 2);
       else if (!n && this.ttN[e]) (this.ttSum[e] *= 0.9), (this.ttN[e] *= 0.9);
     }
+    if (this.rec) this.rec.qN++;
     // Neuplanung im Stau: wer lange steht, sucht einen anderen Weg
     if (this.cfg.routing)
       for (const v of this.vehicles) {

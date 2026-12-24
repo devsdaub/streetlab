@@ -61,6 +61,8 @@ export interface Road {
   structures?: RoadStructure[];
   /** Form freier Enden (fehlt = rund) */
   caps?: { a?: EndCap; b?: EndCap };
+  /** Poller: Lage und gesperrter Abschnitt */
+  filters?: { p: LngLat; section: number }[];
 }
 
 /** Abschluss eines freien Straßenendes */
@@ -178,6 +180,8 @@ export interface Project {
   net?: import('./core/net').Net;
   /** Verkehrssimulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
   sim?: import('./simdemand').SimSettings;
+  /** gespeicherte Messläufe */
+  runs?: import('./variants').MeasureRun[];
 }
 
 export type MarkingStyle = 'de' | 'us';

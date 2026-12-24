@@ -54,7 +54,9 @@ export function sumoFiles(net: Network, name: string): SumoFiles {
       const lanes = e.lanes
         .map((l) => {
           const speed = l.cls === 'bike' ? 5.5 : l.cls === 'ped' ? 1.4 : e.speed;
-          return `    <lane index="${l.index}" width="${l.width.toFixed(2)}" allow="${ALLOW[l.cls]}" speed="${speed.toFixed(2)}"/>`;
+          // gesperrt: Kfz-Spur nur für Notdienste
+          const allow = e.noCar && l.cls === 'car' ? 'emergency' : ALLOW[l.cls];
+          return `    <lane index="${l.index}" width="${l.width.toFixed(2)}" allow="${allow}" speed="${speed.toFixed(2)}"/>`;
         })
         .join('\n');
       return (

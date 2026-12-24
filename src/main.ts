@@ -10,6 +10,7 @@ import { MeasureTool } from './measure';
 import { StreetLabels } from './labels';
 import { Panel } from './panel';
 import { SimView } from './simview';
+import { VariantView } from './variantview';
 import { entryEditor } from './simpanel';
 import { mountShell } from './shell';
 import { mountViewOptions } from './viewopts';
@@ -97,9 +98,17 @@ map.on('load', () => {
   simView.dock = mapEditor;
   simView.entryEditor = (e) => entryEditor(simView, e);
   if (import.meta.env.DEV) (window as any).__streetlab.sim = simView;
+  // Varianten: Messläufe und Vergleich
+  const variants = new VariantView(map, store, simView, () => built);
+  panel.variants = variants;
+  variants.onChange = () => panel.render();
+  variants.onFocus = (id) => {
+    if (store.road(id)) editor.select(id);
+  };
+  if (import.meta.env.DEV) (window as any).__streetlab.variants = variants;
   panel.render(); // zeigt Simulationsbereich und Start-Knopf
   // Statusleiste, Befehlspalette, Einführung
-  const shell = mountShell({ map, store, editor, toolbar, panel, sim: simView, getBuilt: () => built });
+  const shell = mountShell({ map, store, editor, toolbar, panel, sim: simView, variants, getBuilt: () => built });
   if (import.meta.env.DEV) (window as any).__streetlab.shell = shell;
   // Tageszeit, 3D-Gebäude, Videoaufnahme
   const view = mountViewOptions({ map, store, panel, palette: shell.palette, sim: simView, labels });

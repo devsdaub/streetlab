@@ -6,7 +6,7 @@
 import { localProjection } from './geometry';
 import type { LngLat } from './model';
 import type { Network } from './network';
-import { Simulation, type SimConfig } from './sim';
+import { Simulation, type MeasureRaw, type SimConfig } from './sim';
 import { writeFrame } from './simframe';
 
 export type ToWorker =
@@ -16,7 +16,9 @@ export type ToWorker =
   | { t: 'advance'; dt: number; budget: number; buf?: ArrayBuffer }
   | { t: 'ff'; seconds: number }
   | { t: 'populate'; n: number }
-  | { t: 'stats' };
+  | { t: 'stats' }
+  /** Messlauf in eigener Simulation */
+  | { t: 'measure'; net: Pick<Network, 'nodes' | 'edges' | 'conns'>; origin: LngLat; cfg: Partial<SimConfig>; warm: number; secs: number };
 
 export type FromWorker =
   | { t: 'frame'; buf: ArrayBuffer; counts: number[]; ref: [number, number]; time: number; done: number; ms: number }
@@ -24,6 +26,7 @@ export type FromWorker =
   | { t: 'idle' }
   | { t: 'stats'; stats: ReturnType<Simulation['stats']>; level: Float32Array; queue: Float32Array; count: Uint16Array; series: Simulation['series']; entries: ReturnType<Simulation['entries']> }
   | { t: 'ff'; done: number; of: number }
+  | { t: 'measured'; raw: MeasureRaw }
   | { t: 'error'; message: string };
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -57,9 +60,29 @@ function frame(done: number, ms: number) {
   post({ t: 'frame', buf: f.buf.buffer as ArrayBuffer, counts: f.counts, ref: f.ref, time: sim.time, done, ms }, [f.buf.buffer]);
 }
 
+/** Messlauf mit festen Schritten */
+function measure(m: Extract<ToWorker, { t: 'measure' }>) {
+  const proj = localProjection(m.origin);
+  const run = new Simulation({ ...m.net, toLocal: proj.fwd, toLngLat: proj.inv }, m.cfg);
+  run.populate(run.autoCount());
+  const warm = Math.round(m.warm * 10), all = warm + Math.round(m.secs * 10);
+  let last = performance.now();
+  for (let i = 0; i < all; i++) {
+    if (i === warm) run.startMeasure();
+    run.step(0.1);
+    if (performance.now() - last > 200) {
+      last = performance.now();
+      post({ t: 'ff', done: (i + 1) / 10, of: all / 10 });
+    }
+  }
+  if (!warm) run.startMeasure();
+  post({ t: 'measured', raw: run.measureResult()! });
+}
+
 ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   try {
+    if (m.t === 'measure') return measure(m);
     if (m.t === 'init') {
       origin = m.origin;
       const proj = localProjection(origin);

@@ -426,6 +426,8 @@ interface Segment {
   /** Ebene (0 = Gelände, Brücke > 0, Tunnel < 0) und Bauwerk */
   level: number;
   kind?: StructureKind;
+  /** Abschnitt für Kfz gesperrt (Poller) */
+  noCar?: boolean;
 }
 
 /** Schlüssel einer reinen Abschnittsgrenze (kein Knoten mit anderen Straßen) */
@@ -504,6 +506,7 @@ function segmentRoad(road: Road, isNode: (k: string) => boolean): Segment[] {
     return stBounds.has(i) && i > 0 && i < n - 1 ? `st:${road.id}:${i}` : undefined;
   };
   const segs: Segment[] = [];
+  const closed = new Set((road.filters ?? []).map((f) => f.section));
   for (let c = 0; c < cuts.length - 1; c++) {
     const [a, b] = [cuts[c], cuts[c + 1]];
     segs.push({
@@ -516,6 +519,7 @@ function segmentRoad(road: Road, isNode: (k: string) => boolean): Segment[] {
       end: keyAt(b),
       level: levelOf(road, a),
       ...(structureOf(road, a) ? { kind: structureOf(road, a)!.kind } : {}),
+      ...(closed.has(sectionAt(road, a)) ? { noCar: true } : {}),
     });
   }
   return segs;
@@ -982,6 +986,54 @@ function speedSigns(road: Road, beyond: { a: boolean; b: boolean }, trimAt: { a:
   if (!beyond.a) placeSign('start', road.profile);
   if (!beyond.b) placeSign('end', profileAt(road, pts.length - 1));
   return groups;
+}
+
+/** Poller quer über die Kfz-Streifen */
+function filterFeatures(road: Road): Feature<Polygon>[] {
+  const proj = localProjection(road.points[0]);
+  const pts = road.points.map(proj.fwd);
+  const out: Feature<Polygon>[] = [];
+  for (const f of road.filters ?? []) {
+    const c = proj.fwd(f.p);
+    // Richtung am nächsten Teilstück
+    let t: Vec = [1, 0], bd = Infinity, seg = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+      const u = Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / (l * l)));
+      const d = Math.hypot(a[0] + dx * u - c[0], a[1] + dy * u - c[1]);
+      if (d < bd) [bd, t, seg] = [d, [dx / l, dy / l], i - 1];
+    }
+    const n = leftNormal(t);
+    const prof = f.section === 0 ? road.profile : road.sections?.[f.section - 1]?.profile ?? road.profile;
+    let left = leftEdge(prof);
+    const spans: [number, number][] = [];
+    for (const x of prof) {
+      if (x.type === 'drive' || x.type === 'bus') spans.push([left, left - x.width]);
+      left -= x.width;
+    }
+    const lv = levelOf(road, seg);
+    const at = (x: number, y: number): LngLat => proj.inv([c[0] + t[0] * x + n[0] * y, c[1] + t[1] * x + n[1] * y]);
+    const poly = (ring: [number, number][], color: string, rank: number) =>
+      out.push({ type: 'Feature', properties: { roadId: road.id, color, rank, kind: 'filter', ...(lv ? { lv } : {}) }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]].map(([x, y]) => at(x, y))] } });
+    for (const [l, r] of spans) {
+      // Schwelle in Blöcken
+      const n0 = Math.max(2, Math.round((l - r) / 0.75));
+      for (let i = 0; i < n0; i++) {
+        const y0 = l - ((l - r) * i) / n0, y1 = l - ((l - r) * (i + 1)) / n0;
+        poly([[-0.45, y0], [0.45, y0], [0.45, y1], [-0.45, y1]], i % 2 ? '#ffffff' : '#d62828', 8);
+      }
+      // Poller etwa alle 1,5 m
+      const k = Math.max(1, Math.round((l - r) / 1.5));
+      for (let i = 0; i <= k; i++) {
+        const y = l - 0.35 - ((l - r - 0.7) * i) / k;
+        const ring: [number, number][] = Array.from({ length: 12 }, (_, j) => [0.32 * Math.cos((j / 12) * 2 * Math.PI), y + 0.32 * Math.sin((j / 12) * 2 * Math.PI)]);
+        poly(ring, '#2b2d31', 9);
+        poly(ring.map(([x, yy]) => [x * 0.5, y + (yy - y) * 0.5]), '#f4f4f4', 10);
+      }
+    }
+  }
+  return out;
 }
 
 /** Mitte einer Schildgruppe */
@@ -1706,6 +1758,7 @@ export class RoadRenderer {
     const signRoads = new Set<string>(dirtyRoads);
     for (const k of touchedNodes) for (const id of this.nodeRoads.get(k)?.keys() ?? []) signRoads.add(id);
     for (const id of signRoads) this.markSigns(id);
+    for (const id of dirtyRoads) this.updateFilters(id);
     // sehr viel geändert (Laden): nicht in einem Zug, sondern nach Abstand mit Budget
     if (this.urgent.size > URGENT_MAX) {
       this.urgent.clear();
@@ -2266,6 +2319,14 @@ export class RoadRenderer {
     this.setItem(`s:${roadId}`, groups.length ? { feats: { surfaces: [], markings: [], decor: groups.flat() }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [], box: this.roadBox(road) } : null);
   }
 
+  /** Poller der Durchfahrtsperren einer Straße */
+  private updateFilters(roadId: string) {
+    const road = this.roads.get(roadId);
+    const key = `f:${roadId}`;
+    if (!road?.filters?.length) return this.setItem(key, null);
+    this.setItem(key, { feats: { surfaces: [], markings: [], decor: filterFeatures(road) }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [] });
+  }
+
   /**
    * Schlussprüfung: Schilder (Tempo, Vorfahrt, Ampel), die auf einer befahrenen Fläche stünden
    * (z. B. an dicht folgenden Kreuzungen, deren Flächen sich gegenseitig nicht kennen), entfallen
@@ -2341,6 +2402,8 @@ export interface GraphSegment {
   center: LngLat[];
   /** Ebene (0 = Gelände, Brücke > 0, Tunnel < 0) */
   level: number;
+  /** für Kfz gesperrt (Durchfahrtsperre) */
+  noCar?: boolean;
 }
 
 /** Straßennetz als Folge von Segmenten zwischen Knoten — Grundlage für Simulation und Export. */
@@ -2359,6 +2422,7 @@ export function networkGraph(roads: Road[]): { segments: GraphSegment[]; junctio
         end: s.end ?? `end:${s.id}:b`,
         center: local.map(proj.inv),
         level: s.level,
+        ...(s.noCar ? { noCar: true } : {}),
       };
     }),
   );
