@@ -6,10 +6,13 @@ import { MapEditor } from './mapedit';
 import { OsmImporter } from './osmimport';
 import { SectionBrush } from './brush';
 import { RoundaboutTool } from './roundabout';
+import { MeasureTool } from './measure';
+import { StreetLabels } from './labels';
 import { Panel } from './panel';
 import { SimView } from './simview';
 import { entryEditor } from './simpanel';
 import { mountShell } from './shell';
+import { mountViewOptions } from './viewopts';
 import { Toolbar } from './toolbar';
 import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './render';
 import type { Feature } from 'geojson';
@@ -56,12 +59,19 @@ map.on('load', () => {
   const brush = new SectionBrush(map, store, editor);
   // Kreisverkehr auf eine Kreuzung aufziehen
   const roundabout = new RoundaboutTool(map, store, editor);
+  // Strecken und Flächen messen
+  const measure = new MeasureTool(map, store, editor);
+  // Straßennamen in der Karte
+  const labels = new StreetLabels(map, store);
   editor.onModeChange = (mode) => {
     if (mode !== 'select') mapEditor.close();
     if (mode !== 'import') importer.reset();
     if (mode !== 'section') brush.reset();
     if (mode !== 'roundabout') roundabout.reset();
+    if (mode !== 'measure') measure.reset();
+    else measure.enter();
   };
+  if (import.meta.env.DEV) Object.assign((window as any).__streetlab, { measure, labels });
   if (import.meta.env.DEV) (window as any).__streetlab.editor = editor;
   const panel = new Panel(document.getElementById('panel')!, map, store, editor, () => built);
   const toolbar = new Toolbar(document.getElementById('toolbar')!, map, store, editor);
@@ -83,6 +93,9 @@ map.on('load', () => {
   // Statusleiste, Befehlspalette, Einführung
   const shell = mountShell({ map, store, editor, toolbar, panel, sim: simView, getBuilt: () => built });
   if (import.meta.env.DEV) (window as any).__streetlab.shell = shell;
+  // Tageszeit, 3D-Gebäude, Videoaufnahme
+  const view = mountViewOptions({ map, store, panel, palette: shell.palette, sim: simView, labels });
+  if (import.meta.env.DEV) Object.assign((window as any).__streetlab, view);
 
   // höchstens einmal pro Frame neu berechnen — beim Ziehen kommen viele Events
   let pending = false;
@@ -259,6 +272,8 @@ map.on('load', () => {
       editor.setMode(editor.mode === 'section' ? 'select' : 'section');
     } else if (e.key.toLowerCase() === 'b') {
       editor.setMode(editor.mode === 'import' ? 'select' : 'import');
+    } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey) {
+      editor.setMode(editor.mode === 'measure' ? 'select' : 'measure');
     } else if (e.key.toLowerCase() === 's' && editor.selectedId) {
       editor.setMode(editor.mode === 'split' ? 'select' : 'split');
     }

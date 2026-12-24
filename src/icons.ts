@@ -53,6 +53,10 @@ const LINE: Record<string, string> = {
   walk: 'M8.5 3a1 1 0 110-.01M6 14l1.5-4.5L9.5 11v3M7.5 9.5L8 6l2.5 2.5h2M8 6L5.5 7.5v2',
   tree: 'M8 14V9.5M8 2.5c2.5 0 4 1.8 4 3.8 0 2-1.8 3.4-4 3.4s-4-1.4-4-3.4c0-2 1.5-3.8 4-3.8z',
   road: 'M5 14L6.5 2M11 14L9.5 2M8 3v1.5M8 7v2M8 11.5V13',
+  measure: 'M2 10.5L10.5 2 14 5.5 5.5 14zM5 7.5l1.5 1.5M7 5.5l1.5 1.5M9 3.5l1.5 1.5',
+  building: 'M2.5 14V6l4-2.5V14M6.5 14V2.5h7V14M2 14h12M9 5h2M9 8h2M9 11h2',
+  video: 'M2 4.5h8.5v7H2zM10.5 7l3.5-2v6l-3.5-2',
+  label: 'M2.5 5.5h7l4 2.5-4 2.5h-7zM5 8h3',
 };
 
 /**
@@ -71,6 +75,7 @@ const TOOL: Record<string, string> = {
   redo: '<path class="s" d="M15 4.5L19.5 9 15 13.5"/><path class="s" d="M19.5 9H9a5 5 0 000 10h4.5"/>',
   magnet: '<path class="f" d="M5 3.5h4.5V12a2.5 2.5 0 005 0V3.5H19V12a7 7 0 01-14 0z"/><path class="s" d="M5 3.5h4.5V12a2.5 2.5 0 005 0V3.5H19V12a7 7 0 01-14 0zM5 7.5h4.5M14.5 7.5H19"/>',
   play: '<path class="f" d="M7.5 4.5l12 7.5-12 7.5z"/><path class="s" d="M7.5 4.5l12 7.5-12 7.5z"/>',
+  measure: '<path class="f" d="M2.5 15.5L15.5 2.5l6 6-13 13z"/><path class="s" d="M2.5 15.5L15.5 2.5l6 6-13 13zM6 12l2 2M9 9l2.5 2.5M12 6l2 2"/><circle class="a" cx="18.5" cy="5.5" r="1.6"/>',
   pause: '<rect class="f" x="6" y="4.5" width="4" height="15" rx="1"/><rect class="f" x="14" y="4.5" width="4" height="15" rx="1"/><rect class="s" x="6" y="4.5" width="4" height="15" rx="1"/><rect class="s" x="14" y="4.5" width="4" height="15" rx="1"/>',
 };
 

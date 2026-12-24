@@ -1,6 +1,7 @@
 import maplibregl, { type GeoJSONSource, type LayerSpecification, type LineLayerSpecification, type StyleSpecification } from 'maplibre-gl';
 import type { Feature, FeatureCollection } from 'geojson';
 import { RENDER_CHUNKS } from './render';
+import { GLYPHS_URL, registerGlyphs } from './fontglyphs';
 import type { Project } from './model';
 
 export const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -73,6 +74,8 @@ export const TUNNEL_OPACITY = 0.45;
 /** erste Ebene des Geländes bzw. der Brücken (Einfügepunkt für Fahrzeuge) */
 export const GROUND_FIRST = 'shadow-0';
 export const BRIDGE_FIRST = 'bshadow-b1';
+/** Flächen-Ebenen der Brücken (Farbe aus `color`) */
+export const BRIDGE_FILL_LAYERS = (['b1', 'b2'] as const).flatMap((c) => [`bshadow-${c}`, `surfaces-${c}`, `markings-${c}`, `decor-${c}`]);
 let designOpacity = 1;
 
 const shadowPaint: LineLayerSpecification['paint'] = {
@@ -168,12 +171,14 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
     layout: { visibility: visibleBasemaps(basemap).has(id) ? 'visible' : 'none' },
   }));
 
+  registerGlyphs();
   const style: StyleSpecification = {
     version: 8,
+    glyphs: GLYPHS_URL,
     sources: {
       ...rasterSources,
-...Object.fromEntries(SOURCE_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`].map((id) => [id, geo()]))),
-            'draft-surfaces': geo(),
+      ...Object.fromEntries(SOURCE_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`].map((id) => [id, geo()]))),
+      'draft-surfaces': geo(),
       'draft-markings': geo(),
       'edit-line': geo(),
       'edit-vertices': geo(),
@@ -445,7 +450,9 @@ export async function exportPng(map: maplibregl.Map, filename: string, scale: nu
   host.style.cssText = `position:fixed;left:-${TILE + 50}px;top:0;width:${TILE}px;height:${TILE}px;`;
   document.body.append(host);
   const style = map.getStyle();
-  style.layers = style.layers.filter((l) => !l.id.startsWith('edit-') && !l.id.startsWith('draft') && !skip.has(l.id));
+  // ohne 3D-Gebäude: Export ist eine Draufsicht
+  style.layers = style.layers.filter((l) => !l.id.startsWith('edit-') && !l.id.startsWith('draft') && !skip.has(l.id) && l.type !== 'fill-extrusion');
+  for (const [id, src] of Object.entries(style.sources)) if (src.type === 'vector') delete style.sources[id];
   // per Differenz geführte Quellen mit ihrem aktuellen Inhalt übergeben
   for (const [id, src] of Object.entries(style.sources)) {
     const data = sourceData(id);

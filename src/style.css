@@ -568,3 +568,26 @@ details.group[open] .fold-body { animation: fold-in 0.18s var(--ease); }
 .sb-save[data-state='readonly'] { color: var(--danger); }
 .sb-save[data-state='readonly'] .sb-dot { background: var(--danger); box-shadow: 0 0 0 3px rgba(240, 90, 90, 0.2); }
 [data-fold='file'] .row { flex-wrap: wrap; }
+
+/* ---- Messen ---- */
+.measure-box {
+  position: absolute; top: 70px; left: 50%; transform: translateX(-50%); z-index: 4; pointer-events: auto;
+  display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 14px; border-radius: var(--radius-lg);
+  background: var(--glass); border: 1px solid var(--glass-border); box-shadow: var(--shadow-sm); backdrop-filter: blur(10px);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.measure-box[hidden] { display: none; }
+.measure-vals { display: flex; align-items: baseline; gap: 10px; }
+.measure-vals b { font-size: 15px; font-weight: 650; color: var(--accent); }
+.measure-vals span:empty { display: none; }
+.measure-box .muted { color: var(--muted); font-size: 12px; }
+.measure-new { height: 26px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-2); color: var(--text); cursor: pointer; font-size: 12px; }
+.measure-new:hover { border-color: var(--accent-line); }
+
+/* ---- Aufnahme in der Statusleiste ---- */
+.sb-rec { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; margin-left: 8px; border: 0; border-radius: 20px; background: rgba(240, 90, 90, 0.14); color: var(--danger); cursor: pointer; font-size: 11.5px; }
+.sb-rec[hidden] { display: none; }
+.sb-rec b { color: var(--text); font-weight: 600; }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1s ease-in-out infinite; }
+.segmented[data-action='daylight'] button { padding: 0 2px; font-size: 12px; }
+.measure-vals .muted:empty { display: none; }

@@ -37,9 +37,9 @@ import {
  * Straße ziehen (brush.ts) — in beiden gehört die Maus dem jeweiligen Werkzeug. curve: Kreisbogen
  * mit festem Radius, tangential aus einem Straßenende oder einer gewählten Richtung.
  */
-export type Mode = 'select' | 'draw' | 'split' | 'import' | 'section' | 'curve' | 'roundabout';
+export type Mode = 'select' | 'draw' | 'split' | 'import' | 'section' | 'curve' | 'roundabout' | 'measure';
 /** Modi, in denen die Maus einem eigenen Werkzeug gehört (osmimport.ts, brush.ts, roundabout.ts) */
-const EXTERNAL: Mode[] = ['import', 'section', 'roundabout'];
+const EXTERNAL: Mode[] = ['import', 'section', 'roundabout', 'measure'];
 
 const SNAP_PX = 12;
 
@@ -193,6 +193,10 @@ export class Editor {
     if (mode === 'draw' || mode === 'curve') {
       this.selectedId = null;
       this.selectedSection = 0;
+      this.selectedNode = null;
+      this.map.doubleClickZoom.disable();
+    } else if (mode === 'measure') {
+      this.selectedId = null;
       this.selectedNode = null;
       this.map.doubleClickZoom.disable();
     } else {

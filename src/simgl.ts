@@ -23,6 +23,19 @@ const brakeLights = (len: number, half: number): Shape[] =>
     rank: 9,
   }));
 
+/** Scheinwerferkegel vor dem Fahrzeug (nur nachts sichtbar) */
+const beams = (len: number, half: number, reach = 16): Shape[] =>
+  [1, -1].map((side) => ({
+    pts: [
+      [len / 2, side * (half - 0.25)],
+      [len / 2 + reach, side * (half + 1.6) - side * 2.2],
+      [len / 2 + reach, side * (half + 1.6)],
+      [len / 2, side * (half - 0.05)],
+    ] as Vec[],
+    color: 'beam',
+    rank: 0.5,
+  }));
+
 const circle = (r: number, color: string, rank: number, n = 14): Shape => ({
   pts: Array.from({ length: n }, (_, i) => [r * Math.cos((i / n) * 2 * Math.PI), r * Math.sin((i / n) * 2 * Math.PI)] as Vec),
   color,
@@ -33,15 +46,15 @@ const circle = (r: number, color: string, rank: number, n = 14): Shape => ({
 function shapesOf(m: MeshName): Shape[] {
   switch (m) {
     case 'car':
-      return [...car(BODY), ...brakeLights(4.5, 0.9)];
+      return [...car(BODY), ...brakeLights(4.5, 0.9), ...beams(4.5, 0.9)];
     case 'van':
-      return [...van(BODY), ...brakeLights(5.5, 1.0)];
+      return [...van(BODY), ...brakeLights(5.5, 1.0), ...beams(5.5, 1.0)];
     case 'truck':
-      return [...truck(BODY), ...brakeLights(10.2, 1.25)];
+      return [...truck(BODY), ...brakeLights(10.2, 1.25), ...beams(10.2, 1.25, 18)];
     case 'bus':
-      return [...bus(BODY), ...brakeLights(12, 1.27)];
+      return [...bus(BODY), ...brakeLights(12, 1.27), ...beams(12, 1.27, 18)];
     case 'bike':
-      return cyclist();
+      return [...cyclist(), ...beams(1.8, 0.1, 8).slice(0, 1)];
     case 'tram':
       // ein Wagen (Mitte des Zugs), Wagen werden einzeln gesetzt
       return tram()
@@ -63,13 +76,13 @@ function rgba(c: string): [number, number, number, number] {
   return [r / 255, g / 255, b / 255, a];
 }
 
-/** Dreiecke (Fächer — alle Formen sind konvex) mit Farbe und Art: 0 fest, 1 Instanzfarbe, 2 Bremslicht */
+/** Dreiecke (Fächer — alle Formen sind konvex) mit Farbe und Art: 0 fest, 1 Instanzfarbe, 2 Bremslicht, 3 Scheinwerfer */
 function meshOf(shapes: Shape[]): { shadow: Float32Array; body: Float32Array } {
   const sh: number[] = [], bd: number[] = [];
   for (const s of shapes.slice().sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2))) {
     const out = (s.rank ?? 2) <= 1 ? sh : bd;
-    const mode = s.color === BODY ? 1 : s.color === 'brake' ? 2 : 0;
-    const [r, g, b, a] = mode === 2 ? [0.93, 0.13, 0.13, 1] : mode === 1 ? [1, 1, 1, 1] : rgba(s.color);
+    const mode = s.color === BODY ? 1 : s.color === 'brake' ? 2 : s.color === 'beam' ? 3 : 0;
+    const [r, g, b, a] = mode === 3 ? [1, 0.93, 0.72, 0.34] : mode === 2 ? [0.93, 0.13, 0.13, 1] : mode === 1 ? [1, 1, 1, 1] : rgba(s.color);
     let pts = s.pts;
     const f = pts[0], l = pts[pts.length - 1];
     if (pts.length > 3 && f[0] === l[0] && f[1] === l[1]) pts = pts.slice(0, -1);
@@ -90,6 +103,8 @@ uniform vec2 u_scale;
 uniform float u_grow;
 uniform float u_dt;
 uniform float u_alpha;
+uniform float u_night;
+uniform float u_lit;
 uniform vec4 u_palette[16];
 varying vec4 v_color;
 void main() {
@@ -105,7 +120,10 @@ void main() {
     for (int i = 0; i < 16; i++) if (i == k) pc = u_palette[i];
     c = pc;
   }
-  if (a_mode > 1.5) c.a *= a_inst2.y;
+  // nachts: Rücklicht schwach an, Scheinwerfer an, Karosserie dunkler
+  if (a_mode > 1.5 && a_mode < 2.5) c.a *= max(a_inst2.y, 0.55 * u_night);
+  if (a_mode > 2.5) c.a *= u_night;
+  if (a_mode < 1.5 && u_lit < 0.5) c.rgb *= 1.0 - 0.5 * u_night;
   v_color = vec4(c.rgb * c.a, c.a) * u_alpha;
 }`;
 const FS = `
@@ -157,6 +175,8 @@ export class VehicleLayer implements CustomLayerInterface {
   /** Anzahl gezeichneter Instanzen (für Tests) */
   drawn = 0;
   visible = true;
+  /** Dunkelheit 0…1 (Tageszeit) */
+  night = 0;
 
   constructor(
     readonly id = 'sim-vehicles',
@@ -193,7 +213,7 @@ export class VehicleLayer implements CustomLayerInterface {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'Programm');
     this.prog = p;
     for (const a of ['a_pos', 'a_color', 'a_mode', 'a_inst', 'a_inst2']) this.loc[a] = gl.getAttribLocation(p, a);
-    for (const u of ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt', 'u_alpha']) this.uni[u] = gl.getUniformLocation(p, u);
+    for (const u of ['u_matrix', 'u_scale', 'u_grow', 'u_palette', 'u_dt', 'u_alpha', 'u_night', 'u_lit']) this.uni[u] = gl.getUniformLocation(p, u);
     this.meshes = MESHES.map((m) => {
       const { shadow, body } = meshOf(shapesOf(m));
       const b1 = gl.createBuffer()!, b2 = gl.createBuffer()!;
@@ -247,6 +267,7 @@ export class VehicleLayer implements CustomLayerInterface {
     gl.uniform1f(this.uni.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
     gl.uniform4fv(this.uni.u_palette, new Float32Array(PALETTE.flatMap((c) => rgba(c))));
     gl.uniform1f(this.uni.u_alpha, this.alpha);
+    gl.uniform1f(this.uni.u_night, this.night);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.DEPTH_TEST);
@@ -263,6 +284,8 @@ export class VehicleLayer implements CustomLayerInterface {
         const nInst = mine.counts[i];
         const nVert = pass === 'shadow' ? mesh.nShadow : mesh.nBody;
         if (!nInst || !nVert) return;
+        // Ampeln leuchten auch nachts
+        gl.uniform1f(this.uni.u_lit, MESHES[i] === 'signal' ? 1 : 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, pass === 'shadow' ? mesh.shadow : mesh.body);
         enable(L.a_pos, 0);
         gl.vertexAttribPointer(L.a_pos, 2, gl.FLOAT, false, 28, 0);

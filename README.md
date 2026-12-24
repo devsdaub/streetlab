@@ -22,6 +22,11 @@ npm run dev        # http://localhost:5173
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
 - Kreisverkehr aufziehen (R): auf eine Kreuzung drücken und den Radius ziehen, unter 10 m Mini-Kreisel (`src/roundabout.ts`)
 - Brücken und Tunnel: Bauwerk je Abschnitt mit Ebene (Brücke 1–3, Tunnel −1…−3, Überdachung) im Inspektor, beim Zeichnen (Hinweis: Gelände/Brücke/Tunnel) und beim Abschnitt-Ziehen; Straßen auf verschiedenen Ebenen kreuzen ohne Knoten, endet ein Bauwerk an einer Kreuzung, wird sie aufgelöst. Brücke mit Platte, Brüstung, Schlagschatten und Widerlagern über allem, Tunnel gedämpft darunter mit Portalen („Tunnel zeigen“), Fahrzeuge je Ebene, SUMO mit Höhen; OSM `bridge`, `tunnel`, `covered`, `layer` (siehe [docs/SPURMODELL.md](docs/SPURMODELL.md#bauwerke-brücken-und-tunnel))
+- Messen (M): Strecken mit Teillängen, Klick auf den ersten Punkt misst die Fläche, rastet an Straßenenden ein (`src/measure.ts`)
+- Straßennamen entlang der Straßen, gleiche Namen zusammengefasst; die Schrift entsteht im Browser (Distanzfeld-Glyphen über ein eigenes Protokoll, kein Schriftserver) (`src/labels.ts`, `src/fontglyphs.ts`)
+- Tageszeit (Darstellung): Tag, Abend, Nacht oder automatisch nach der Simulationsuhr — Abdunklung, Straßenlaternen an den Rändern, Scheinwerfer und Rücklichter (`src/daylight.ts`, `src/simgl.ts`)
+- 3D-Gebäude (Darstellung, standardmäßig aus): Vektorkacheln von OpenFreeMap mit Höhe, Schrägansicht, Drehen mit rechter Maustaste; ohne Schalter kein Abruf, PNG-Export bleibt Draufsicht (`src/buildings.ts`)
+- Video aufnehmen (Export oder Palette): Karte als WebM, z. B. die Simulation im Zeitraffer; Laufzeit und Beenden in der Statusleiste (`src/recorder.ts`)
 - Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme mit Grüner Welle, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
 - Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand (Klick öffnet „Projekte“), Zählern, Zoom und Simulations-Uhrzeit (`src/statusbar.ts`), Projektbefehle in der Palette (Neu, Herunterladen, Hochladen, Verknüpfen, andere Projekte öffnen), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
 
@@ -72,6 +77,11 @@ node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Kac
 node scripts/sim.mjs <ordner>                  # Simulation: Start, Zeitraffer, Umbau während der Fahrt
 node scripts/sim-ui.mjs <ordner>               # Simulation: Uhr, Nachfrage, Zählwerte, Zufahrten, Signalprogramm, Grüne Welle
 node scripts/sim-load.mjs <ordner>             # Simulation: 5.000 Fahrzeuge im Browser
+node scripts/measure.mjs <ordner>              # Messen: Strecke, Fläche, Fang, Tasten, kein Eingriff ins Projekt
+node scripts/labels.mjs <ordner>               # Straßennamen: Zusammenfassen, eigene Schrift, Schalter, Nachführen
+node scripts/daylight.mjs <ordner>             # Tageszeit: Abdunklung, Laternen, Simulationsuhr, Scheinwerfer
+node scripts/buildings.mjs <ordner>            # 3D-Gebäude mit erzeugten Vektorkacheln, Serverausfall, Export
+node scripts/recorder.mjs <ordner>             # Videoaufnahme als WebM
 ```
 
 Simulation ohne Browser:
