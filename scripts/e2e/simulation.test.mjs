@@ -448,15 +448,17 @@ test('Tagesgang und Beginn', { project: mainStreet() }, async ({ page, app, expe
   expect(b.length, 'Balken').toBe(24);
   expect(b.findIndex((x) => x.now), 'aktuelle Stunde (06 Uhr)').toBe(6);
   expect(b.filter((x) => x.now).length).toBe(1);
-  expect(b[8].h, 'Werktag 8 Uhr = Spitze').toBeCloseTo(30, 3);
-  expect(b[3].h, 'Werktag nachts').toBeCloseTo(1, 3);
+  // Werktag nach Dauerzählstelle B 10: Spitze 16 Uhr, Frühspitze 7 Uhr knapp darunter
+  expect(b[16].h, 'Werktag 16 Uhr = Spitze').toBeCloseTo(30, 0.01);
+  expect(b[7].h, 'Werktag 7 Uhr').toBeCloseTo(0.973 * 30, 0.01);
+  expect(b[3].h, 'Werktag nachts').toBeCloseTo(1.23, 0.01);
   expect(await page.locator('[data-action=sim-profile] option').evaluateAll((o) => o.map((x) => `${x.value}:${x.textContent}`))).toEqual(['werktag:Werktag', 'wochenende:Wochenende', 'konstant:Gleichmäßig']);
 
   await page.selectOption('[data-action=sim-profile]', 'wochenende');
   expect((await settings(app)).profile).toBe('wochenende');
   b = await bars();
-  expect(b[12].h, 'Wochenende Mittag').toBeCloseTo(0.94 * 30, 3);
-  expect(b[8].h).toBeCloseTo(0.42 * 30, 3);
+  expect(b[12].h, 'Wochenende Mittag').toBeCloseTo(0.851 * 30, 0.01);
+  expect(b[8].h).toBeCloseTo(0.38 * 30, 0.01);
   await page.selectOption('[data-action=sim-profile]', 'konstant');
   expect((await settings(app)).profile).toBe('konstant');
   b = await bars();
@@ -500,7 +502,10 @@ test('Gesamtmenge und Je Fahrstreifen skalieren die Nachfrage', { project: mainS
   const lanes = await waitStats(app, (st) => st.time > 0.5 && st.demand > 0, 'Nachfrage gerechnet');
   const entries = await app.ev(() => window.__streetlab.sim.entries.reduce((a, e) => a + e.inLanes, 0));
   expect(entries, 'Zufahrtsfahrstreifen').toBe(8);
-  expect(lanes.stats.demand, 'Vorgabe 250 Kfz/h je Fahrstreifen').toBeCloseTo(250 * entries, 1);
+  // gezeichnete Straßen 1+1 mit 3,25 m: geschätzt Sammelstraße, 180 Kfz/h je Fahrstreifen
+  expect(lanes.stats.demand, 'nach Straßenart: Sammelstraße 180 Kfz/h je Fahrstreifen').toBeCloseTo(180 * entries, 1);
+  expect(await page.locator('[data-action=sim-flow-mode] button.on').getAttribute('data-value'), 'Vorgabe nach Straßenart').toBe('class');
+  expect(await page.locator('#panel .field:has(> label:text-is("Je Fahrstreifen"))').count(), 'kein Regler je Fahrstreifen').toBe(0);
   const base = lanes.stats.demand;
   const shown = async () => page.locator('#sim-stats > div', { hasText: 'Nachfrage' }).locator('b').innerText();
   const expectDemand = async (want, what) => {
@@ -513,6 +518,10 @@ test('Gesamtmenge und Je Fahrstreifen skalieren die Nachfrage', { project: mainS
     expect(await valueOf(page, 'Gesamtmenge')).toBe(label);
     await expectDemand(base * v, `Gesamtmenge ${label}`);
   }
+  // pauschal: Regler je Fahrstreifen, Vorschlag 250
+  await page.click('[data-action=sim-flow-mode] button[data-value=flat]');
+  expect((await settings(app)).flow, 'pauschal 250').toBe(250);
+  await expectDemand(entries * 250, 'pauschal 250');
   for (const v of [50, 1200, 600]) {
     await setRange(rangeOf(page, 'Je Fahrstreifen'), v);
     expect((await settings(app)).flow, `Je Fahrstreifen ${v}`).toBe(v);
@@ -522,6 +531,10 @@ test('Gesamtmenge und Je Fahrstreifen skalieren die Nachfrage', { project: mainS
   // beides zusammen
   await setRange(rangeOf(page, 'Gesamtmenge'), 2);
   await expectDemand(entries * 600 * 2, 'Gesamtmenge 200 % bei 600 Kfz/h');
+  // zurück nach Straßenart
+  await page.click('[data-action=sim-flow-mode] button[data-value=class]');
+  expect((await settings(app)).flow, 'nach Straßenart: kein pauschaler Wert').toBe(undefined);
+  await expectDemand(180 * entries * 2, 'nach Straßenart bei 200 %');
   await page.click('[data-action=sim-toggle]');
   await app.expectHealthy();
 });
@@ -604,8 +617,8 @@ test('Zufahrt anklicken und einstellen', { project: mainStreet() }, async ({ pag
   expect(await ed.locator('.title').innerText(), 'Name').toBe('Hauptstraße · West');
   expect(await ed.locator('.muted.small').first().innerText()).toBe('1 Fahrstreifen hinein · 1 hinaus · ID haupt:a');
   const quelle = () => page.locator('#dock .sim-entry .sim-stats > div', { hasText: 'Quelle' }).locator('b').innerText();
-  expect(await quelle()).toBe('Vorgabe');
-  expect(await rangeOf(page, 'Spitzenstunde', '#dock').inputValue(), 'Vorgabe 250 je Fahrstreifen').toBe('250');
+  expect(await quelle()).toBe('geschätzt (Sammelstraße)');
+  expect(await rangeOf(page, 'Spitzenstunde', '#dock').inputValue(), 'Schätzung 180 je Fahrstreifen (Regler in 25er-Schritten)').toBe('175');
   expect(await rangeOf(page, 'Als Ziel', '#dock').inputValue()).toBe('1');
   expect(await disabled(page, '[data-action=entry-reset]'), 'Vorgabe ohne eigene Werte').toBe(true);
 
@@ -614,10 +627,10 @@ test('Zufahrt anklicken und einstellen', { project: mainStreet() }, async ({ pag
   await expect.poll(async () => (await quelle()) === 'eigene Menge', { message: 'Quelle eigene Menge' });
   expect(await valueOf(page, 'Spitzenstunde', '#dock')).toBe('1500 Kfz/h');
   expect(await disabled(page, '[data-action=entry-reset]'), 'Vorgabe jetzt möglich').toBe(false);
-  // Simulation rechnet mit der Menge (06:00 Werktag = 0,55 der Spitze … Mitte zwischen 0,2 und 0,55)
+  // Simulation rechnet mit der Menge (06:00 Werktag: Mitte zwischen 0,54 und 0,91 der Spitze)
   const dem = await expect.poll(() => app.ev(() => window.__streetlab.sim.entries.find((e) => e.id === 'haupt:a').demand), { message: 'Nachfrage der Zufahrt' });
-  expect(dem, 'Nachfrage mit eigener Menge').toBeGreaterThan(1500 * 0.2);
-  expect(dem).toBeLessThan(1500 * 0.6);
+  expect(dem, 'Nachfrage mit eigener Menge').toBeGreaterThan(1500 * 0.5);
+  expect(dem).toBeLessThan(1500 * 0.8);
   expect(await app.ev(() => window.__streetlab.map.getSource('sim-entries').serialize().data.features.find((f) => f.properties.id === 'haupt:a').properties.custom), 'Punkt als eigene Menge').toBe(true);
 
   for (const [v, label] of [[0, '0,0×'], [5, '5,0×'], [2.5, '2,5×']]) {
@@ -627,8 +640,8 @@ test('Zufahrt anklicken und einstellen', { project: mainStreet() }, async ({ pag
   }
   await page.click('#dock [data-action=entry-reset]');
   expect((await settings(app)).entries?.['haupt:a'], 'zurückgesetzt').toBe(undefined);
-  expect(await quelle()).toBe('Vorgabe');
-  expect(await rangeOf(page, 'Spitzenstunde', '#dock').inputValue()).toBe('250');
+  expect(await quelle()).toBe('geschätzt (Sammelstraße)');
+  expect(await rangeOf(page, 'Spitzenstunde', '#dock').inputValue()).toBe('175');
   expect(await disabled(page, '[data-action=entry-reset]')).toBe(true);
 
   // andere Zufahrt: Querstraße nach Süden
@@ -1082,6 +1095,7 @@ test('Einstellungen: Neuladen, Projektwechsel, nicht im Rückgängig', { project
   await page.selectOption('[data-action=sim-profile]', 'wochenende');
   await page.selectOption('[data-action=sim-start]', '8');
   await setRange(rangeOf(page, 'Gesamtmenge'), 1.5);
+  await page.click('[data-action=sim-flow-mode] button[data-value=flat]');
   await setRange(rangeOf(page, 'Je Fahrstreifen'), 400);
   await page.click('[data-action=sim-prefill]');
   await loadCounts(app, 'zufahrt;stunde;kfz_h\nhaupt:a;8;700\n');

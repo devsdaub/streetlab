@@ -59,6 +59,30 @@ export interface Road {
   nodes?: { a: string; b: string };
   /** Bauwerke (Brücke, Tunnel) zwischen Stützpunkten, aufsteigend */
   structures?: RoadStructure[];
+  /** Straßenart (OSM-Klasse); fehlt = aus dem Querschnitt geschätzt */
+  cls?: RoadClass;
+  /** durchschnittlicher täglicher Verkehr (Kfz/24 h, beide Richtungen; Richtungsfahrbahn: ihre) */
+  dtv?: number;
+  /** Herkunft des DTV: Zählstelle der Straßenverkehrszählung BW */
+  svz?: string;
+  /** Straßennummer aus OSM (ref, z. B. „B 14;B 27“) */
+  ref?: string;
+  /** offene Enden: am Rand abgeschnitten, Rolle von Hand */
+  ends?: { a?: EndMark; b?: EndMark };
+}
+
+/** Straßenart nach OSM highway=… (Verbindungsrampen wie ihre Klasse) */
+export type RoadClass = 'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'unclassified' | 'residential' | 'living_street' | 'service';
+
+/** Rolle eines offenen Endes in der Simulation */
+export type EndRole = 'entry' | 'dead';
+
+/** Merkmale eines Straßenendes */
+export interface EndMark {
+  /** true = beim Import abgeschnitten, false = Weg endet auch in OSM */
+  cut?: boolean;
+  /** von Hand: Zufahrt oder Sackgasse */
+  role?: EndRole;
 }
 
 // ---- Bauwerke: Brücke, Tunnel, Überdachung --------------------------------

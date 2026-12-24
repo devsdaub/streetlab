@@ -87,7 +87,7 @@ map.on('load', () => {
   simView.onChange = () => panel.render();
   simView.onStats = (s) => panel.showStats(s);
   simView.dock = mapEditor;
-  simView.entryEditor = (e) => entryEditor(simView, e);
+  simView.entryEditor = (e) => entryEditor(simView, e, store);
   if (import.meta.env.DEV) (window as any).__streetlab.sim = simView;
   panel.render(); // zeigt Simulationsbereich und Start-Knopf
   // Statusleiste, Befehlspalette, Einführung

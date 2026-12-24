@@ -6,7 +6,10 @@ import './simpanel.css';
 import { buildNetwork, type Network } from './network';
 import type { Built } from './render';
 import type { SimStats } from './sim';
-import { PROFILES, WERKTAG, assignCounts, fmtClock, parseCounts, type EntryRef, type ProfileName } from './simdemand';
+import { CLASS_FLOW, END_WHY_LABELS, FLAT_DEFAULT, PROFILES, ROAD_CLASS_LABELS, WERKTAG, assignCounts, fmtClock, parseCounts, peakOf, sourceLabel, type EntryRef, type ProfileName } from './simdemand';
+import { setEndRole } from './core/net';
+import { SVZ_CREDIT, SVZ_FILE, assignSvz, parseSvz } from './svz';
+import type { EndRole } from './model';
 import { AMBER, ALL_RED, SIGNAL_MODES, buildProgram, greenWave, movements, phaseLabel, type SignalMode, type SignalPlan } from './simsignal';
 import { entryId } from './simdemand';
 import type { Entry, SimView } from './simview';
@@ -140,9 +143,31 @@ function demandGroup(sim: SimView, store: Store, getBuilt: () => Built): HTMLEle
       slider(st.demand, 0.1, 3, 0.05, (v) => sim.update({ demand: v }), (v) => `${Math.round(v * 100)} %`),
     ),
     field(
-      'Je Fahrstreifen',
-      slider(st.flow, 50, 1200, 25, (v) => sim.update({ flow: v }), (v) => `${v} Kfz/h`),
-      'Vorgabe zur Spitzenstunde, je Zufahrt änderbar (Punkt anklicken)',
+      'Menge je Zufahrt',
+      segmented<'class' | 'flat'>(
+        [
+          { value: 'class', label: 'nach Straßenart', title: 'Schätzung je Fahrstreifen nach Straßenart der Zufahrt' },
+          { value: 'flat', label: 'pauschal', title: 'Gleiche Menge je Fahrstreifen an allen Zufahrten' },
+        ],
+        st.flow === undefined ? 'class' : 'flat',
+        (v) => sim.update({ flow: v === 'flat' ? FLAT_DEFAULT : undefined }),
+        'sim-flow-mode',
+      ),
+      st.flow === undefined
+        ? `Spitzenstunde je Fahrstreifen: Hauptstraße ${CLASS_FLOW.secondary}, Sammelstraße ${CLASS_FLOW.tertiary}, Wohnstraße ${CLASS_FLOW.residential} Kfz/h; Sackgassen nur Anliegerverkehr`
+        : undefined,
+    ),
+    st.flow !== undefined
+      ? field(
+          'Je Fahrstreifen',
+          slider(st.flow, 50, 1200, 25, (v) => sim.update({ flow: v }), (v) => `${v} Kfz/h`),
+          'Pauschal zur Spitzenstunde, je Zufahrt änderbar (Punkt anklicken)',
+        )
+      : null,
+    h(
+      'p',
+      { class: 'muted small', 'data-note': 'demand' },
+      'Die Mengen sind Schätzungen nach Straßenart, keine Messwerte. Echte Werte über „Zählwerte laden“ oder je Zufahrt (Punkt anklicken).',
     ),
     h(
       'div',
@@ -157,6 +182,17 @@ function demandGroup(sim: SimView, store: Store, getBuilt: () => Built): HTMLEle
     file,
     counted ? h('div', { class: 'muted small' }, `Zählwerte für ${counted} Zufahrt${counted === 1 ? '' : 'en'} aktiv`) : null,
     msg,
+    h(
+      'div',
+      { class: 'row' },
+      button('Verkehrszählung übernehmen', () => void loadSvz(sim, store), {
+        kind: 'ghost',
+        icon: 'file',
+        action: 'sim-svz',
+        title: 'DTV der Straßenverkehrszählung Baden-Württemberg 2024 an Bundes-, Landes- und Kreisstraßen (OSM-Straßennummer)',
+      }),
+    ),
+    h('div', { class: 'muted small', 'data-note': 'svz' }, sim.svzMsg ?? '', sim.svzMsg ? h('br') : null, SVZ_CREDIT),
     h('div', { class: 'sim-sub' }, 'Gebiete'),
     ...areas.map((a, i) =>
       h(
@@ -172,6 +208,25 @@ function demandGroup(sim: SimView, store: Store, getBuilt: () => Built): HTMLEle
       sim.update({ areas: [...areas, { id: `a${Date.now().toString(36)}`, name: `Gebiet ${areas.length + 1}`, center: c, radius: 200, trips: 300 }] });
     }, { kind: 'ghost', icon: 'plus', action: 'sim-area-add', title: 'Wohn- oder Gewerbegebiet: Fahrten beginnen und enden auf den Straßen im Umkreis' }),
   );
+}
+
+/** Verkehrszählung BW laden und den Straßenzügen zuordnen (ein Rückgängig-Schritt) */
+export async function loadSvz(sim: SimView, store: Store, text?: string): Promise<string> {
+  let msg: string;
+  try {
+    const csv = text ?? (await (await fetch(`${import.meta.env.BASE_URL}${SVZ_FILE}`)).text());
+    const stations = parseSvz(csv);
+    if (!stations.length) throw new Error('Datei ohne Zählstellen');
+    const res = store.edit((net) => assignSvz(net, stations));
+    msg = res.stations.length
+      ? `${res.stations.length} Zählstelle${res.stations.length === 1 ? '' : 'n'}, ${res.corridors} Straßenzüge mit gemessenem DTV`
+      : 'Keine passende Zählstelle im Netz (nur Bundes-, Landes- und Kreisstraßen mit OSM-Straßennummer)';
+  } catch (e) {
+    msg = `Verkehrszählung nicht geladen: ${(e as Error).message}`;
+  }
+  sim.svzMsg = msg;
+  sim.onChange();
+  return msg;
 }
 
 /** Zählwerte einlesen und den Zufahrten zuordnen; Ergebnis als Text */
@@ -307,7 +362,7 @@ export function showSimStats(sim: SimView) {
 
 // ---- Zufahrt (Andock-Bereich) ------------------------------------------------------
 
-export function entryEditor(sim: SimView, e: Entry): HTMLElement {
+export function entryEditor(sim: SimView, e: Entry, store?: Store): HTMLElement {
   const st = sim.settings();
   const own = st.entries?.[e.id] ?? {};
   const set = (patch: Partial<typeof own>) => {
@@ -317,14 +372,25 @@ export function entryEditor(sim: SimView, e: Entry): HTMLElement {
     if (Object.keys(next).length) entries[e.id] = next;
     else delete entries[e.id];
     sim.update({ entries });
-    sim.dock?.show(entryEditor(sim, { ...e, ...sim.entries.find((x) => x.id === e.id) }));
+    sim.dock?.show(entryEditor(sim, { ...e, ...sim.entries.find((x) => x.id === e.id) }, store));
   };
-  const base = st.flow * Math.max(1, e.inLanes);
+  // Zufahrt oder Sackgasse: am Knoten des Netzes (rückgängig machbar)
+  const i = e.id.lastIndexOf(':');
+  const c = store?.project.net.corridors[e.id.slice(0, i)];
+  const nodeId = c?.[e.id.slice(i + 1) as 'a' | 'b'];
+  const setRole = (role: EndRole | undefined) => {
+    if (!store || !nodeId) return;
+    store.edit((net) => setEndRole(net, nodeId, role));
+    sim.dock?.show(entryEditor(sim, { ...e, role: role ?? e.role, why: role ? 'user' : e.why }, store));
+  };
   const counted = own.counts?.some((x) => x != null);
+  const est = peakOf({ dtv: e.dtv, oneway: !e.outLanes, role: e.role, flat: st.flow, cls: e.cls, lanes: e.inLanes });
+  const source = counted ? 'count' : own.flow !== undefined ? 'own' : est.source;
+  const userRole = nodeId ? store?.project.net.nodes[nodeId]?.role : undefined;
   return h(
     'div',
     { class: 'me sim-entry', 'data-entry': e.id },
-    h('div', { class: 'kicker' }, 'Zufahrt'),
+    h('div', { class: 'kicker' }, e.role === 'dead' ? 'Sackgasse' : 'Zufahrt'),
     h('div', { class: 'title' }, e.name),
     h('div', { class: 'muted small' }, `${e.inLanes} Fahrstreifen hinein · ${e.outLanes} hinaus · ID ${e.id}`),
     h(
@@ -333,11 +399,32 @@ export function entryEditor(sim: SimView, e: Entry): HTMLElement {
       h('div', {}, h('span', { class: 'muted' }, 'Jetzt'), h('b', {}, `${Math.round(e.demand)} Kfz/h`)),
       h('div', {}, h('span', { class: 'muted' }, 'Eingefahren'), h('b', {}, String(e.entered))),
       h('div', {}, h('span', { class: 'muted' }, 'Warten'), h('b', {}, String(e.backlog))),
-      h('div', {}, h('span', { class: 'muted' }, 'Quelle'), h('b', {}, counted ? 'Zählung' : own.flow !== undefined ? 'eigene Menge' : 'Vorgabe')),
+      h('div', {}, h('span', { class: 'muted' }, 'Quelle'), h('b', {}, sourceLabel(source, e.cls, e.dtv, e.svz))),
+      h('div', {}, h('span', { class: 'muted' }, 'Straßenart'), h('b', {}, `${ROAD_CLASS_LABELS[e.cls]}${e.clsEst ? ' (geschätzt)' : ''}`)),
     ),
+    store && nodeId
+      ? field(
+          'Ende',
+          h(
+            'div',
+            { class: 'row' },
+            segmented<EndRole>(
+              [
+                { value: 'entry', label: 'Zufahrt' },
+                { value: 'dead', label: 'Sackgasse' },
+              ],
+              e.role,
+              (v) => setRole(v),
+              'entry-role',
+            ),
+            userRole ? button('Automatisch', () => setRole(undefined), { kind: 'ghost', action: 'entry-role-auto' }) : null,
+          ),
+          END_WHY_LABELS[e.why],
+        )
+      : null,
     field(
       'Spitzenstunde',
-      slider(own.flow ?? base, 0, 3000, 25, (v) => set({ flow: v }), (v) => `${v} Kfz/h`),
+      slider(own.flow ?? Math.round(est.peak), 0, 3000, 25, (v) => set({ flow: v }), (v) => `${v} Kfz/h`),
       counted ? 'Zählwerte haben Vorrang' : undefined,
     ),
     field('Als Ziel', slider(own.weight ?? 1, 0, 5, 0.1, (v) => set({ weight: v }), (v) => `${v.toFixed(1).replace('.', ',')}×`), 'Anteil der Fahrten, die hier enden'),

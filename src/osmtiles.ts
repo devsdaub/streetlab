@@ -234,9 +234,10 @@ function splitAtNodes(roads: Road[], nodeAt: Map<string, string>): Road[] {
       if (i < r.points.length - 1 && (!nodeAt.has(keyOf(r.points[i])) || lifted(i))) continue;
       const first = s === 0, last = i === r.points.length - 1;
       const osm = r.osm ? { ...(first && r.osm.a ? { a: r.osm.a } : {}), ...(last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
+      const ends = r.ends && ((first && r.ends.a) || (last && r.ends.b)) ? { ...(first && r.ends.a ? { a: r.ends.a } : {}), ...(last && r.ends.b ? { b: r.ends.b } : {}) } : undefined;
       const structures = r.structures?.filter((x) => x.to > s && x.from < i).map((x) => ({ ...x, from: Math.max(x.from, s) - s, to: Math.min(x.to, i) - s }));
-      const { structures: _drop, ...rest } = r;
-      out.push({ ...rest, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}), ...(structures?.length ? { structures } : {}) });
+      const { structures: _drop, ends: _e, ...rest } = r;
+      out.push({ ...rest, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}), ...(ends ? { ends } : {}), ...(structures?.length ? { structures } : {}) });
       s = i;
     }
   }
@@ -312,7 +313,9 @@ export function prepareTile(net: Net, res: OsmImport, own?: Set<string>): { road
     pts.push(last ? net.nodes[last].pos : r.points[r.points.length - 1]);
     for (const n of [first, last]) if (n) docked.push(keyOf(net.nodes[n].pos));
     const osm = r.osm ? { ...(!first && r.osm.a ? { a: r.osm.a } : {}), ...(!last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
-    return { ...r, points: pts.map((p) => [p[0], p[1]] as LngLat), ...(osm ? { osm } : {}) };
+    const ends = r.ends ? { ...(!first && r.ends.a ? { a: r.ends.a } : {}), ...(!last && r.ends.b ? { b: r.ends.b } : {}) } : undefined;
+    const { ends: _e, ...rest } = r;
+    return { ...rest, points: pts.map((p) => [p[0], p[1]] as LngLat), ...(osm ? { osm } : {}), ...(ends && (ends.a || ends.b) ? { ends } : {}) };
   };
   const fresh = splitAtNodes(res.roads, nodeAt)
     .filter((r) => !covered(r))

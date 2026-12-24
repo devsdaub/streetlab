@@ -42,6 +42,8 @@ export class SimView {
   stats: SimStats | null = null;
   series: { clock: number; vehicles: number; speed: number; throughput: number; delay: number }[] = [];
   entries: Entry[] = [];
+  /** Ergebnis der letzten Übernahme der Verkehrszählung */
+  svzMsg: string | null = null;
   /** Kennzahlen je Kante (Reihenfolge wie net.edges) */
   level: Float32Array | null = null;
   queue: Float32Array | null = null;
@@ -99,7 +101,7 @@ export class SimView {
   }
 
   /** Einstellungen mit Vorgaben */
-  settings(): Required<Pick<SimSettings, 'start' | 'profile' | 'demand' | 'flow' | 'prefill'>> & SimSettings {
+  settings(): Required<Pick<SimSettings, 'start' | 'profile' | 'demand' | 'prefill'>> & SimSettings {
     return { ...SIM_DEFAULTS, ...this.store.project.sim };
   }
 
@@ -243,8 +245,8 @@ export class SimView {
     if (!run) this.pause();
   }
 
-  /** Vorgabe-Menge je Zufahrtsfahrstreifen */
-  setFlow(v: number) {
+  /** pauschale Menge je Zufahrtsfahrstreifen (undefined = nach Straßenart) */
+  setFlow(v: number | undefined) {
     this.update({ flow: v });
   }
   get flow() {
@@ -495,15 +497,15 @@ export class SimView {
   }
 }
 
-/** Kennung des Netzes: ändert sich nur bei Geometrie oder Verbindungen */
+/** Kennung des Netzes: ändert sich bei Geometrie, Verbindungen, Straßenart und Rolle der Enden */
 function signatureOf(net: Network): string {
   let h = 0;
   const mix = (s: string) => {
     for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
   };
-  for (const e of net.edges) mix(`${e.id}|${e.lanes.length}|${e.lanes.map((l) => l.length.toFixed(1)).join(',')}|${e.speed}`);
+  for (const e of net.edges) mix(`${e.id}|${e.lanes.length}|${e.lanes.map((l) => l.length.toFixed(1)).join(',')}|${e.speed}|${e.cls}${e.clsEst ? '~' : ''}|${e.dtv ?? ''}${e.svz ?? ''}`);
   for (const c of net.conns) mix(`${c.from}${c.fromLane}${c.to}${c.toLane}`);
-  for (const n of net.nodes.values()) mix(`${n.id}${n.kind}${n.control}${n.junctionKind}${n.ring ?? ''}`);
+  for (const n of net.nodes.values()) mix(`${n.id}${n.kind}${n.control}${n.junctionKind}${n.ring ?? ''}${n.end ? n.end.role + n.end.why : ''}`);
   return `${net.edges.length}:${net.conns.length}:${h}`;
 }
 

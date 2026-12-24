@@ -3,12 +3,14 @@
  * Fahrverhalten nach dem Intelligent Driver Model (IDM), Spurwechsel nach MOBIL. Jede Fahrt hat
  * Quelle und Ziel und folgt dem schnellsten Weg (Reisezeit, laufend gemessen). Knoten regeln
  * Signalprogramme, Vorfahrt, Stopp und gegenseitigen Ausschluss in der Kreuzung. Die Nachfrage
- * folgt einer Tagesganglinie, je Zufahrt einstellbar oder aus Zählwerten.
+ * folgt einer Tagesganglinie; Menge je Zufahrt aus Zählwerten, eigenem Wert, DTV oder geschätzt
+ * nach Straßenart. Sackgassen (Weg endet auch in OSM) bringen nur wenig Anliegerverkehr.
  */
 import type { Vec } from './geometry';
 import type { EdgeDef, LaneClass, LaneDef, Network, NodeDef } from './network';
 import { RouteGraph, pathTo } from './simroute';
-import { entryId, fillCounts, hourly, type EntrySetting } from './simdemand';
+import type { EndRole, RoadClass } from './model';
+import { CLASS_FLOW, DEAD_END_FLOW, entryId, fillCounts, hourly, peakFromDtv, peakOf, type DemandSource, type EndWhy, type EntrySetting } from './simdemand';
 import { buildProgram, connNode, heading, movements, phaseState, phasesOf, turnOf, type Program, type SignalPlan, type Turn } from './simsignal';
 
 export type VehicleKind = 'car' | 'van' | 'truck' | 'bus' | 'bike' | 'tram';
@@ -174,8 +176,8 @@ export interface SimConfig {
   profile: readonly number[] | null;
   /** Gesamtmengen-Faktor */
   demand: number;
-  /** Kfz/h je Zufahrtsfahrstreifen zur Spitzenstunde (Vorgabe) */
-  flow: number;
+  /** pauschal Kfz/h je Zufahrtsfahrstreifen zur Spitzenstunde; fehlt = nach Straßenart */
+  flow?: number;
   /** je Zufahrts-ID (siehe entryId) */
   entries: Record<string, EntrySetting>;
   /** Gebiete mit Quell- und Zielverkehr; Mittelpunkt in lokalen Metern */
@@ -192,7 +194,6 @@ export const DEFAULT_CONFIG: SimConfig = {
   startClock: 8 * 3600,
   profile: null,
   demand: 1,
-  flow: 400,
   entries: {},
   areas: [],
   signals: {},
@@ -214,6 +215,16 @@ export interface EntryInfo {
   entered: number;
   backlog: number;
   counted: boolean;
+  /** Straßenart (clsEst = geschätzt), DTV und Zählstelle */
+  cls: RoadClass;
+  clsEst: boolean;
+  dtv?: number;
+  svz?: string;
+  /** Zufahrt am Netzrand oder Sackgasse, mit Grund */
+  role: EndRole;
+  why: EndWhy;
+  /** Herkunft der Menge */
+  source: DemandSource;
 }
 
 const B = 2.5;
@@ -315,6 +326,12 @@ interface Source {
   entered: number;
   counts: number[] | null;
   rate: number;
+  cls: RoadClass;
+  clsEst: boolean;
+  dtv?: number;
+  svz?: string;
+  role: EndRole;
+  why: EndWhy;
 }
 
 interface Sink {
@@ -323,6 +340,8 @@ interface Sink {
   /** Ankunftsstelle (Gebiet) oder -1 = Ende */
   s: number;
   source?: string;
+  /** Kfz-Ende: Knoten, Streifen, Kanten dort (für das Gewicht) */
+  end?: { node: NodeDef; lanes: number; edges: number; oneway: boolean };
 }
 
 export class Simulation {
@@ -385,11 +404,11 @@ export class Simulation {
     this.build();
   }
 
-  /** Vorgabe-Menge je Zufahrtsfahrstreifen (Kfz/h zur Spitzenstunde) — für ältere Aufrufer */
-  get flow() {
+  /** pauschale Menge je Zufahrtsfahrstreifen (Kfz/h zur Spitzenstunde) — für ältere Aufrufer */
+  get flow(): number | undefined {
     return this.cfg.flow;
   }
-  set flow(v: number) {
+  set flow(v: number | undefined) {
     this.cfg.flow = v;
   }
 
@@ -401,7 +420,9 @@ export class Simulation {
   configure(cfg: Partial<SimConfig>) {
     const signals = cfg.signals && cfg.signals !== this.cfg.signals;
     const areas = cfg.areas && cfg.areas !== this.cfg.areas;
+    const flow = 'flow' in cfg && cfg.flow !== this.cfg.flow;
     Object.assign(this.cfg, cfg);
+    if (flow) for (const s of this.sinks.get('car') ?? []) if (s.end) s.weight = this.sinkWeight(s.edge, s.end);
     if (signals) (this.buildSignals(), (this.heads = null));
     if (areas) this.buildAreas();
     for (const s of this.sources) s.counts = this.countsOf(s.id);
@@ -484,7 +505,7 @@ export class Simulation {
       for (const ex of t.lane!.outs) g.add(t.lane!.ei, ex.to, TURN_COST[ex.conn.conn!.turn]);
     }
     this.cost.set(this.freeTT);
-    // Zufahrten und Ziele am Netzrand
+    // Zufahrten und Ziele an offenen Enden
     const sinks = new Map<string, { edge: number; lanes: Map<LaneClass, number> }[]>();
     for (const t of this.laneTracks) {
       const e = t.lane!.edge, cls = t.lane!.lane.cls;
@@ -502,7 +523,11 @@ export class Simulation {
       if (node?.kind !== 'end') continue;
       let src = sourceOf.get(node.id);
       if (!src) {
-        src = { id: entryId(node.key), node, lanes: [], extra: [], outLanes: 0, acc: 0, need: this.expo(), backlog: 0, entered: 0, counts: null, rate: 0 };
+        const e = t.lane!.edge;
+        src = {
+          id: entryId(node.key), node, lanes: [], extra: [], outLanes: 0, acc: 0, need: this.expo(), backlog: 0, entered: 0, counts: null, rate: 0,
+          cls: e.cls ?? 'residential', clsEst: !e.cls || !!e.clsEst, ...(e.dtv ? { dtv: e.dtv } : {}), ...(e.svz ? { svz: e.svz } : {}), role: node.end?.role ?? 'entry', why: node.end?.why ?? 'drawn',
+        };
         src.counts = this.countsOf(src.id);
         sourceOf.set(node.id, src);
         this.sources.push(src);
@@ -516,14 +541,26 @@ export class Simulation {
       const src = sourceOf.get(nodeId);
       const id = entryId(node.key);
       if (src) src.outLanes = list.reduce((s, x) => s + (x.lanes.get('car') ?? 0), 0);
+      // Kfz-Ziele in Kfz/h wie die Schätzung der Zufahrt: Straßenart bzw. DTV, Sackgasse klein
+      const carEdges = list.filter((x) => x.lanes.get('car')).length;
       for (const x of list)
         for (const [cls, n] of x.lanes) {
           const arr = this.sinks.get(cls) ?? this.sinks.set(cls, []).get(cls)!;
-          arr.push({ edge: x.edge, weight: n, s: -1, source: id });
+          const end = cls === 'car' ? { node, lanes: n, edges: carEdges, oneway: !src?.lanes.length } : undefined;
+          arr.push({ edge: x.edge, weight: end ? this.sinkWeight(x.edge, end) : n, s: -1, source: id, ...(end ? { end } : {}) });
         }
     }
     this.buildSignals();
     this.buildAreas();
+  }
+
+  /** Zielgewicht eines Kfz-Endes (Kfz/h zur Spitzenstunde) */
+  private sinkWeight(ei: number, end: NonNullable<Sink['end']>): number {
+    const e = this.net.edges[ei];
+    const cls = e.cls ?? 'residential';
+    if (e.dtv) return peakFromDtv(e.dtv, end.oneway) / Math.max(1, end.edges);
+    if (end.node.end?.role === 'dead') return DEAD_END_FLOW[cls] / Math.max(1, end.edges);
+    return (this.cfg.flow ?? CLASS_FLOW[cls]) * end.lanes;
   }
 
   private countsOf(id: string): number[] | null {
@@ -660,8 +697,8 @@ export class Simulation {
     for (const s of this.sinks.get(cls) ?? []) add(s, s.weight * (this.cfg.entries[s.source!]?.weight ?? 1));
     if (cls === 'car')
       for (const a of this.areas) {
-        // Gebiet als Ziel: Gewicht nach seinen Fahrten im Verhältnis zur Vorgabe je Fahrstreifen
-        const w = a.trips / Math.max(1, this.cfg.flow) / a.sinks.length;
+        // Gebiet als Ziel: Gewicht nach seinen Fahrten (Zufahrten in Kfz/h)
+        const w = a.trips / a.sinks.length;
         for (const s of a.sinks) if (s.edge !== from) add(s, w);
       }
     if (!cands.length) return null;
@@ -849,12 +886,16 @@ export class Simulation {
 
   // ---- Nachfrage -----------------------------------------------------------------
 
-  /** Nachfrage einer Zufahrt jetzt (Kfz/h) */
+  /** Spitzenstunde einer Zufahrt ohne Zählung (Kfz/h) und Herkunft */
+  private peakOf(src: Source) {
+    return peakOf({ own: this.cfg.entries[src.id]?.flow, dtv: src.dtv, oneway: !src.outLanes, role: src.role, flat: this.cfg.flow, cls: src.cls, lanes: src.lanes.length });
+  }
+
+  /** Nachfrage einer Zufahrt jetzt (Kfz/h): Zählung > eigener Wert > DTV > Sackgasse > pauschal > Straßenart */
   private demandOf(src: Source): number {
     const c = this.clock;
     const prof = this.cfg.profile ? hourly(this.cfg.profile, c) : 1;
-    const own = this.cfg.entries[src.id]?.flow;
-    const base = src.counts ? hourly(src.counts, c) : (own ?? this.cfg.flow * src.lanes.length) * prof;
+    const base = src.counts ? hourly(src.counts, c) : this.peakOf(src).peak * prof;
     return Math.max(0, base * this.cfg.demand);
   }
 
@@ -917,7 +958,8 @@ export class Simulation {
       // Busspuren, Radwege, Gleise
       const prof = this.cfg.profile ? hourly(this.cfg.profile, this.clock) : 1;
       for (const x of src.extra) {
-        const perH = x.cls === 'bike' ? this.cfg.flow * 0.3 * prof * this.cfg.demand : x.cls === 'tram' ? 12 * Math.max(0.3, prof) : 12 * Math.max(0.3, prof);
+        const car = src.role === 'dead' ? DEAD_END_FLOW[src.cls] : (this.cfg.flow ?? CLASS_FLOW[src.cls]);
+        const perH = x.cls === 'bike' ? car * 0.3 * prof * this.cfg.demand : x.cls === 'tram' ? 12 * Math.max(0.3, prof) : 12 * Math.max(0.3, prof);
         x.acc += (perH / 3600) * dt;
         if (x.acc < x.need) continue;
         x.acc -= x.need;
@@ -1892,6 +1934,13 @@ export class Simulation {
       entered: s.entered,
       backlog: s.backlog,
       counted: !!s.counts,
+      cls: s.cls,
+      clsEst: s.clsEst,
+      ...(s.dtv ? { dtv: s.dtv } : {}),
+      ...(s.svz ? { svz: s.svz } : {}),
+      role: s.role,
+      why: s.why,
+      source: s.counts ? 'count' : this.peakOf(s).source,
     }));
   }
 

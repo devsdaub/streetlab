@@ -5,8 +5,9 @@
  */
 import { localProjection, offsetPolyline, type Vec } from './geometry';
 import type { JunctionInfo } from './junction';
-import { controlOf, defaultJunction, leftEdge, type Control, type JunctionKind, type LngLat, type Project, type StripType } from './model';
+import { controlOf, defaultJunction, leftEdge, type Control, type EndRole, type JunctionKind, type LngLat, type Project, type RoadClass, type StripType } from './model';
 import { networkGraph } from './render';
+import { endRoleOf, estimateRoadClass, nearBoxEdge, type EndWhy } from './simdemand';
 
 export type LaneClass = 'car' | 'bike' | 'tram' | 'ped';
 
@@ -36,6 +37,12 @@ export interface EdgeDef {
   speed: number;
   /** Ebene: 0 = Gelände, Brücke > 0, Tunnel < 0 */
   level: number;
+  /** Straßenart; clsEst = aus dem Querschnitt geschätzt */
+  cls?: RoadClass;
+  clsEst?: boolean;
+  /** DTV der Straße (Kfz/24 h) und Zählstelle */
+  dtv?: number;
+  svz?: string;
 }
 
 export interface NodeDef {
@@ -49,6 +56,8 @@ export interface NodeDef {
   ring?: number;
   /** Ebene, wenn alle Kanten dort auf derselben liegen (sonst 0) */
   level: number;
+  /** offenes Ende: Zufahrt am Netzrand oder Sackgasse, mit Grund */
+  end?: { role: EndRole; why: EndWhy };
 }
 
 export interface ConnDef {
@@ -107,6 +116,10 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
 
   /** Kante je Segment und Richtung */
   const edgeOf = new Map<string, EdgeDef>();
+  // Straßenart je Straße (geschätzt über alle Abschnitte)
+  const clsOf = new Map<string, { cls: RoadClass; est: boolean }>();
+  for (const r of project.roads)
+    clsOf.set(r.id, r.cls ? { cls: r.cls, est: false } : { cls: estimateRoadClass([r.profile, ...(r.sections ?? []).map((x) => x.profile)], r.speed), est: true });
   segments.forEach((seg, si) => {
     if (inner.has(seg.id)) return;
     const center = seg.center.map(proj.fwd);
@@ -151,6 +164,11 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
         speed: speedKmh / 3.6,
         level: seg.level,
       };
+      const rc = clsOf.get(seg.road.id);
+      if (rc) e.cls = rc.cls;
+      if (rc?.est) e.clsEst = true;
+      if (seg.road.dtv) e.dtv = seg.road.dtv;
+      if (seg.road.svz) e.svz = seg.road.svz;
       edges.push(e);
       edgeOf.set(`${seg.id}|${forward ? 'f' : 'b'}`, e);
     }
@@ -166,6 +184,30 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   for (const n of nodes.values()) {
     const l = levels.get(n.id);
     n.level = l && l.size === 1 ? [...l][0] : 0;
+  }
+
+  // ---- offene Enden: Zufahrt oder Sackgasse ----
+  {
+    let box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const n of nodes.values()) box = [Math.min(box[0], n.pos[0]), Math.min(box[1], n.pos[1]), Math.max(box[2], n.pos[0]), Math.max(box[3], n.pos[1])];
+    const segById = new Map(segments.map((s) => [s.id, s]));
+    for (const n of nodes.values()) {
+      if (n.kind !== 'end') continue;
+      const m = n.key.match(/^end:(.*):([ab])$/);
+      const seg = m && segById.get(m[1]);
+      if (!seg) continue;
+      const side = m[2] as 'a' | 'b';
+      const r = seg.road;
+      const mark = r.ends?.[side];
+      n.end = endRoleOf({
+        user: mark?.role,
+        cut: mark?.cut,
+        osmNode: !!r.osm?.[side],
+        fromOsm: !!r.osm?.ways?.length,
+        cls: clsOf.get(r.id)?.cls ?? 'residential',
+        nearEdge: nearBoxEdge(n.pos, box),
+      });
+    }
   }
 
   // ---- Verbindungen aus dem Kreuzungseditor ----
