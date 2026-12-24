@@ -61,6 +61,9 @@ export class Panel {
   dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
   /** wird nach jedem Neuaufbau aufgerufen (z. B. für die Werkzeugleiste) */
   onRender = () => {};
+  /** weitere Bedienelemente unter „Darstellung“ bzw. „Export“ (gesetzt von main) */
+  extraLook: () => (Node | null)[] = () => [];
+  extraExport: () => (Node | null)[] = () => [];
 
   constructor(
     private root: HTMLElement,
@@ -194,6 +197,7 @@ export class Panel {
         ),
         this.basemap !== 'none' ? lookControls(this.map) : null,
         toggle('Verkehr zeigen', !!p.traffic, (v) => this.edit('traffic', () => this.store.setField('traffic', v || undefined), 'structure'), 'traffic'),
+        ...this.extraLook(),
       ),
       this.simGroup(),
       this.exportGroup(),
@@ -215,6 +219,7 @@ export class Panel {
             ['R', 'Kreisverkehr auf eine Kreuzung aufziehen'],
             ['A', 'Abschnitt entlang einer Straße ziehen'],
             ['B', 'Bestand aus OpenStreetMap übernehmen'],
+            ['M', 'Strecke und Fläche messen'],
             ['Mittlere Maustaste', 'Karte verschieben'],
             ['G', 'Fang an/aus'],
             ['Alt', 'Fang für einen Punkt umkehren'],
@@ -304,6 +309,7 @@ export class Panel {
         { icon: 'file', action: 'export-sumo', title: 'Knoten, Kanten, Spurverbindungen und Konfiguration für netconvert (SUMO)' },
       ),
       h('p', { class: 'muted small' }, 'Netz erzeugen mit: netconvert -c ', h('code', {}, `${name}.netccfg`)),
+      ...this.extraExport(),
     );
   }
 

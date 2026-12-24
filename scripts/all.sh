@@ -32,6 +32,7 @@ run sim.mjs 4
 for t in sim-routing sim-demand sim-signals sim-perf; do echo "== $t.mjs"; node "scripts/$t.mjs" 2>&1 | grep -v "^ok" | tail -6; done
 run sim-ui.mjs 3
 run sim-load.mjs 9
+for t in measure labels daylight buildings recorder; do echo "== $t.mjs"; node "scripts/$t.mjs" "$out" 2>&1 | grep -v "^ok" | grep -v "^\s*at " | tail -8; done
 # SUMO-Prüfung nur mit Python-Umgebung (pip install eclipse-sumo): SUMO_VENV=<pfad> bash scripts/all.sh
 if [ -n "$SUMO_VENV" ]; then echo "== sumo-test.mjs"; node scripts/sumo-test.mjs "$SUMO_VENV" "$out" 2>&1 | tail -6; fi
 echo "== roundtrip.mjs"; node scripts/roundtrip.mjs fixtures/mein-stadtteil.json "$out" 2>&1 | grep -v "^ok" | tail -6

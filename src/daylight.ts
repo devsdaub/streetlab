@@ -1,0 +1,191 @@
+/**
+ * Tageszeit: Abenddämmerung und Nacht dunkeln die Karte ab, Straßenlaternen und Scheinwerfer
+ * leuchten. „Automatisch“ folgt der Uhr der Simulation (ohne Simulation: Tag).
+ */
+import type { Map as MapLibre } from 'maplibre-gl';
+import type { Feature, Point } from 'geojson';
+import { localProjection, pointAt, polylineLength, type Vec } from './geometry';
+import { EMPTY, setData } from './map';
+import { leftEdge, type Road } from './model';
+import type { Store } from './store';
+
+export type DayMode = 'auto' | 'day' | 'dusk' | 'night';
+export const DAY_LABELS: Record<DayMode, string> = { auto: 'Automatisch', day: 'Tag', dusk: 'Abend', night: 'Nacht' };
+
+const KEY = 'streetlab.daylight';
+const LAMP_STEP = 30;
+const MAX_LAMPS = 40000;
+
+const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+/** Dunkelheit 0…1 zur Uhrzeit (Sekunden seit Mitternacht) */
+export function darknessAt(seconds: number) {
+  const h = (((seconds / 3600) % 24) + 24) % 24;
+  if (h >= 7.5 && h <= 17.5) return 0;
+  if (h > 17.5 && h < 20) return smooth((h - 17.5) / 2.5);
+  if (h >= 5 && h < 7.5) return 1 - smooth((h - 5) / 2.5);
+  return 1;
+}
+
+/** Laternen entlang der Straßenränder, versetzt auf beiden Seiten */
+export function lampPoints(roads: Road[], step = LAMP_STEP): Feature<Point>[] {
+  const out: Feature<Point>[] = [];
+  for (const r of roads) {
+    if (r.points.length < 2 || !r.profile.length) continue;
+    const proj = localProjection(r.points[0]);
+    const line = r.points.map((p) => proj.fwd(p));
+    const len = polylineLength(line);
+    if (len < 8) continue;
+    const total = r.profile.reduce((s, x) => s + x.width, 0);
+    const left = leftEdge(r.profile) - 0.6;
+    const right = leftEdge(r.profile) - total + 0.6;
+    const both = total > 14;
+    const sides = (k: number) => (both ? [left, right] : total < 4 ? [left] : [k % 2 ? right : left]);
+    const n = Math.max(1, Math.round(len / step));
+    for (let k = 0; k < n; k++) {
+      const s = ((k + 0.5) / n) * len;
+      const { p, t } = pointAt(line, s);
+      for (const off of sides(k)) {
+        const q: Vec = [p[0] - t[1] * off, p[1] + t[0] * off];
+        out.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: proj.inv(q) } });
+      }
+    }
+    if (out.length > MAX_LAMPS) break;
+  }
+  return out;
+}
+
+export class Daylight {
+  mode: DayMode;
+  /** aktuelle Dunkelheit 0…1 */
+  darkness = 0;
+  private clock: number | null = null;
+  private lampsDirty = true;
+  private timer = 0;
+  /** Anzahl Laternen (für Tests) */
+  lamps = 0;
+  /** nach jeder Änderung der Dunkelheit (z. B. Fahrzeuge, Gebäude) */
+  listeners: ((d: number) => void)[] = [];
+
+  constructor(
+    private map: MapLibre,
+    private store: Store,
+  ) {
+    let m: string | null = null;
+    try {
+      m = localStorage.getItem(KEY);
+    } catch {
+      /* Standard */
+    }
+    this.mode = m && m in DAY_LABELS ? (m as DayMode) : 'auto';
+    const world: Feature = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]] } };
+    map.addSource('ambience-shade', { type: 'geojson', data: { type: 'FeatureCollection', features: [world] } });
+    map.addSource('ambience-lamps', { type: 'geojson', data: EMPTY });
+    const before = map.getLayer('sim') ? 'sim' : undefined;
+    map.addLayer({ id: 'ambience-shade', type: 'fill', source: 'ambience-shade', layout: { visibility: 'none' }, paint: { 'fill-color': '#0a1430', 'fill-opacity': 0, 'fill-antialias': false } }, before);
+    map.addLayer(
+      {
+        id: 'ambience-glow',
+        type: 'circle',
+        source: 'ambience-lamps',
+        minzoom: 14,
+        layout: { visibility: 'none' },
+        paint: {
+          // etwa 11 m Lichtkreis
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 14, 1.8, 22, 450],
+          'circle-color': '#ffc66e',
+          'circle-blur': 1,
+          'circle-opacity': 0,
+          'circle-pitch-alignment': 'map',
+        },
+      },
+      before,
+    );
+    map.addLayer(
+      {
+        id: 'ambience-lamps',
+        type: 'circle',
+        source: 'ambience-lamps',
+        minzoom: 15.5,
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 15.5, 0.8, 22, 22],
+          'circle-color': '#fff4d8',
+          'circle-blur': 0.4,
+          'circle-opacity': 0,
+          'circle-pitch-alignment': 'map',
+        },
+      },
+      before,
+    );
+    store.on(() => {
+      this.lampsDirty = true;
+      if (this.darkness > 0) this.scheduleLamps();
+    });
+    this.apply();
+  }
+
+  setMode(m: DayMode) {
+    this.mode = m;
+    try {
+      localStorage.setItem(KEY, m);
+    } catch {
+      /* egal */
+    }
+    this.apply();
+  }
+
+  /** Simulationsuhr (Sekunden) oder null ohne Simulation */
+  setClock(seconds: number | null) {
+    this.clock = seconds;
+    if (this.mode === 'auto') this.apply();
+  }
+
+  /** Dunkelheit aus Modus und Uhr */
+  target() {
+    switch (this.mode) {
+      case 'day':
+        return 0;
+      case 'dusk':
+        return 0.55;
+      case 'night':
+        return 1;
+      default:
+        return this.clock === null ? 0 : darknessAt(this.clock);
+    }
+  }
+
+  private scheduleLamps() {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.updateLamps(), 300);
+  }
+
+  private updateLamps() {
+    clearTimeout(this.timer);
+    if (!this.lampsDirty) return;
+    this.lampsDirty = false;
+    const pts = lampPoints(this.store.project.roads);
+    this.lamps = pts.length;
+    setData(this.map, 'ambience-lamps', { type: 'FeatureCollection', features: pts });
+  }
+
+  apply() {
+    const d = Math.round(this.target() * 100) / 100;
+    if (d === this.darkness && this.map.getLayoutProperty('ambience-shade', 'visibility') === (d > 0 ? 'visible' : 'none')) return;
+    this.darkness = d;
+    const vis = d > 0 ? 'visible' : 'none';
+    if (d > 0) this.updateLamps();
+    // Dämmerung violett-warm, Nacht tiefblau
+    const dusk = [74, 40, 84], night = [8, 18, 46];
+    const k = smooth((d - 0.3) / 0.6);
+    const col = dusk.map((c, i) => Math.round(c + (night[i] - c) * k));
+    this.map.setPaintProperty('ambience-shade', 'fill-color', `rgb(${col.join(',')})`);
+    this.map.setPaintProperty('ambience-shade', 'fill-opacity', 0.7 * d);
+    // Laternen gehen erst in der Dämmerung an
+    const lamp = smooth((d - 0.25) / 0.5);
+    this.map.setPaintProperty('ambience-glow', 'circle-opacity', 0.5 * lamp);
+    this.map.setPaintProperty('ambience-lamps', 'circle-opacity', 0.95 * lamp);
+    for (const id of ['ambience-shade', 'ambience-glow', 'ambience-lamps']) this.map.setLayoutProperty(id, 'visibility', id === 'ambience-shade' ? vis : lamp > 0 ? 'visible' : 'none');
+    for (const f of this.listeners) f(d);
+  }
+}

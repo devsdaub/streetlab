@@ -1,4 +1,5 @@
-// Keine echten Abrufe in Tests: Luftbild-Kacheln als erzeugtes Bild, Schriften leer, Ortssuche aus Fixture.
+// Keine echten Abrufe in Tests: Luftbild-Kacheln als erzeugtes Bild, Schriften leer, Ortssuche aus Fixture,
+// Gebäude-Kacheln leer.
 import { deflateSync } from 'node:zlib';
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -59,6 +60,12 @@ export async function offline(page, { places = [] } = {}) {
   let n = 0;
   await page.route(TILE_HOSTS, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: tiles[n++ % tiles.length] }));
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  // 3D-Gebäude (OpenFreeMap): leere Kacheln, falls ein Test sie einschaltet
+  await page.route(/tiles\.openfreemap\.org/, (route) =>
+    /\/\d+\/\d+\/\d+\.pbf$/.test(route.request().url())
+      ? route.fulfill({ status: 204, body: '' })
+      : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/planet/offline/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14 }) }),
+  );
   await page.route(/nominatim\.openstreetmap\.org/, (route) => {
     searches.push(new URL(route.request().url()).searchParams.get('q'));
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(places) });

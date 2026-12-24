@@ -17,6 +17,7 @@ export const TOOLS: { mode: Mode; label: string; key: string; hint: string }[] =
   { mode: 'section', label: 'Abschnitt ziehen', key: 'A', hint: 'Auf einer Straße entlangziehen: dort gilt der gewählte Querschnitt' },
   { mode: 'split', label: 'Straße teilen', key: 'S', hint: 'Auf die Straße klicken, wo ein neuer Abschnitt beginnen soll' },
   { mode: 'import', label: 'Bestand übernehmen', key: 'B', hint: 'Mit gedrückter Maustaste den Bereich umfahren, dessen Straßen aus OpenStreetMap übernommen werden' },
+  { mode: 'measure', label: 'Messen', key: 'M', hint: 'Klicken setzt Punkte · Doppelklick oder Enter beendet · Klick auf den ersten Punkt misst die Fläche · Rücktaste nimmt einen Punkt zurück' },
 ];
 
 /** Modi mit Querschnittswahl im Hinweis */
@@ -137,6 +138,7 @@ export class Toolbar {
       by('split'),
       sep(),
       by('import'),
+      by('measure'),
       sep(),
       this.dockButton('undo', 'Rückgängig', 'Strg+Z', () => this.store.undo(), { 'data-action': 'undo' }),
       this.dockButton('redo', 'Wiederholen', 'Strg+Y', () => this.store.redo(), { 'data-action': 'redo' }),
