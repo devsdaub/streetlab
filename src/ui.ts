@@ -80,7 +80,13 @@ export function select<T extends string>(options: { value: T; label: string }[],
 export function stepper(value: number, onChange: (v: number) => void, opts: { step?: number; min?: number; max?: number; action?: string } = {}) {
   const step = opts.step ?? 0.25, min = opts.min ?? 0.25, max = opts.max ?? 30;
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
-  const input = h('input', {
+  // nur echte Änderungen melden
+  const set = (v: number) => {
+    const c = clamp(v);
+    if (Math.abs(c - value) > 1e-9) onChange(c);
+    else input.value = String(Number(value.toFixed(2)));
+  };
+  const input: HTMLInputElement = h('input', {
     type: 'number',
     step,
     min,
@@ -88,16 +94,16 @@ export function stepper(value: number, onChange: (v: number) => void, opts: { st
     value: Number(value.toFixed(2)),
     onchange: (e) => {
       const v = parseFloat(val(e).replace(',', '.'));
-      if (Number.isFinite(v)) onChange(clamp(v));
+      if (Number.isFinite(v)) set(v);
     },
   });
   return h(
     'div',
     { class: 'stepper', 'data-action': opts.action },
-    h('button', { title: 'kleiner', onclick: () => onChange(clamp(value - step)) }, icon('minus', 14)),
+    h('button', { title: 'kleiner', onclick: () => set(value - step) }, icon('minus', 14)),
     input,
     h('span', { class: 'unit' }, 'm'),
-    h('button', { title: 'größer', onclick: () => onChange(clamp(value + step)) }, icon('plus', 14)),
+    h('button', { title: 'größer', onclick: () => set(value + step) }, icon('plus', 14)),
   );
 }
 
