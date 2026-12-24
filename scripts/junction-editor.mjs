@@ -1,9 +1,11 @@
 // Bedien-Test Kreuzungseditor: Spurverbindungen, Vorfahrt, Querung je Arm, Mini-Kreisel, Verkehr.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 const p = structuredClone(scenes.style); p.basemap = 'none'; p.view = { center: ll(0, 0), zoom: 19.2 };
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);

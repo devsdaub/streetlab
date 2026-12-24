@@ -2,10 +2,12 @@
 // Ganglinie, Zählwerte, Gebiete, Verkehrslage), Zufahrt anklicken und einstellen, Signalprogramm
 // und Grüne Welle im Kreuzungseditor, Neu beginnen, Beenden. Aufruf: PORT=… node scripts/sim-ui.mjs <ordner>
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2] ?? process.env.TEMP;
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !m.location().url.includes('favicon') && errors.push(m.text()));

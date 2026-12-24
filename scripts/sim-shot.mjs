@@ -2,6 +2,7 @@
 // node scripts/sim-shot.mjs <szene|datei.json> <ausgabeordner> [sekunden] [bilder]
 // optional VIEW="lng,lat,zoom", FLOW=<Kfz/h je Fahrstreifen>
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { readFileSync } from 'node:fs';
 import { scenes } from './scenes.mjs';
 const [scene, out, secs = '90', count = '3'] = process.argv.slice(2);
@@ -10,6 +11,7 @@ if (process.env.VIEW) { const [x, y, z] = process.env.VIEW.split(',').map(Number
 project.sim = { ...project.sim, flow: +(process.env.FLOW ?? 700), profile: 'konstant' };
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);

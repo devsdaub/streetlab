@@ -2,6 +2,7 @@
 // wegziehen und zurück — danach muss das Projekt exakt wie vorher sein, ohne Fehler im Browser.
 // Aufruf: node scripts/roundtrip.mjs <projekt.json|szene> <ausgabeordner>
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { readFileSync } from 'node:fs';
 import { scenes } from './scenes.mjs';
 const [scene = 'fixtures/mein-stadtteil.json', out = '.'] = process.argv.slice(2);
@@ -12,6 +13,7 @@ let failed = 0;
 
 const open = async () => {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await offline(page); // keine echten Kachel-Abrufe
   page.on('pageerror', (e) => errors.push(e.message));
   const p = load();
   p.basemap = 'none';

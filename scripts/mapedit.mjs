@@ -1,9 +1,11 @@
 // Bedien-Test: Bearbeiten direkt in der Karte (Streifen, Verziehung, Kreuzung).
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 const p = structuredClone(scenes.trans); p.basemap = 'none'; p.view = { center: ll(-20, 0), zoom: 19 };
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), p);

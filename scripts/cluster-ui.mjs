@@ -3,6 +3,7 @@
 // Kreisverkehr aufziehen macht einen Ring, Rückgängig.
 // Aufruf: node scripts/cluster-ui.mjs <ausgabeordner>   (Dev-Server auf Port 5180, sonst PORT)
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2] ?? '.';
 const project = structuredClone(scenes.cluster);
@@ -11,6 +12,7 @@ project.view = { center: ll(0, 0), zoom: 18.6 };
 
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !m.text().includes('404') && errors.push(m.text()));

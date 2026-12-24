@@ -1,9 +1,11 @@
 // Leistungstest: großes Raster mit 400 Kreuzungen — Aufbau, Ziehen eines Knotens, Ergebnis.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 let n = 0;
 const S = (type, width, dir = 1, extra = {}) => ({ id: 's' + n++, type, width, dir, lineRight: 'auto', ...extra });

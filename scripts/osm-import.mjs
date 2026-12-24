@@ -5,12 +5,14 @@
 // je Abfrage nur, was im angefragten Rechteck liegt.
 // Aufruf: PORT=<port> node scripts/osm-import.mjs <ausgabeordner>
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { readFileSync } from 'node:fs';
 import { boxOfQuery, indexData, overpass } from './overpass-emu.mjs';
 const out = process.argv[2] ?? '.';
 const idx = indexData(JSON.parse(readFileSync(new URL('fixtures/osm-stuttgart.json', import.meta.url), 'utf8')));
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 let failed = 0;
 const check = (ok, what) => (ok ? console.log(`ok   ${what}`) : (failed++, console.log(`FEHLER ${what}`)));

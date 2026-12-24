@@ -1,9 +1,11 @@
 // Bedien-Test: Abbiegespur an einer Kreuzung + Straße per Klick in Abschnitte teilen.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 page.on('dialog', (d) => { console.log('DIALOG', d.message()); d.dismiss(); });
 const p = structuredClone(scenes.style); p.basemap = 'none'; p.view = { center: ll(-20, 0), zoom: 18.3 };

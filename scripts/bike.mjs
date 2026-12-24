@@ -1,9 +1,11 @@
 // Bedien-Test: Radwege an Kreuzungen (Radfurten inkl. Rechtsabbiegen) und an Übergängen verbinden.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 const key = (q) => q[0].toFixed(8) + ',' + q[1].toFixed(8);
 const p = structuredClone(scenes.all); p.basemap = 'none'; p.view = { center: ll(0, 0), zoom: 19.6 };
@@ -28,6 +30,7 @@ await browser.close();
 {
   const browser2 = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
   const pg = await browser2.newPage({ viewport: { width: 1440, height: 900 } });
+  await offline(pg); // keine echten Kachel-Abrufe
   pg.on('pageerror', (e) => console.error('PAGEERROR', e.message));
   const u = structuredClone(scenes.user); u.basemap = 'none'; u.view = { center: ll(0, 0), zoom: 19.6 };
   await pg.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), u);

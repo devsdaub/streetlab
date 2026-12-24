@@ -1,8 +1,10 @@
 // Test: großes Projekt (> 5 MB) in IndexedDB speichern und nach Neuladen wiederfinden.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 let n = 0;
 const S = (type, width, dir = 1) => ({ id: 's' + n++, type, width, dir, lineRight: 'auto' });

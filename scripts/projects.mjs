@@ -3,6 +3,7 @@
 // Verlassen, Lesefehler → schreibgeschützt ohne Überschreiben, verknüpfte Projektdatei.
 // Aufruf: node scripts/projects.mjs <ausgabeordner>   (Dev-Server, Port aus PORT)
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { readFileSync } from 'node:fs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2] ?? '.';
@@ -10,6 +11,7 @@ const URL_ = `http://localhost:${process.env.PORT ?? 5180}/`;
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
 const page = await context.newPage();
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Umbenannt' : undefined));

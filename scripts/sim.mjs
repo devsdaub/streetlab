@@ -1,10 +1,12 @@
 // Bedien-Test Simulation im Browser: Start über die Werkzeugleiste, Zeitraffer, Kennzahlen,
 // Darstellung als WebGL-Ebene, Änderung während der Simulation, Leertaste.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { scenes, ll } from './scenes.mjs';
 const out = process.argv[2] ?? process.env.TEMP;
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => (errors.push(e.message), console.error('PAGEERROR', e.message)));
 page.on('console', (m) => m.type() === 'error' && !m.location().url.includes('favicon') && errors.push(m.text()));

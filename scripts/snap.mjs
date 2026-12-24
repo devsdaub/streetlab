@@ -1,9 +1,11 @@
 // Bedien-Test: zweite Straße ungenau am Ende der ersten ansetzen → muss fangen + Verziehung zeigen.
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2];
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), { version: 1, name: 'Fangtest', basemap: 'none', view: { center: ll(10, 0), zoom: 18 }, roads: [] });
 await page.goto(`http://localhost:${process.env.PORT ?? 5180}/`);

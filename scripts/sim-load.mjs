@@ -1,11 +1,13 @@
 // Last im Browser: Raster 16×16 mit 5.000 Fahrzeugen — Bildrate der Karte, erreichter Zeitraffer,
 // Bedienbarkeit (Hauptthread frei) und Bilder nah und fern. Aufruf: PORT=… node scripts/sim-load.mjs <ordner>
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { ll } from './scenes.mjs';
 const out = process.argv[2] ?? process.env.TEMP;
 const target = +(process.env.VEHICLES ?? 5000);
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true, args: ['--enable-gpu-rasterization', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 let failed = 0;

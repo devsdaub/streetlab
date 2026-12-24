@@ -2,6 +2,7 @@
 // Querschnitt; davor und danach bleibt alles. Auch auf einer Kurve (Punkte auf dem Bogen).
 // Aufruf: node scripts/section-brush.mjs <ausgabeordner>   (Dev-Server auf Port 5180)
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 const out = process.argv[2] ?? '.';
 const O = [9.1706, 48.7795];
 const M = 111320, kx = Math.cos((O[1] * Math.PI) / 180);
@@ -25,6 +26,7 @@ const project = {
 
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 let failed = 0;

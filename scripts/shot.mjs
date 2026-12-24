@@ -1,5 +1,6 @@
 // Screenshots per Edge (headless): node scripts/shot.mjs <szene> <datei.png> [zoom] [dx dy]
 import { chromium } from 'playwright-core';
+import { offline } from './offline.mjs';
 import { readFileSync } from 'node:fs';
 import { scenes, ll } from './scenes.mjs';
 
@@ -11,6 +12,7 @@ if (zoom) project.view = { center: ll(+dx || 0, +dy || 0), zoom: +zoom };
 
 const browser = await chromium.launch({ channel: process.env.BROWSER ?? 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+await offline(page); // keine echten Kachel-Abrufe
 page.on('pageerror', (e) => console.error('PAGEERROR', e.message));
 page.on('console', (m) => m.type() === 'error' && console.error('CONSOLE', m.text()));
 await page.addInitScript((p) => localStorage.setItem('streetlab.project.v1', JSON.stringify(p)), project);

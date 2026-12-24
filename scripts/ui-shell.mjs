@@ -135,7 +135,8 @@ check(n1 === 1 && (await text(page, '[data-status=roads]')) === '1 Straße', `ge
 check(!(await visible(page, '[data-dialog=intro]')), 'Einführung verschwindet, sobald es Straßen gibt');
 await page.keyboard.press('Escape');
 await page.click('[data-action=undo]');
-await page.waitForTimeout(300);
+// Zähler folgt ein, zwei Bilder später
+await page.waitForFunction(() => document.querySelector('[data-status=roads]')?.textContent === '0 Straßen', null, { timeout: 3000 }).catch(() => {});
 check((await ev(page, () => window.__streetlab.store.project.roads.length)) === 0 && (await text(page, '[data-status=roads]')) === '0 Straßen', 'Rückgängig im Dock');
 await page.click('[data-action=redo]');
 await page.waitForTimeout(300);
