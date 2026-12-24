@@ -1,11 +1,26 @@
-/** Schwebende Werkzeugleiste über der Karte: Werkzeuge, Rückgängig, Suche. */
+/** Werkzeug-Dock unten mittig, Modus-Hinweis darüber, Marke und Suche oben links. */
 import type { Map as MapLibre } from 'maplibre-gl';
 import type { Editor, Mode } from './editor';
+import { icon, logo, toolIcon } from './icons';
 import { PRESETS, presetProfile } from './model';
 import { presetPicker, profileSvg } from './presets';
 import type { SimView } from './simview';
 import type { Store } from './store';
-import { h, icon } from './ui';
+import { h } from './ui';
+
+/** Werkzeuge im Dock: Modus, Icon, Name, Taste, Kurzbeschreibung */
+export const TOOLS: { mode: Mode; label: string; key: string; hint: string }[] = [
+  { mode: 'select', label: 'Auswählen', key: 'V', hint: 'Straßen, Streifen und Kreuzungen anklicken und bearbeiten' },
+  { mode: 'draw', label: 'Straße zeichnen', key: 'D', hint: 'Klicken setzt Punkte · Doppelklick oder Enter beendet · G Fang · Alt kehrt Fang um' },
+  { mode: 'curve', label: 'Kurve', key: 'K', hint: 'Am Straßenende beginnen: der Bogen läuft tangential heraus · sonst legt der 2. Klick die Richtung fest' },
+  { mode: 'roundabout', label: 'Kreisverkehr', key: 'R', hint: 'Auf eine Kreuzung drücken und nach außen ziehen · Klick: 15 m · unter 10 m Mini-Kreisel' },
+  { mode: 'section', label: 'Abschnitt ziehen', key: 'A', hint: 'Auf einer Straße entlangziehen: dort gilt der gewählte Querschnitt' },
+  { mode: 'split', label: 'Straße teilen', key: 'S', hint: 'Auf die Straße klicken, wo ein neuer Abschnitt beginnen soll' },
+  { mode: 'import', label: 'Bestand übernehmen', key: 'B', hint: 'Mit gedrückter Maustaste den Bereich umfahren, dessen Straßen aus OpenStreetMap übernommen werden' },
+];
+
+/** Modi mit Querschnittswahl im Hinweis */
+const WITH_PRESET: Mode[] = ['draw', 'curve', 'section'];
 
 export class Toolbar {
   private drawPreset = 0;
@@ -13,10 +28,19 @@ export class Toolbar {
   sim: SimView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
   dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
+  /** Suche/Befehlspalette öffnen (gesetzt von shell) */
+  onSearch = () => {};
+
+  private projectName = h('span', { class: 'tb-project' });
+  private toolButtons = new Map<Mode, HTMLButtonElement>();
+  private snapBtn!: HTMLButtonElement;
+  private simBtn!: HTMLButtonElement;
+  private hint = h('div', { class: 'mode-hint', 'aria-live': 'polite' });
+  private hintKey = '';
 
   constructor(
     private root: HTMLElement,
-    private map: MapLibre,
+    _map: MapLibre,
     private store: Store,
     private editor: Editor,
   ) {
@@ -25,6 +49,7 @@ export class Toolbar {
     } catch {
       /* kein localStorage: Fang bleibt an */
     }
+    this.build();
     this.render();
   }
 
@@ -44,17 +69,12 @@ export class Toolbar {
     return { strips: presetProfile(this.drawPreset), name: PRESETS[this.drawPreset].name };
   }
 
-  /** Knopf mit Vorschau der gewählten Vorlage — öffnet die Galerie */
-  private presetButton() {
-    const thumb = h('span', { class: 'mini-thumb' });
-    thumb.innerHTML = profileSvg(presetProfile(this.drawPreset), 2);
-    return h(
-      'button',
-      { class: 'preset-button', 'data-action': 'draw-preset', title: 'Querschnitt wählen', onclick: () => this.openPicker() },
-      thumb,
-      h('span', {}, PRESETS[this.drawPreset].name),
-      icon('chevron', 14),
-    );
+  /** Vorlage für neue Straßen festlegen */
+  setPreset(i: number) {
+    this.drawPreset = i;
+    this.editor.drawProfile = presetProfile(i);
+    this.editor.onDraft();
+    this.render();
   }
 
   /** Galerie öffnen; die Wahl gilt für die nächste gezeichnete Straße */
@@ -64,112 +84,139 @@ export class Toolbar {
         this.editor.mode === 'section' ? 'Querschnitt für den Abschnitt' : 'Querschnitt für neue Straße',
         this.drawPreset,
         (i) => {
-          this.drawPreset = i;
-          this.editor.drawProfile = presetProfile(i);
-          this.editor.onDraft();
+          this.setPreset(i);
           this.dock.close();
-          this.render();
         },
         () => this.dock.close(),
       ),
     );
   }
 
-  render() {
-    const mode = this.editor.mode;
-    const canSplit = !!this.editor.selectedId;
-    const tool = (m: Mode, ic: string, title: string, disabled = false) =>
+  /** Knopf mit Vorschau der gewählten Vorlage — öffnet die Galerie */
+  private presetButton() {
+    const thumb = h('span', { class: 'mini-thumb' });
+    thumb.innerHTML = profileSvg(presetProfile(this.drawPreset), 2);
+    return h(
+      'button',
+      { type: 'button', class: 'preset-button', 'data-action': 'draw-preset', title: 'Querschnitt wählen', onclick: () => this.openPicker() },
+      thumb,
+      h('span', { class: 'preset-button-name' }, PRESETS[this.drawPreset].name),
+      icon('chevron', 14),
+    );
+  }
+
+  /** Dock-Knopf mit Tooltip (Name + Taste) */
+  private dockButton(ic: string, label: string, key: string | null, run: () => void, attrs: Record<string, string> = {}) {
+    return h(
+      'button',
+      { type: 'button', class: 'tool', 'aria-label': key ? `${label} (${key})` : label, onclick: run, ...attrs },
+      toolIcon(ic, 22),
+      h('span', { class: 'tip', role: 'tooltip' }, h('span', {}, label), key ? h('kbd', {}, key) : null),
+    );
+  }
+
+  private build() {
+    const tools = TOOLS.map((t) => {
+      const b = this.dockButton(t.mode, t.label, t.key, () => this.editor.setMode(this.editor.mode === t.mode && t.mode !== 'select' ? 'select' : t.mode), { 'data-tool': t.mode });
+      this.toolButtons.set(t.mode, b);
+      return b;
+    });
+    const by = (m: Mode) => tools[TOOLS.findIndex((t) => t.mode === m)];
+    this.snapBtn = this.dockButton('magnet', 'Fang', 'G', () => this.toggleSnapping(), { 'data-action': 'snapping' });
+    this.simBtn = this.dockButton('play', 'Simulation starten', 'Leertaste', () => (this.sim?.running ? this.sim.pause() : this.sim?.start()), { 'data-action': 'sim-play' });
+    const sep = () => h('span', { class: 'dock-sep', 'aria-hidden': 'true' });
+    const dock = h(
+      'nav',
+      { class: 'tooldock', role: 'toolbar', 'aria-label': 'Werkzeuge', onkeydown: (e) => this.dockKeys(e as KeyboardEvent) },
+      by('select'),
+      sep(),
+      by('draw'),
+      by('curve'),
+      by('roundabout'),
+      by('section'),
+      by('split'),
+      sep(),
+      by('import'),
+      sep(),
+      this.dockButton('undo', 'Rückgängig', 'Strg+Z', () => this.store.undo(), { 'data-action': 'undo' }),
+      this.dockButton('redo', 'Wiederholen', 'Strg+Y', () => this.store.redo(), { 'data-action': 'redo' }),
+      this.snapBtn,
+      sep(),
+      this.simBtn,
+    );
+    const top = h(
+      'div',
+      { class: 'topbar' },
+      h('div', { class: 'brand' }, logo(26), h('span', { class: 'brand-name' }, 'Streetlab')),
+      this.projectName,
       h(
         'button',
-        {
-          class: 'tool' + (mode === m ? ' on' : ''),
-          title,
-          disabled,
-          'data-tool': m,
-          onclick: () => this.editor.setMode(mode === m && m !== 'select' ? 'select' : m),
-        },
-        icon(ic, 18),
-      );
-
-    let searchInput: HTMLInputElement;
-    const search = async (e: Event) => {
-      e.preventDefault();
-      const q = searchInput.value.trim();
-      if (!q) return;
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
-      const [hit] = await res.json();
-      if (hit) this.map.flyTo({ center: [+hit.lon, +hit.lat], zoom: 18 });
-      else searchInput.select();
-    };
-
-    const drawing = mode === 'draw';
-    const curving = mode === 'curve';
-    const circling = mode === 'roundabout';
-    const painting = mode === 'section';
-    const rows: (HTMLElement | null)[] = [
-      h(
-        'div',
-        { class: 'bar' },
-        h('div', { class: 'brand' }, 'Streetlab'),
-        h('div', { class: 'tools' }, tool('select', 'select', 'Auswählen (V)'), tool('draw', 'draw', 'Straße zeichnen (D)'), tool('curve', 'curve', 'Kurve (K) – Bogen mit festem Radius, am Straßenende tangential'), tool('split', 'split', 'Straße teilen (S) – erst eine Straße auswählen', !canSplit), tool('roundabout', 'roundabout', 'Kreisverkehr (R) – auf eine Kreuzung drücken und Radius aufziehen'), tool('section', 'section', 'Abschnitt ziehen (A) – entlang einer Straße ziehen, dort gilt der gewählte Querschnitt'), tool('import', 'import', 'Bestand übernehmen (B) – Bereich umfahren, Straßen aus OpenStreetMap nachbauen')),
-        h(
-          'div',
-          { class: 'tools' },
-          h('button', { class: 'tool', title: 'Rückgängig (Strg+Z)', onclick: () => this.store.undo() }, icon('undo', 18)),
-          h('button', { class: 'tool', title: 'Wiederholen (Strg+Y)', onclick: () => this.store.redo() }, icon('redo', 18)),
-          h(
-            'button',
-            {
-              class: 'tool' + (this.editor.snapping ? ' on' : ''),
-              title: this.editor.snapping ? 'Fang ist an (G) – Alt zeichnet frei' : 'Fang ist aus (G) – Alt fängt',
-              'data-action': 'snapping',
-              onclick: () => this.toggleSnapping(),
-            },
-            icon('magnet', 18),
-          ),
-        ),
-        this.sim
-          ? h(
-              'div',
-              { class: 'tools' },
-              h(
-                'button',
-                {
-                  class: 'tool' + (this.sim.running ? ' on' : ''),
-                  title: this.sim.running ? 'Simulation anhalten (Leertaste)' : 'Simulation starten (Leertaste)',
-                  'data-action': 'sim-play',
-                  onclick: () => (this.sim!.running ? this.sim!.pause() : this.sim!.start()),
-                },
-                icon(this.sim.running ? 'pause' : 'play', 18),
-              ),
-            )
-          : null,
-        h(
-          'form',
-          { class: 'search', onsubmit: search },
-          icon('search', 15),
-          (searchInput = h('input', { placeholder: 'Ort suchen', type: 'search' })),
-        ),
+        { type: 'button', class: 'search-pill', 'data-action': 'open-palette', onclick: () => this.onSearch() },
+        icon('search', 14),
+        h('span', {}, 'Ort oder Befehl suchen'),
+        h('kbd', {}, 'Strg K'),
       ),
-      drawing
-        ? h(
-            'div',
-            { class: 'bar sub' },
-            this.presetButton(),
-            h('span', { class: 'muted' }, 'Klicken setzt Punkte · Doppelklick oder Enter beendet · G: Fang an/aus · Alt: umkehren'),
-          )
-        : circling
-          ? h('div', { class: 'bar sub' }, h('span', { class: 'muted' }, 'Auf eine Kreuzung drücken und nach außen ziehen: Radius des Kreisverkehrs · Klick: 15 m · unter 10 m Mini-Kreisel · Esc beendet'))
-          : curving
-          ? h('div', { class: 'bar sub' }, this.presetButton(), h('span', { class: 'muted' }, 'Am Straßenende beginnen: Bogen läuft tangential heraus · sonst legt der 2. Klick die Richtung fest · Esc beendet'))
-          : painting
-          ? h('div', { class: 'bar sub' }, this.presetButton(), h('span', { class: 'muted' }, 'Auf einer Straße entlangziehen: dort gilt dieser Querschnitt · Esc beendet'))
-          : mode === 'split'
-          ? h('div', { class: 'bar sub' }, h('span', { class: 'muted' }, 'Auf die Straße klicken, wo ein neuer Abschnitt beginnen soll · Esc bricht ab'))
-          : mode === 'import'
-            ? h('div', { class: 'bar sub' }, h('span', { class: 'muted' }, 'Mit gedrückter Maustaste den Bereich umfahren, dessen Straßen übernommen werden sollen · Esc bricht ab'))
-            : null,
-    ];
-    this.root.replaceChildren(...rows.filter((x): x is HTMLElement => !!x));
+    );
+    this.root.replaceChildren(top, h('div', { class: 'dock-wrap' }, this.hint, dock));
+  }
+
+  /** Pfeiltasten wandern durchs Dock; Leertaste/Enter gehören dem Knopf */
+  private dockKeys(e: KeyboardEvent) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.stopPropagation();
+      return;
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const list = [...this.root.querySelectorAll<HTMLButtonElement>('.tooldock .tool:not(:disabled)')];
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    list[(i + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length].focus();
+  }
+
+  render() {
+    const mode = this.editor.mode;
+    this.projectName.textContent = this.store.project.name;
+    for (const [m, b] of this.toolButtons) {
+      const on = mode === m;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      if (m === 'split') b.disabled = !this.editor.selectedId && mode !== 'split';
+    }
+    this.snapBtn.classList.toggle('on', this.editor.snapping);
+    this.snapBtn.setAttribute('aria-pressed', String(this.editor.snapping));
+    this.snapBtn.querySelector('.tip > span')!.textContent = this.editor.snapping ? 'Fang ist an · Alt zeichnet frei' : 'Fang ist aus · Alt fängt';
+    const running = !!this.sim?.running;
+    this.simBtn.hidden = !this.sim;
+    this.simBtn.classList.toggle('on', running);
+    this.simBtn.setAttribute('aria-pressed', String(running));
+    const label = running ? 'Simulation anhalten' : 'Simulation starten';
+    this.simBtn.setAttribute('aria-label', `${label} (Leertaste)`);
+    const tipText = this.simBtn.querySelector('.tip > span')!;
+    if (tipText.textContent !== label) {
+      tipText.textContent = label;
+      this.simBtn.querySelector('svg')!.replaceWith(toolIcon(running ? 'pause' : 'play', 22));
+    }
+    this.renderHint(mode);
+  }
+
+  private renderHint(mode: Mode) {
+    const key = `${mode}|${this.drawPreset}`;
+    if (key === this.hintKey) return;
+    this.hintKey = key;
+    const t = TOOLS.find((x) => x.mode === mode);
+    this.hint.dataset.mode = mode;
+    if (!t || mode === 'select') {
+      this.hint.classList.remove('show');
+      return;
+    }
+    this.hint.replaceChildren(
+      h('span', { class: 'mh-ico' }, toolIcon(mode, 20)),
+      h('div', { class: 'mh-text' }, h('b', {}, t.label), h('span', {}, t.hint)),
+      ...(WITH_PRESET.includes(mode) ? [this.presetButton()] : []),
+      h('button', { type: 'button', class: 'mh-exit', title: 'Werkzeug beenden', 'data-action': 'exit-tool', onclick: () => this.editor.cancel() }, h('kbd', {}, 'Esc'), 'Beenden'),
+    );
+    this.hint.classList.add('show');
   }
 }

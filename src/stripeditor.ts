@@ -1,6 +1,6 @@
 /** Bedienelemente für einen Streifen — gemeinsam für Inspektor und Kartenfenster. */
 import { stripColor } from './decor';
-import { profileSvg } from './presets';
+import { SECTION_PAD, sectionSvg } from './presets';
 import {
   LINE_LABELS,
   PLANTING_LABELS,
@@ -172,29 +172,47 @@ export function stripDetails(ctx: StripContext): HTMLElement {
   );
 }
 
-/** Querschnitt als maßstäbliche Grafik; Klick wählt einen Streifen */
+/** Querschnitt als große, maßstäbliche Draufsicht; Klick auf einen Streifen wählt ihn */
 export function profileBar(profile: Strip[], selected: string | null, onSelect: (id: string) => void): HTMLElement {
   const total = profile.reduce((s, x) => s + x.width, 0);
-  const preview = h('div', { class: 'profile-preview', title: 'Vorschau des Querschnitts' });
-  preview.innerHTML = profileSvg(profile, 3.6);
+  const pad = ((SECTION_PAD / (total + 2 * SECTION_PAD)) * 100).toFixed(3);
+  const inset = `left:${pad}%;right:${pad}%`;
+  const art = h('div', { class: 'xs-art', 'aria-hidden': 'true' });
+  art.innerHTML = sectionSvg(profile);
+  const share = (w: number) => w / total;
   return h(
     'div',
     { class: 'profile' },
-    preview,
     h(
       'div',
-      { class: 'profile-bar' },
-      ...profile.map((s) =>
-        h(
-          'button',
-          {
-            class: 'cell' + (s.id === selected ? ' on' : ''),
-            style: `flex:${s.width};background:${stripColor(s)}`,
-            title: stripLabel(s),
-            onclick: () => onSelect(s.id),
-          },
-          STRIP_TYPES[s.type].directional ? icon(s.dir === 1 ? 'up' : 'down', 12) : null,
+      { class: 'xs' },
+      art,
+      h(
+        'div',
+        { class: 'xs-hit', style: inset, role: 'group', 'aria-label': 'Streifen des Querschnitts' },
+        ...profile.map((s) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'cell' + (s.id === selected ? ' on' : ''),
+              style: `flex:${s.width}`,
+              title: stripLabel(s),
+              'aria-label': stripLabel(s),
+              'aria-pressed': String(s.id === selected),
+              'data-strip': s.id,
+              onclick: () => onSelect(s.id),
+            },
+            STRIP_TYPES[s.type].directional && share(s.width) > 0.06 ? h('span', { class: 'cell-dir' }, icon(s.dir === 1 ? 'up' : 'down', 11)) : null,
+          ),
         ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'xs-widths', style: `padding:0 ${pad}%` },
+      ...profile.map((s) =>
+        h('span', { style: `flex:${s.width}`, class: s.id === selected ? 'on' : '' }, share(s.width) > 0.085 ? s.width.toFixed(2).replace('.', ',').replace(/,?0+$/, '') : ''),
       ),
     ),
     h('div', { class: 'profile-scale' }, h('span', {}, 'links'), h('span', {}, `${total.toFixed(2).replace('.', ',')} m`), h('span', {}, 'rechts')),

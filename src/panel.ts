@@ -30,6 +30,7 @@ import { buildNetwork } from './network';
 import { armsAt, detachEnd, removeCorridor, removeEvent, setCorridorProps, setEventProfile, type Net } from './core/net';
 import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
+import { lookControls } from './mapstyle';
 import { presetPicker } from './presets';
 import type { SimStats } from './sim';
 import { showSimStats, signalGroup, simPanel } from './simpanel';
@@ -38,6 +39,7 @@ import { downloadSumo, sumoFiles } from './sumo';
 import type { Built } from './render';
 import type { Store } from './store';
 import { TYPE_OPTIONS, profileBar, stripDetails } from './stripeditor';
+import { toast } from './toast';
 import { button, chip, field, fmtM, foldGroup, group, h, icon, segmented, select, slider, toggle, val } from './ui';
 
 const totalWidth = (r: Road) => r.profile.reduce((s, x) => s + x.width, 0);
@@ -138,10 +140,12 @@ export class Panel {
                 ),
               ),
             )
-          : h('p', { class: 'muted small' }, 'Noch keine Straßen. Mit dem Stift oben links zeichnen.'),
+          : h('p', { class: 'muted small' }, 'Noch keine Straßen. Im Dock unten zeichnen (D) oder Bestand übernehmen (B).'),
       ),
-      group(
+      foldGroup(
+        'look',
         'Darstellung',
+        true,
         field(
           'Hintergrund',
           select(
@@ -188,6 +192,7 @@ export class Panel {
             (v) => `${Math.round(v * 100)} %`,
           ),
         ),
+        this.basemap !== 'none' ? lookControls(this.map) : null,
         toggle('Verkehr zeigen', !!p.traffic, (v) => this.edit('traffic', () => this.store.setField('traffic', v || undefined), 'structure'), 'traffic'),
       ),
       this.simGroup(),
@@ -201,6 +206,8 @@ export class Panel {
           'dl',
           { class: 'keys' },
           ...[
+            ['Strg+K', 'Befehle und Ortssuche'],
+            ['P', 'Seitenleiste ein/aus'],
             ['V', 'Auswählen'],
             ['D', 'Straße zeichnen'],
             ['S', 'Ausgewählte Straße teilen'],
@@ -249,7 +256,7 @@ export class Panel {
         try {
           await exportPng(this.map, `${name}.png`, this.exportScale, (p) => (label.textContent = `Wird gerendert … ${Math.round(p * 100)} %`), this.basemapFailed);
         } catch (err) {
-          alert(`Export fehlgeschlagen: ${err}`);
+          toast(`Export fehlgeschlagen: ${err}`, { kind: 'error' });
         } finally {
           png.disabled = false;
           label.textContent = 'Ausschnitt als PNG';
@@ -282,7 +289,7 @@ export class Panel {
           'Netz als SVG',
           () => {
             const b = this.getBuilt();
-            if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`)) alert('Noch keine Straßen vorhanden.');
+            if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`)) toast('Noch keine Straßen vorhanden.', { kind: 'warn' });
           },
           { icon: 'layers', action: 'export-svg', title: 'Ganzes Netz als Vektorgrafik (1 Einheit = 1 m)' },
         ),
@@ -291,7 +298,7 @@ export class Panel {
         'Für SUMO exportieren',
         () => {
           const net = buildNetwork(this.store.project, this.getBuilt().junctions);
-          if (!net.edges.length) return alert('Noch keine befahrbaren Straßen vorhanden.');
+          if (!net.edges.length) return void toast('Noch keine befahrbaren Straßen vorhanden.', { kind: 'warn' });
           downloadSumo(sumoFiles(net, name), name);
         },
         { icon: 'file', action: 'export-sumo', title: 'Knoten, Kanten, Spurverbindungen und Konfiguration für netconvert (SUMO)' },
@@ -603,7 +610,7 @@ export class Panel {
 
   private turnLane(a: Approach, turn: 'left' | 'right') {
     const ok = this.store.edit((net) => addTurnLane(net, a, turn));
-    if (!ok) alert('Hier lässt sich keine Abbiegespur anlegen: In dieser Zufahrt gibt es keinen Fahrstreifen.');
+    if (!ok) toast('Hier lässt sich keine Abbiegespur anlegen: In dieser Zufahrt gibt es keinen Fahrstreifen.', { kind: 'warn' });
   }
 
   // ---- Aktionen --------------------------------------------------------------

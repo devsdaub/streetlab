@@ -9,6 +9,7 @@ import { RoundaboutTool } from './roundabout';
 import { Panel } from './panel';
 import { SimView } from './simview';
 import { entryEditor } from './simpanel';
+import { mountShell } from './shell';
 import { Toolbar } from './toolbar';
 import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './render';
 import type { Feature } from 'geojson';
@@ -77,6 +78,9 @@ map.on('load', () => {
   simView.entryEditor = (e) => entryEditor(simView, e);
   if (import.meta.env.DEV) (window as any).__streetlab.sim = simView;
   panel.render(); // zeigt Simulationsbereich und Start-Knopf
+  // Statusleiste, Befehlspalette, Einführung
+  const shell = mountShell({ map, store, editor, toolbar, panel, sim: simView, getBuilt: () => built });
+  if (import.meta.env.DEV) (window as any).__streetlab.shell = shell;
 
   // höchstens einmal pro Frame neu berechnen — beim Ziehen kommen viele Events
   let pending = false;
@@ -193,8 +197,17 @@ map.on('load', () => {
   });
   renderRoads();
 
+  // Größenänderung (Seitenleiste, Fenster) ist keine Bewegung
+  let resized = false;
+  map.on('resize', () => (resized = true));
   map.on('moveend', () => {
     const c = map.getCenter();
+    const v = store.project.view;
+    if (resized) {
+      resized = false;
+      return;
+    }
+    if (v && Math.abs(v.center[0] - c.lng) < 1e-7 && Math.abs(v.center[1] - c.lat) < 1e-7 && Math.abs(v.zoom - map.getZoom()) < 1e-4) return;
     store.project.view = { center: [c.lng, c.lat], zoom: map.getZoom() };
     store.scheduleSave();
   });

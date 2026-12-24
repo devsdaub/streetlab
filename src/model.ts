@@ -220,13 +220,13 @@ export interface StripTypeInfo {
 }
 
 export const STRIP_TYPES: Record<StripType, StripTypeInfo> = {
-  drive: { label: 'Fahrstreifen', color: '#434345', width: 3.25, carriageway: true, directional: true, rank: 5 },
+  drive: { label: 'Fahrstreifen', color: '#3f4145', width: 3.25, carriageway: true, directional: true, rank: 5 },
   bus: { label: 'Busstreifen', color: '#9b3b36', width: 3.5, carriageway: true, directional: true, rank: 5 },
   tram: { label: 'Stadtbahn/Metro', color: '#8f8f8c', width: 3.2, carriageway: true, directional: true, rank: 5 },
-  bike: { label: 'Radweg', color: '#179c4c', width: 2.0, carriageway: true, directional: true, rank: 4 },
-  parking: { label: 'Parken', color: '#434345', width: 2.0, carriageway: true, directional: false, rank: 3 },
-  median: { label: 'Mittelinsel', color: '#d3bba1', width: 2.0, carriageway: false, directional: false, rank: 2, planted: true },
-  sidewalk: { label: 'Gehweg', color: '#d3bba1', width: 2.5, carriageway: false, directional: false, rank: 1 },
+  bike: { label: 'Radweg', color: '#22985a', width: 2.0, carriageway: true, directional: true, rank: 4 },
+  parking: { label: 'Parken', color: '#3f4145', width: 2.0, carriageway: true, directional: false, rank: 3 },
+  median: { label: 'Mittelinsel', color: '#d4c0a6', width: 2.0, carriageway: false, directional: false, rank: 2, planted: true },
+  sidewalk: { label: 'Gehweg', color: '#d4c0a6', width: 2.5, carriageway: false, directional: false, rank: 1 },
   green: { label: 'Grünstreifen', color: '#5f7046', width: 2.0, carriageway: false, directional: false, rank: 1, planted: true },
 };
 

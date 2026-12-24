@@ -105,16 +105,12 @@ await page.waitForFunction((n) => window.__streetlab.store.projects().length ===
 s = await S();
 check(s.roads >= v1.roads.length && s.name === v1.name, `alte Datei als neues Projekt übernommen (${s.roads} Straßenzüge)`);
 await saved();
-// unlesbare Datei: Meldung, nichts ändert sich
-const msgs = [];
-page.removeAllListeners('dialog');
-page.on('dialog', (d) => (msgs.push(d.message()), d.accept()));
+// unlesbare Datei: Meldung (Hinweis), nichts ändert sich
 await openFold();
 await page.setInputFiles('input[data-action=project-upload]', { name: 'kaputt.json', mimeType: 'application/json', buffer: Buffer.from('{"hallo":1}') });
 await page.waitForTimeout(500);
+const msgs = await page.$$eval('[data-toast=error]', (l) => l.map((e) => e.textContent));
 check(msgs.some((m) => m.includes('Keine Streetlab-Datei')) && (await S()).projects.length === 2, `unlesbare Datei: Meldung „${msgs[0] ?? ''}“`);
-page.removeAllListeners('dialog');
-page.on('dialog', (d) => d.accept());
 
 // 6. Lesefehler: beschädigter Stand → schreibgeschützt, sichtbare Warnung, nichts wird überschrieben
 const cur = (await S()).id;

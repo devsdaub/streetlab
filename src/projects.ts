@@ -6,6 +6,7 @@
 import type { Map as MapLibre } from 'maplibre-gl';
 import type { Editor } from './editor';
 import type { SaveState, Store } from './store';
+import { toast } from './toast';
 import { button, foldGroup, h } from './ui';
 
 const STATE_LABELS: Record<SaveState, string> = {
@@ -50,9 +51,34 @@ async function run(what: string, fn: () => Promise<unknown> | unknown) {
   } catch (e) {
     if ((e as Error)?.name === 'AbortError') return;
     console.error(e);
-    alert(`${what} fehlgeschlagen: ${(e as Error)?.message ?? e}`);
+    toast(`${what} fehlgeschlagen: ${(e as Error)?.message ?? e}`, { kind: 'error' });
   }
 }
+
+/** Projekt als .streetlab.json herunterladen */
+export function downloadProject(store: Store) {
+  download(store);
+}
+
+/** Datei wählen und als neues Projekt öffnen */
+export function uploadProject(store: Store, editor: Editor) {
+  const input = h('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    onchange: (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      void run('Öffnen', async () => {
+        editor.select(null);
+        await store.importDoc(await file.text(), file.name.replace(/\.(streetlab\.)?json$/i, ''));
+      });
+    },
+  });
+  input.click();
+}
+
+/** Aktion mit Fehlermeldung als Hinweis */
+export const projectAction = (what: string, fn: () => Promise<unknown> | unknown) => void run(what, fn);
 
 function download(store: Store) {
   const blob = new Blob([store.exportJson()], { type: 'application/json' });
@@ -64,7 +90,7 @@ function download(store: Store) {
 /** unlesbaren Stand unverändert herunterladen (zum Retten oder Weitergeben) */
 async function downloadRaw(store: Store) {
   const raw = await store.brokenRaw();
-  if (raw === null) return alert('Es ist kein gespeicherter Stand vorhanden.');
+  if (raw === null) return void toast('Es ist kein gespeicherter Stand vorhanden.', { kind: 'warn' });
   const blob = new Blob([raw], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `${store.fileBase()}-unlesbar.json` });
   a.click();
@@ -164,11 +190,7 @@ export function projectsGroup(store: Store, _map: MapLibre, editor: Editor): HTM
  * Speichern fehlschlägt — mit Ausweg (herunterladen, neues Projekt).
  */
 export function mountSaveBanner(store: Store, parent: HTMLElement = document.body) {
-  const el = h('div', {
-    class: 'save-banner',
-    role: 'alert',
-    style: 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:50;max-width:min(640px,90vw);padding:10px 14px;border-radius:8px;background:#7a1f1f;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35);display:none',
-  });
+  const el = h('div', { class: 'save-banner', role: 'alert', style: 'display:none' });
   parent.append(el);
   const update = () => {
     const bad = store.readonly || store.saveState === 'error' || store.file?.state === 'permission';
@@ -181,11 +203,10 @@ export function mountSaveBanner(store: Store, parent: HTMLElement = document.bod
       : store.saveState === 'error'
         ? `Speichern fehlgeschlagen: ${store.saveError ?? 'unbekannter Fehler'}`
         : `Die Projektdatei „${store.file?.name}“ braucht nach dem Neuladen wieder Schreibzugriff.`;
-    const act = (label: string, fn: () => unknown) =>
-      h('button', { style: 'margin-left:8px;padding:2px 8px;border-radius:4px;border:1px solid #fff8;background:transparent;color:#fff;cursor:pointer', onclick: () => void run(label, fn) }, label);
+    const act = (label: string, fn: () => unknown) => h('button', { type: 'button', class: 'btn', onclick: () => void run(label, fn) }, label);
     el.replaceChildren(
       ...[
-      h('span', {}, text),
+      h('span', { class: 'save-banner-text' }, text),
       store.brokenId ? act('Gespeicherten Stand sichern', () => downloadRaw(store)) : null,
       store.readonly || store.saveState === 'error' ? act('Herunterladen', () => download(store)) : null,
       store.readonly && store.canManage ? act('Neues Projekt', () => store.newProject()) : null,
