@@ -17,6 +17,9 @@ Fahrzeugen bedienbar.
 | `src/simgl.ts` | WebGL-Ebene in MapLibre: je Fahrzeugart ein Dreiecksnetz, instanziert gezeichnet |
 | `src/simview.ts` | Hauptthread: Worker steuern, Ebenen (Verkehrslage, Rückstau, Zufahrten, Gebiete) |
 | `src/simpanel.ts` | Seitenleiste, Zufahrts-Editor, Signalprogramm im Kreuzungseditor |
+| `src/variants.ts` | Messlauf zusammenfassen, zwei Läufe vergleichen (reine Funktionen) |
+| `src/variantview.ts` | Messlauf im eigenen Worker, Differenz-Ebene, Schilder der Sperren |
+| `src/variantpanel.ts` | Seitenleiste „Varianten vergleichen“ |
 
 ## Ablauf
 
@@ -147,6 +150,59 @@ mitten im Netz werden nicht kalibriert, sondern als „nicht gefunden“ gemelde
 - **Verlauf**: je simulierte Minute, als kleine Diagramme (Fahrzeuge, km/h, Durchsatz, Verlustzeit).
 - Zufahrtspunkte: violett = Zählung, blau = eigene Menge, roter Rand = Fahrzeuge warten auf Einlass.
 
+## Durchfahrtsperre (Modalfilter)
+
+Straße auswählen → Gruppe „Durchfahrt“: „Für Kfz sperren (Poller)“ bzw. bei mehreren Abschnitten
+„Abschnitt N für Kfz sperren“ und „Ganze Straße für Kfz sperren“; auch in der Befehlspalette
+(„Durchfahrt für Kfz sperren/freigeben“). Rückgängig machbar, wird mit dem Projekt gespeichert.
+
+- Gespeichert als `filters` am Straßenzug: Lagen 0…1 der Poller (aufsteigend). Ein Poller sperrt
+  seinen ganzen Abschnitt (Querschnitt) für Kfz; Rad- und Fußverkehr bleiben frei. Teilen,
+  Umdrehen und Zusammenfügen rechnen die Lagen um.
+- Karte: rot-weiße Schwelle mit Pollern über den Kfz-Streifen, dazu Zeichen 250 mit „Radverkehr
+  frei“ (auch bei kleinem Maßstab).
+- Simulation: Kanten des Abschnitts tragen `noCar`; ihre Kfz-Spuren entfallen, Wege führen außen
+  herum. Radspuren bleiben befahrbar. Auch Anlieger kommen mit dem Kfz nicht hinein.
+- SUMO-Export: Kfz-Spuren gesperrter Kanten nur für `emergency`.
+- Tempo je Straße („Höchstgeschwindigkeit“) und „Richtung drehen“ (Einbahnstraße umkehren) gibt es
+  im Straßen-Inspektor.
+
+## Varianten vergleichen
+
+Seitenleiste → „Varianten vergleichen“ (Befehlspalette: „Messlauf starten …“, „Varianten
+vergleichen …“, „Differenz-Karte ein/aus“).
+
+**Messlauf**: eigene Simulation im Worker, unabhängig von der laufenden. Zeitraum Frühspitze
+7–9 Uhr, Abendspitze 16–18 Uhr oder Spitzenstunde 7–8 Uhr, Tagesgang aus den Einstellungen. Beginn
+30 min vorher mit Verkehr („Einschwingen“), dann wird gemessen. Fester Startwert (`seed` 7) und feste
+Reihenfolge der Straßen: gleiche Eingabe, gleiches Ergebnis.
+
+Gespeichert in `project.runs` (gehört nicht zu Rückgängig), je Lauf:
+
+| Feld | Inhalt |
+| --- | --- |
+| `from`, `to`, `warm`, `profile`, `seed` | Messzeit, Einschwingzeit, Tagesgang, Startwert |
+| `netHash`, `demandHash` | Fingerabdruck von Netz und Nachfrage beim Lauf |
+| `totals` | Fahrten (angekommen), Durchsatz, ⌀ Reisezeit, ⌀ Verlustzeit je Fahrt, Verlustzeit gesamt (Fz-h), Fahrleistung (Fz-km), ⌀ km/h, wartend an Zufahrten, längster Rückstau |
+| `roads[id]` | je Straßenzug: Kfz/h und Rad/h im Querschnitt, ⌀ km/h, Verlust (Fz-min/h), Rückstau (größter, mittlerer), gesperrt |
+| `geom[id]` | vereinfachte Linie (zum Zeichnen, auch wenn der Straßenzug später fehlt) |
+
+Kfz im Querschnitt = Fahrzeug-Meter auf dem Straßenzug (beide Richtungen) / seine Länge, je Stunde;
+Teilfahrten zählen anteilig. Verlust = Fahrzeit minus Weg bei zulässiger Geschwindigkeit. Fahrten
+zählen nur mit geplantem Ziel.
+
+Ein Lauf bleibt nach Netzänderungen als Vergleichsbasis erhalten („anderer Netzstand“).
+
+**Vergleich** (A = Basis, B = Variante): Tabelle der Summen mit Änderung in % (grün = besser),
+Kartenebene je Straßenzug (mehr Verkehr rot und dicker, weniger grün und dünner, Skala ≈ 95 % der
+Änderungen ohne gesperrte Straßen, gerundet; Beschriftung an den größten Änderungen), Listen
+„Größte Zunahme/Abnahme“ (Klick zeigt die Straße). Straßenzüge nur in einem Lauf (neu, entfallen,
+geteilt) erscheinen gestrichelt und nicht in den Listen. Hinweis, wenn Nachfrage oder Zeitraum der
+Läufe verschieden sind. Im Straßen-Inspektor steht der Wert der Straße im Vergleich.
+
+Die Mengen beruhen auf geschätzter Nachfrage (Tagesgang, Zählwerte, Vorgaben je Zufahrt): der
+Vergleich zeigt Richtung und Größenordnung von Verlagerungen, keine Verkehrsprognose.
+
 ## Was die Simulation vom Netz braucht
 
 `buildNetwork(project, built.junctions)` → `Network` (Knoten mit `kind`, `control`, `junctionKind`,
@@ -165,6 +221,8 @@ node scripts/sim-routing.mjs                 # Ziele erreicht, schnellster Weg, 
 node scripts/sim-demand.mjs                  # Ganglinie, Mengen, Zielgewicht, Gebiete, Zählwert-Import
 node scripts/sim-signals.mjs                 # Phasen, kein Rot, geschützt links, Grüne Welle
 node scripts/sim-perf.mjs                    # Raster 16×16 mit 5.000 Fahrzeugen: Zeit je Schritt
+node scripts/variant-test.mjs                # Sperre, Messlauf deterministisch, Vergleich, Dateiformat
+PORT=… node scripts/e2e/run.mjs variants     # Browser: Sperre, Messlauf, Vergleich, alte Projekte
 PORT=… node scripts/sim.mjs <ordner>         # Browser: Start, Zeitraffer, Umbau während der Fahrt
 PORT=… node scripts/sim-ui.mjs <ordner>      # Browser: alle Bedienelemente der Simulation
 PORT=… node scripts/sim-load.mjs <ordner>    # Browser: 5.000 Fahrzeuge, Bildrate, Zeitraffer
@@ -176,6 +234,9 @@ PORT=… node scripts/sim-load.mjs <ordner>    # Browser: 5.000 Fahrzeuge, Bildr
   Gleisenden.
 - Fußgänger und Radfahrer an Querungen werden nicht simuliert (Radfahrer fahren auf Radspuren).
 - Zählstellen mitten im Netz werden nicht kalibriert.
+- Messläufe sind Vergleiche auf geschätzter Nachfrage; die Nachfrage reagiert nicht auf den Umbau
+  (keine Verkehrsvermeidung oder Verlagerung auf andere Verkehrsmittel).
+- Durchfahrtsperren sperren den ganzen Abschnitt für Kfz (kein Anliegerverkehr bis zum Poller).
 - PNG-Export enthält die Fahrzeuge nicht (eigene WebGL-Ebene).
 - Einstellungen der Simulation haben keine eigenen Rückgängig-Schritte; sie stehen aber im
   Projekt-Schnappschuss und werden beim Rückgängigmachen einer Straßenänderung auf deren Stand

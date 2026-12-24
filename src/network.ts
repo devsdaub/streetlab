@@ -36,6 +36,8 @@ export interface EdgeDef {
   speed: number;
   /** Ebene: 0 = Gelände, Brücke > 0, Tunnel < 0 */
   level: number;
+  /** für Kfz gesperrt (Durchfahrtsperre), Rad frei */
+  noCar?: boolean;
 }
 
 export interface NodeDef {
@@ -150,6 +152,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
         lanes,
         speed: speedKmh / 3.6,
         level: seg.level,
+        ...(seg.noCar ? { noCar: true } : {}),
       };
       edges.push(e);
       edgeOf.set(`${seg.id}|${forward ? 'f' : 'b'}`, e);

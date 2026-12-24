@@ -15,6 +15,9 @@ import { downloadProject, projectAction, saveStatusText, uploadProject } from '.
 import type { Panel } from './panel';
 import type { Built } from './render';
 import type { SimView } from './simview';
+import { setCorridorFilter } from './core/net';
+import { PERIODS } from './variants';
+import type { VariantView } from './variantview';
 import { Statusbar } from './statusbar';
 import type { Store } from './store';
 import { toast } from './toast';
@@ -28,6 +31,7 @@ export interface ShellContext {
   toolbar: Toolbar;
   panel: Panel;
   sim: SimView;
+  variants?: VariantView;
   getBuilt: () => Built;
 }
 
@@ -50,7 +54,7 @@ const remember = (key: string, v: string) => {
 };
 
 export function mountShell(ctx: ShellContext) {
-  const { map, store, editor, toolbar, panel, sim, getBuilt } = ctx;
+  const { map, store, editor, toolbar, panel, sim, variants, getBuilt } = ctx;
 
   // ---- Statusleiste ----------------------------------------------------------
   const statusbar = new Statusbar(document.getElementById('statusbar')!, map);
@@ -187,6 +191,47 @@ export function mountShell(ctx: ShellContext) {
         sim.onChange();
       },
     })),
+    {
+      id: 'filter-toggle',
+      label: 'Durchfahrt für Kfz sperren/freigeben',
+      group: 'Varianten',
+      icon: 'close',
+      keywords: 'poller modalfilter superblock sperre durchfahrt verkehrsberuhigung',
+      when: () => !!store.road(editor.selectedId),
+      run: () => {
+        const id = editor.selectedId!;
+        const c = store.project.net.corridors[id];
+        const on = !c.filters?.length;
+        store.edit((net) => setCorridorFilter(net, id, on));
+        toast(on ? `${c.name || 'Straße'}: für Kfz gesperrt` : `${c.name || 'Straße'}: wieder frei`, { kind: 'success' });
+      },
+    },
+    ...(variants
+      ? [
+          ...PERIODS.map((p) => ({
+            id: `run-measure-${p.id}`,
+            label: `Messlauf starten: ${p.label}`,
+            group: 'Varianten',
+            icon: 'play',
+            keywords: 'messen vergleich variante ist zustand simulation',
+            when: () => !variants.busy,
+            run: () => {
+              openFold('variants');
+              void variants.measure(undefined, p.id);
+            },
+          })),
+          { id: 'variants', label: 'Varianten vergleichen …', group: 'Varianten', icon: 'layers', keywords: 'messlauf vergleich differenz superblock', run: () => openFold('variants') },
+          {
+            id: 'cmp-map',
+            label: 'Differenz-Karte ein/aus',
+            group: 'Varianten',
+            icon: 'eye',
+            keywords: 'vergleich verlagerung mehr weniger verkehr',
+            when: () => !!variants.comparison(),
+            run: () => variants.setShow(!variants.show),
+          },
+        ]
+      : []),
     {
       id: 'export-svg',
       label: 'Netz als SVG exportieren',

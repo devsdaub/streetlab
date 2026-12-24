@@ -59,6 +59,8 @@ export interface Road {
   nodes?: { a: string; b: string };
   /** Bauwerke (Brücke, Tunnel) zwischen Stützpunkten, aufsteigend */
   structures?: RoadStructure[];
+  /** Poller: Lage und gesperrter Abschnitt */
+  filters?: { p: LngLat; section: number }[];
 }
 
 // ---- Bauwerke: Brücke, Tunnel, Überdachung --------------------------------
@@ -167,6 +169,8 @@ export interface Project {
   net?: import('./core/net').Net;
   /** Verkehrssimulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
   sim?: import('./simdemand').SimSettings;
+  /** gespeicherte Messläufe */
+  runs?: import('./variants').MeasureRun[];
 }
 
 export type MarkingStyle = 'de' | 'us';

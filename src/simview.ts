@@ -153,9 +153,14 @@ export class SimView {
   }
 
   private config(): Partial<SimConfig> {
+    return this.configFor(this.net);
+  }
+
+  /** Einstellungen für ein Netz */
+  configFor(net: Network | null): Partial<SimConfig> {
     const s = this.settings();
     const signals: Record<string, SignalPlan> = { ...s.signals };
-    const toLocal = this.net?.toLocal ?? ((p: LngLat) => p as Vec);
+    const toLocal = net?.toLocal ?? ((p: LngLat) => p as Vec);
     return {
       startClock: s.start,
       profile: PROFILES[s.profile] ?? null,
@@ -501,7 +506,7 @@ function signatureOf(net: Network): string {
   const mix = (s: string) => {
     for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
   };
-  for (const e of net.edges) mix(`${e.id}|${e.lanes.length}|${e.lanes.map((l) => l.length.toFixed(1)).join(',')}|${e.speed}`);
+  for (const e of net.edges) mix(`${e.id}|${e.lanes.length}|${e.lanes.map((l) => l.length.toFixed(1)).join(',')}|${e.speed}|${e.noCar ? 1 : 0}`);
   for (const c of net.conns) mix(`${c.from}${c.fromLane}${c.to}${c.toLane}`);
   for (const n of net.nodes.values()) mix(`${n.id}${n.kind}${n.control}${n.junctionKind}${n.ring ?? ''}`);
   return `${net.edges.length}:${net.conns.length}:${h}`;

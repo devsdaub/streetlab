@@ -47,6 +47,8 @@ export interface Corridor {
   osm?: number[];
   /** Bauwerke (Brücke, Tunnel) entlang der Lage, aufsteigend, ohne Überlappung */
   structures?: Span[];
+  /** Kfz-Sperren (Poller), Lagen 0…1 */
+  filters?: number[];
 }
 
 /** Bauwerk im Straßenzug zwischen den Lagen from < to (Anteil 0…1 der Länge) */
@@ -463,11 +465,13 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
   // stabil sortieren: bei gleicher Lage der Stützpunkt vor dem Hilfspunkt
   items.sort((x, y) => x.s - y.s || (x.ref.kind === 'event' ? 1 : 0) - (y.ref.kind === 'event' ? 1 : 0));
   const sections: Section[] = [];
+  const secStart: number[] = [];
   const links: Record<string, string> = {};
   items.forEach((x, index) => {
     if (x.ev === undefined || index === 0 || index === items.length - 1) return;
     const ev = c.cross[x.ev];
     const key = eventKey(c.id, x.ev);
+    secStart.push(x.s);
     sections.push({ index, profile: ev.profile, key, event: x.ev, ...(ev.transition ? { transition: ev.transition } : {}) });
     for (const [from, to] of Object.entries(ev.links ?? {})) links[`${key}|${from}`] = to;
   });
@@ -487,6 +491,11 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
     ...(c.speed ? { speed: c.speed } : {}),
     ...(structures.length ? { structures } : {}),
   };
+  if (c.filters?.length)
+    road.filters = c.filters.map((at) => {
+      const s = at * base.length;
+      return { p: placeAt(at), section: secStart.filter((x) => x <= s + 1e-6).length };
+    });
   const [na, nb] = [net.nodes[c.a], net.nodes[c.b]];
   if (c.osm || na.osm || nb.osm) road.osm = { ...(na.osm ? { a: na.osm } : {}), ...(nb.osm ? { b: nb.osm } : {}), ...(c.osm ? { ways: c.osm } : {}) };
   return { road, refs: items.map((x) => x.ref), links };
@@ -809,6 +818,47 @@ export function setCorridorProps(net: Net, cid: string, patch: { name?: string; 
   }
 }
 
+/** Sperrliste sortiert setzen (leer = Feld entfällt) */
+function setFilterList(c: Corridor, list: number[]) {
+  const clean = [...new Set(list.filter((f) => Number.isFinite(f)).map((f) => Math.min(1, Math.max(0, f))))].sort((a, b) => a - b);
+  if (clean.length) c.filters = clean;
+  else delete c.filters;
+}
+
+/** Abschnitt (Ereignis k) des Straßenzugs: Lage von–bis */
+export function eventRange(c: Corridor, k: number): [number, number] {
+  return [c.cross[k]?.at ?? 0, c.cross[k + 1]?.at ?? 1];
+}
+
+/** Durchfahrtsperren im Abschnitt k (Lagen) */
+export function filtersIn(c: Corridor, k: number): number[] {
+  const [a0, a1] = eventRange(c, k);
+  const last = k >= c.cross.length - 1;
+  return (c.filters ?? []).filter((f) => f >= a0 && (f < a1 || (last && f <= a1)));
+}
+
+/** Abschnitt k für Kfz sperren/freigeben */
+export function setSectionFilter(net: Net, cid: string, k: number, on: boolean) {
+  const c = net.corridors[cid];
+  if (!c) return;
+  const inside = filtersIn(c, k);
+  if (on === inside.length > 0) return;
+  touchCorridor(net, cid);
+  const [a0, a1] = eventRange(c, k);
+  setFilterList(c, on ? [...(c.filters ?? []), (a0 + a1) / 2] : (c.filters ?? []).filter((f) => !inside.includes(f)));
+}
+
+/** Ganzen Straßenzug sperren/freigeben */
+export function setCorridorFilter(net: Net, cid: string, on: boolean) {
+  const c = net.corridors[cid];
+  if (!c) return;
+  const open = c.cross.map((_, k) => k).filter((k) => !filtersIn(c, k).length);
+  if (on ? !open.length : !c.filters?.length) return;
+  touchCorridor(net, cid);
+  if (!on) delete c.filters;
+  else setFilterList(c, [...(c.filters ?? []), ...open.map((k) => { const [a0, a1] = eventRange(c, k); return (a0 + a1) / 2; })]);
+}
+
 /** Stützpunkt i verschieben */
 export function moveShapePoint(net: Net, cid: string, i: number, p: LngLat) {
   touchCorridor(net, cid);
@@ -876,6 +926,8 @@ export function splitCorridor(net: Net, cid: string, at: number): string {
   else delete c.structures;
   if (spansB) net.corridors[secondId].structures = spansB;
   else delete net.corridors[secondId].structures;
+  setFilterList(c, (c.filters ?? []).filter((f) => f < cut).map((f) => f / cut));
+  setFilterList(net.corridors[secondId], (net.corridors[secondId].filters ?? []).filter((f) => f >= cut).map((f) => (f - cut) / (1 - cut)));
   moveArm(net, far, armKey(cid, 'b'), armKey(secondId, 'b'));
   return nodeId;
 }
@@ -924,6 +976,7 @@ export function reverseCorridor(net: Net, cid: string) {
   c.shape = c.shape.slice().reverse();
   c.cross = events;
   if (c.structures) c.structures = cleanSpans(c.structures.map((x) => ({ ...x, from: 1 - x.to, to: 1 - x.from })))!;
+  if (c.filters) setFilterList(c, c.filters.map((f) => 1 - f));
   // Arm „a“ lag am alten Anfang und heißt jetzt „b“ (und umgekehrt)
   if (a === b) swapArms(net, a, armKey(cid, 'a'), armKey(cid, 'b'));
   else {
@@ -941,6 +994,7 @@ export function healNode(net: Net, nodeId: string): boolean {
   if (list.length !== 2 || net.nodes[nodeId].junction) return false;
   const [x, y] = list;
   if (x === y || x.name !== y.name || x.smooth !== y.smooth || x.speed !== y.speed) return false;
+  if (x.filters?.length || y.filters?.length) return false;
   if ((x.a === nodeId) === (x.b === nodeId) || (y.a === nodeId) === (y.b === nodeId)) return false;
   const xLast = x.b === nodeId ? x.cross[x.cross.length - 1].profile : x.cross[0].profile;
   const yFirst = y.a === nodeId ? y.cross[0].profile : y.cross[y.cross.length - 1].profile;
@@ -981,6 +1035,7 @@ export function joinAt(net: Net, nodeId: string, xId: string, yId: string, drop:
   const spans = cleanSpans([...(x.structures ?? []).map((e) => ({ ...e, from: e.from * cut, to: e.to * cut })), ...(y.structures ?? []).map((e) => ({ ...e, from: cut + e.from * (1 - cut), to: cut + e.to * (1 - cut) }))]);
   if (spans) x.structures = spans;
   else delete x.structures;
+  setFilterList(x, [...(x.filters ?? []).map((f) => f * cut), ...(y.filters ?? []).map((f) => cut + f * (1 - cut))]);
   x.smooth = x.smooth && y.smooth;
   x.shape = [...x.shape, net.nodes[nodeId].pos, ...y.shape];
   const far = y.b;

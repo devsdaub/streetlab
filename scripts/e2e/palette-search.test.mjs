@@ -5,7 +5,7 @@ import { PLACES, ROOT, expect, test } from './lib.mjs';
 
 const fixture = (f) => JSON.parse(readFileSync(join(ROOT, 'scripts', 'fixtures', f), 'utf8'));
 
-const GROUPS = ['Werkzeuge', 'Bearbeiten', 'Querschnitt', 'Ansicht', 'Bauwerk', 'Simulation', 'Export', 'Projekt', 'Hilfe'];
+const GROUPS = ['Werkzeuge', 'Bearbeiten', 'Querschnitt', 'Ansicht', 'Bauwerk', 'Simulation', 'Varianten', 'Export', 'Projekt', 'Hilfe'];
 const PAL = '[data-dialog=palette]';
 const INPUT = `${PAL} .pal-input`;
 
@@ -298,6 +298,7 @@ test('Palette: leere Eingabe listet alle verfügbaren Befehle nach Gruppen mit T
     'fit', 'panel', 'theme', 'look', 'tunnels',
     'draw-level-ground', 'draw-level-bridge', 'draw-level-tunnel',
     'sim-toggle', 'sim-speed-1', 'sim-speed-4', 'sim-speed-10', 'sim-speed-30',
+    'run-measure-frueh', 'run-measure-abend', 'run-measure-frueh1', 'variants',
     'export-svg', 'export', 'file', 'project-new', 'project-download', 'project-upload',
     ...(fileSupported ? ['project-link'] : []),
     'intro', 'keys',
@@ -305,7 +306,7 @@ test('Palette: leere Eingabe listet alle verfügbaren Befehle nach Gruppen mit T
     'labels', 'buildings', 'record',
   ];
   expect([...got].sort(), 'genau die verfügbaren Befehle').toEqual([...expected].sort());
-  for (const no of ['tool-split', 'delete-road', 'deselect', 'sim-stop', 'record-stop', `daylight-${day}`]) expect(got, 'nicht verfügbar').not.toContain(no);
+  for (const no of ['tool-split', 'delete-road', 'deselect', 'sim-stop', 'record-stop', 'filter-toggle', 'cmp-map', `daylight-${day}`]) expect(got, 'nicht verfügbar').not.toContain(no);
 
   // Gruppen in fester Reihenfolge (erstes Auftreten)
   const firsts = [...new Set(l.groups)];

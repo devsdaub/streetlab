@@ -2,7 +2,9 @@
  * Dateiformat eines Projekts und Migrationskette. Gespeichert wird nur das Netz und die
  * Projekteinstellungen — abgeleitete Straßen nie.
  *
- *   { format: 'streetlab', schema: 3, name, view, basemap, markingStyle, traffic, sim, net }
+ *   { format: 'streetlab', schema: 3, name, view, basemap, markingStyle, traffic, sim, runs, net }
+ *
+ * Ohne Schemawechsel ergänzt: `filters`, `runs`.
  *
  * Schema 3: Straßenzüge können Bauwerke tragen (`structures`: Brücke, Tunnel, Überdachung je
  * Lage-Bereich, mit Ebene). Ältere Stände: Schema 2 (ohne Bauwerke, wird unverändert gelesen),
@@ -11,6 +13,7 @@
  */
 import type { LngLat, MarkingStyle } from '../model';
 import type { SimSettings } from '../simdemand';
+import type { MeasureRun } from '../variants';
 import { checkNet, cleanSpans, emptyNet, fromProject, upgradeArms, type Net } from './net';
 
 export const SCHEMA = 3;
@@ -25,6 +28,8 @@ export interface ProjectDoc {
   traffic?: boolean;
   /** Simulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
   sim?: SimSettings;
+  /** gespeicherte Messläufe (Varianten vergleichen) */
+  runs?: MeasureRun[];
   net: Net;
 }
 
@@ -40,7 +45,7 @@ export const emptyDoc = (name = 'Mein Stadtteil'): ProjectDoc => ({ format: 'str
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** Nur die gespeicherten Felder, in fester Reihenfolge */
-export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: string; markingStyle?: MarkingStyle; traffic?: boolean; sim?: SimSettings; net: Net }): ProjectDoc {
+export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: string; markingStyle?: MarkingStyle; traffic?: boolean; sim?: SimSettings; runs?: MeasureRun[]; net: Net }): ProjectDoc {
   return {
     format: 'streetlab',
     schema: SCHEMA,
@@ -50,6 +55,7 @@ export function toDoc(p: { name: string; view?: ProjectDoc['view']; basemap?: st
     ...(p.markingStyle ? { markingStyle: p.markingStyle } : {}),
     ...(p.traffic ? { traffic: p.traffic } : {}),
     ...(p.sim ? { sim: p.sim } : {}),
+    ...(p.runs?.length ? { runs: p.runs } : {}),
     net: p.net,
   };
 }
@@ -86,6 +92,12 @@ export function repairNet(net: Net): number {
       if ((next?.length ?? 0) !== was.length || next?.some((x, i) => x.from !== was[i].from || x.to !== was[i].to || x.kind !== was[i].kind || x.layer !== was[i].layer)) fixed++;
       if (next) c.structures = next;
       else delete c.structures;
+    }
+    if (c.filters !== undefined) {
+      const ok = Array.isArray(c.filters) ? c.filters.filter((f) => Number.isFinite(f) && f >= 0 && f <= 1).sort((a, b) => a - b) : [];
+      if (!Array.isArray(c.filters) || ok.length !== c.filters.length) fixed++;
+      if (ok.length) c.filters = ok;
+      else delete c.filters;
     }
   }
   const used = new Set<string>();
@@ -136,6 +148,10 @@ export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings
     doc = toDoc({ name: typeof data.name === 'string' ? data.name : 'Projekt', view: data.view, basemap: data.basemap, markingStyle: data.markingStyle, traffic: data.traffic, sim: isObj(data.sim) ? (data.sim as SimSettings) : undefined, net });
   } else throw new FormatError('Keine Streetlab-Datei');
   if (typeof doc.name !== 'string') doc.name = 'Projekt';
+  if (doc.runs !== undefined && (!Array.isArray(doc.runs) || doc.runs.some((r) => !isObj(r) || !isObj(r.roads) || !isObj(r.totals)))) {
+    doc.runs = Array.isArray(doc.runs) ? doc.runs.filter((r) => isObj(r) && isObj(r.roads) && isObj(r.totals)) : undefined;
+    warnings.push('Beschädigte Messläufe entfernt');
+  }
   const fixed = repairNet(doc.net);
   if (fixed) warnings.push(`${fixed} beschädigte Stellen im Netz behoben`);
   const errs = checkNet(doc.net);

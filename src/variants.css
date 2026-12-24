@@ -1,0 +1,43 @@
+/* ---- Varianten vergleichen ---- */
+.var-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-line); font-size: 11.5px; line-height: 1.45; color: var(--text); }
+.var-name, .var-run-name { width: 100%; height: 30px; padding: 0 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); font: inherit; font-size: 12.5px; }
+.var-name:focus, .var-run-name:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.var-run-name { flex: 1; height: 26px; border-color: transparent; background: none; font-weight: 600; padding: 0 6px; }
+.var-run-name:hover { border-color: var(--border); }
+.var-busy { display: flex; flex-direction: column; gap: 6px; }
+.var-busy .grow, .var-list .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.var-runs { display: flex; flex-direction: column; gap: 6px; }
+.var-run { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.var-run.on { border-color: var(--border-strong); }
+.var-run .row > .btn.icon-only { flex: none; }
+.var-figs { font-variant-numeric: tabular-nums; }
+.var-badge { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 10.5px; line-height: 16px; background: #f5a52422; color: var(--accent); }
+.var-badge.ok { background: #3ccf8e22; color: var(--success); }
+.var-role { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; font-size: 11px; font-weight: 700; color: #fff; background: #5b8def; }
+.var-role.b { background: #a46bf0; }
+.var-compare { display: flex; flex-direction: column; gap: 8px; }
+.var-pick { display: grid; grid-template-columns: 18px minmax(0, 1fr) 18px minmax(0, 1fr); align-items: center; gap: 6px; }
+.var-warn { padding: 6px 9px; border-radius: 8px; background: #f05a5a1f; color: #ff8b84; font-size: 11.5px; }
+.var-table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.var-table th { text-align: right; font-weight: 500; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; padding: 0 4px 4px; }
+.var-table th:first-child, .var-table td:first-child { text-align: left; padding-left: 0; }
+.var-table td { text-align: right; padding: 4px; border-top: 1px solid var(--border); white-space: nowrap; }
+.var-table td:first-child { white-space: normal; }
+.var-table td:last-child { font-weight: 650; }
+.var-table td.good, .var-list b.down, .var-roadline .down { color: var(--success); }
+.var-table td.bad, .var-list b.up, .var-roadline .up { color: #ff6b6b; }
+.var-legend { display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+.var-legend-bar { height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(21,128,61), rgb(74,222,128) 32%, rgb(148,155,166) 50%, rgb(251,146,60) 68%, rgb(200,30,37)); }
+.var-legend-axis { display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+.var-legend-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.var-legend-keys span { display: inline-flex; align-items: center; gap: 5px; }
+.var-legend-keys i { display: inline-block; width: 22px; border-radius: 3px; background: rgb(74,222,128); height: 3px; }
+.var-legend-keys i.more { background: rgb(200,30,37); height: 8px; }
+.var-legend-keys i.only { height: 0; border-top: 3px dashed #a3a9b3; background: none; }
+.var-list { margin: 0; padding: 0; list-style: none; }
+.var-list li { align-items: center; padding: 5px 6px; font-size: 12px; }
+.var-list li .muted { font-size: 11px; }
+.var-list b { flex: none; min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+.var-dot { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.var-closed { color: #ff8b84; font-size: 10.5px; }
+.var-roadline { padding: 6px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
