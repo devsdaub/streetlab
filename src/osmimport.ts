@@ -337,13 +337,13 @@ export class OsmImporter {
       this.store.checkpoint();
       job.committed = true;
     }
-    const { roads, changed, touched } = prepareTile(net, res);
+    const { roads, changed, touched, seams } = prepareTile(net, res);
     job.signals += res.stats.signals;
     job.roundabouts += res.stats.roundabouts;
     if (!roads.length && !changed.size) return;
     this.store.addImported(withoutWays(roads), res.junctions, (ids) => {
       restoreWays(net, roads, ids);
-      return [...changed, ...finishTile(net, res, job.session, touched)];
+      return [...changed, ...finishTile(net, res, job.session, touched, seams)];
     });
   }
 

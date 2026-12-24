@@ -20,7 +20,7 @@ const { indexData, overpass } = await import('./overpass-emu.mjs');
 
 // ---- Netz vergleichen: Straßenzüge als Text, Richtung egal ----
 const r7 = (p) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
-const profSig = (prof, rev) => (rev ? prof.slice().reverse().map((s) => ({ ...s, dir: -s.dir })) : prof).map((s) => `${s.type}${s.dir}/${s.width.toFixed(2)}${s.planting ? '/' + s.planting : ''}`).join(' ');
+const profSig = (prof, rev) => (rev ? prof.slice().reverse().map((s) => ({ ...s, dir: -s.dir })) : prof).map((s) => `${s.type}${s.dir}/${s.width.toFixed(2)}${s.planting ? '/' + s.planting : ''}${s.turn ? '/' + s.turn : ''}${s.lineRight ? '/' + s.lineRight : ''}${s.parkAngle ? '/' + s.parkAngle : ''}`).join(' ');
 function canon(net) {
   const out = [];
   for (const c of Object.values(net.corridors)) {
@@ -61,6 +61,37 @@ function seamFaults(net, grid, ring) {
     if (list.length === 1 && inner && seam) loose++;
   }
   return { healable, loose };
+}
+
+/** Überlappungen gleichnamiger Straßenzüge (≤ 1 m) und lose Enden neben Straßen (< 3 m) */
+function overlaps(net) {
+  const M = 111320;
+  const p0 = Object.values(net.nodes)[0]?.pos ?? [0, 0];
+  const kx = Math.cos((p0[1] * Math.PI) / 180);
+  const loc = (p) => [p[0] * M * kx, p[1] * M];
+  const lines = Object.values(net.corridors).map((c) => ({ c, q: corridorPoints(net, c).map(loc) }));
+  const dist = (p, q) => {
+    let b = Infinity;
+    for (let i = 1; i < q.length; i++) {
+      const [a, c] = [q[i - 1], q[i]];
+      const dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+      b = Math.min(b, Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]));
+    }
+    return b;
+  };
+  let overlap = 0, loose = 0;
+  for (const A of lines)
+    for (const B of lines) {
+      if (A === B || A.c.name !== B.c.name) continue;
+      if (A.q.slice(1).some((p, i) => dist([(p[0] + A.q[i][0]) / 2, (p[1] + A.q[i][1]) / 2], B.q) < 1)) overlap++;
+    }
+  for (const nd of Object.values(net.nodes)) {
+    if (corridorsAt(net, nd.id).length !== 1) continue;
+    const p = loc(nd.pos);
+    if (lines.some((L) => L.c.a !== nd.id && L.c.b !== nd.id && dist(p, L.q) < 3)) loose++;
+  }
+  return { overlap: overlap / 2, loose };
 }
 
 /** deterministischer Zufall für Reihenfolgen */
@@ -170,6 +201,26 @@ for (const [file, [w, s, e, n]] of onlyBench ? [] : areas) {
     importTiles(net, tiles);
     const dc = diff(ref.corridors, canon(net).corridors);
     check(!dc.onlyA.length && !dc.onlyB.length, `erneut versucht: gleiches Netz wie am Stück${dc.onlyA.length + dc.onlyB.length ? ` (${dc.onlyA.length} fehlen, ${dc.onlyB.length} anders)` : ''}`);
+  }
+
+  // zweiter, versetzter Bereich (überlappt den ersten zur Hälfte): dockt an, keine losen Enden
+  {
+    const net = emptyNet();
+    const left = [[w, s], [w + 0.65 * (e - w), s], [w + 0.65 * (e - w), n], [w, n]];
+    const right = [[w + 0.35 * (e - w), s], [e, s], [e, n], [w + 0.35 * (e - w), n]];
+    for (const r of [left, right]) {
+      const tl = tilesFor(r, grid);
+      const asm = new TileAssembler(r, grid, tl);
+      const session = newSession();
+      for (const t of tl) mergeTile(net, asm.add(t, overpass(idx, tileBox(grid, t, TILE_MARGIN))), session);
+      mergeTile(net, asm.finish(), session);
+    }
+    const o = overlaps(net);
+    // Vergleich: beide Bereiche zusammen am Stück
+    const both = emptyNet();
+    mergeTile(both, osmToRoads(data, [[w, s], [e, s], [e, n], [w, n]], { grid }), newSession());
+    const ob = overlaps(both);
+    check(!checkNet(net).length && o.loose <= ob.loose, `versetzter zweiter Bereich: ${Object.keys(net.corridors).length} Straßenzüge (am Stück ${Object.keys(both.corridors).length}), lose Enden ${o.loose} (am Stück ${ob.loose}), ${o.overlap} überlappende Teile ${checkNet(net).slice(0, 3).join(' · ')}`);
   }
 
   // Regelverstöße: Kacheln gegen am Stück (beide übers Netz)

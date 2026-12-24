@@ -1,7 +1,7 @@
 /** Kachel-Import: Kacheln sammeln, umrechnen, nahtlos ins Netz übernehmen (ohne DOM) */
 import { localProjection, type Vec } from './geometry';
 import { uid, type ArmRole, type JunctionSettings, type LngLat, type Road } from './model';
-import { absorbRoads, corridorPoints, corridorsAt, fractionNear, fractionOfVertex, healNode, splitCorridor, type Net } from './core/net';
+import { absorbRoads, corridorPoints, corridorsAt, fractionNear, fractionOfVertex, healNode, splitCorridor, type Corridor, type Net } from './core/net';
 import { bboxOf, osmToRoads, tileBox, TILE_MARGIN, type BBox, type Grid, type OsmData, type OsmImport, type TileId } from './osm';
 
 const keyOf = (p: LngLat) => `${p[0].toFixed(8)},${p[1].toFixed(8)}`;
@@ -195,7 +195,9 @@ function corridorIndex(net: Net, origin: LngLat) {
       for (let y = Math.floor((p[1] - tol) / CELL); y <= Math.floor((p[1] + tol) / CELL); y++) for (const id of cells.get(`${x},${y}`) ?? []) if (net.corridors[id] && distTo(id, p) < tol) out.add(id);
     return [...out];
   };
-  return { near, proj };
+  /** Abstand eines Punkts zu einem Straßenzug (m) */
+  const distToId = (cid: string, ll: LngLat) => distTo(cid, proj.fwd(ll));
+  return { near, proj, distToId };
 }
 
 /** Straßenzug an einem Stützpunkt teilen */
@@ -216,18 +218,87 @@ function splitAtShape(net: Net, cid: string, k: string): { node: string; parts: 
   return { node, parts: [cid, second.id] };
 }
 
+/** Straßen an vorhandenen Knoten teilen */
+function splitAtNodes(roads: Road[], nodeAt: Map<string, string>): Road[] {
+  const out: Road[] = [];
+  for (const r of roads) {
+    let s = 0;
+    for (let i = 1; i < r.points.length; i++) {
+      if (i < r.points.length - 1 && !nodeAt.has(keyOf(r.points[i]))) continue;
+      const first = s === 0, last = i === r.points.length - 1;
+      const osm = r.osm ? { ...(first && r.osm.a ? { a: r.osm.a } : {}), ...(last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
+      out.push({ ...r, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}) });
+      s = i;
+    }
+  }
+  return out;
+}
+
 /** Vor dem Übernehmen: Dubletten weg, an gemeinsamen Punkten teilen */
-export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed: Set<string>; touched: Set<string> } {
+export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed: Set<string>; touched: Set<string>; seams: string[] } {
   const changed = new Set<string>(), touched = new Set<string>();
-  if (!res.roads.length || !Object.keys(net.corridors).length) return { roads: res.roads, changed, touched };
+  if (!res.roads.length || !Object.keys(net.corridors).length) return { roads: res.roads, changed, touched, seams: [] };
   const idx = corridorIndex(net, res.roads[0].points[0]);
+  const nodeAt = new Map(Object.values(net.nodes).map((n) => [keyOf(n.pos), n.id]));
+  const onSame = (p: LngLat, name: string) => idx.near(p, 1.0).some((id) => net.corridors[id].name === name);
   const covered = (r: Road) => {
     const probes: LngLat[] = [...r.points];
     for (let i = 1; i < r.points.length; i++) probes.push([(r.points[i - 1][0] + r.points[i][0]) / 2, (r.points[i - 1][1] + r.points[i][1]) / 2]);
-    return probes.every((p) => idx.near(p, 1.0).some((id) => net.corridors[id].name === r.name));
+    return probes.every((p) => onSame(p, r.name));
   };
-  const fresh = res.roads.filter((r) => !covered(r));
-  const nodeAt = new Map(Object.values(net.nodes).map((n) => [keyOf(n.pos), n.id]));
+  // halb vorhanden (früherer Import mit anderem Rand): am freien Ende des vorhandenen kürzen
+  const degree = new Map<string, number>();
+  for (const c of Object.values(net.corridors)) for (const k of [c.a, c.b]) degree.set(k, (degree.get(k) ?? 0) + 1);
+  const docked: string[] = [];
+  const trim = (r: Road): Road | null => {
+    const q = r.points.map(idx.proj.fwd);
+    const cum = [0];
+    for (let i = 1; i < q.length; i++) cum.push(cum[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]));
+    const L = cum[cum.length - 1];
+    const at = (s: number): LngLat => {
+      let i = 1;
+      while (i < q.length - 1 && cum[i] < s) i++;
+      const t = Math.max(0, Math.min(1, (s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1)));
+      return idx.proj.inv([q[i - 1][0] + (q[i][0] - q[i - 1][0]) * t, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * t]);
+    };
+    let from = 0, to = L;
+    let first: string | null = null, last: string | null = null;
+    for (const cid of new Set(r.points.flatMap((p) => idx.near(p, 1.5)))) {
+      const c = net.corridors[cid];
+      if (c.name !== r.name) continue;
+      for (const nid of [c.a, c.b]) {
+        if (degree.get(nid) !== 1) continue;
+        // Lage des freien Endes auf der neuen Straße
+        const e = idx.proj.fwd(net.nodes[nid].pos);
+        let best = { d: Infinity, s: 0 };
+        for (let i = 1; i < q.length; i++) {
+          const [a, b] = [q[i - 1], q[i]];
+          const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-9;
+          const t = Math.max(0, Math.min(1, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / (l * l)));
+          const d = Math.hypot(a[0] + t * dx - e[0], a[1] + t * dy - e[1]);
+          if (d < best.d) best = { d, s: cum[i - 1] + t * l };
+        }
+        if (best.d > 1.5 || best.s < 1 || best.s > L - 1) continue;
+        // auf welcher Seite läuft der vorhandene Straßenzug mit?
+        const [b, a] = [idx.distToId(cid, at(best.s - 2)) < 1, idx.distToId(cid, at(best.s + 2)) < 1];
+        if (b && !a && best.s > from) (from = best.s), (first = nid);
+        else if (a && !b && best.s < to) (to = best.s), (last = nid);
+      }
+    }
+    if (!first && !last) return r;
+    // ganz vorhanden: entfällt
+    if (to - from < 1) return null;
+    const pts: LngLat[] = [first ? net.nodes[first].pos : r.points[0]];
+    r.points.forEach((p, i) => i > 0 && i < r.points.length - 1 && cum[i] > from + 0.5 && cum[i] < to - 0.5 && pts.push(p));
+    pts.push(last ? net.nodes[last].pos : r.points[r.points.length - 1]);
+    for (const n of [first, last]) if (n) docked.push(keyOf(net.nodes[n].pos));
+    const osm = r.osm ? { ...(!first && r.osm.a ? { a: r.osm.a } : {}), ...(!last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
+    return { ...r, points: pts.map((p) => [p[0], p[1]] as LngLat), ...(osm ? { osm } : {}) };
+  };
+  const fresh = splitAtNodes(res.roads, nodeAt)
+    .filter((r) => !covered(r))
+    .map(trim)
+    .filter((r): r is Road => !!r);
   const split = (cid: string, k: string) => {
     const { node, parts } = splitAtShape(net, cid, k);
     nodeAt.set(k, node);
@@ -263,30 +334,22 @@ export function prepareTile(net: Net, res: OsmImport): { roads: Road[]; changed:
     }
 
   // neue Straßen, die durch einen vorhandenen Knoten laufen, dort teilen
-  const roads: Road[] = [];
-  for (const r of fresh) {
-    let s = 0;
-    for (let i = 1; i < r.points.length; i++) {
-      if (i < r.points.length - 1 && !nodeAt.has(keyOf(r.points[i]))) continue;
-      const first = s === 0, last = i === r.points.length - 1;
-      const osm = r.osm ? { ...(first && r.osm.a ? { a: r.osm.a } : {}), ...(last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
-      roads.push({ ...r, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}) });
-      s = i;
-    }
-  }
-  return { roads, changed, touched };
+  return { roads: splitAtNodes(fresh, nodeAt), changed, touched, seams: docked };
 }
 
 /** Nach dem Übernehmen: Nähte schließen, Vorfahrt setzen */
-export function finishTile(net: Net, res: OsmImport, session: ImportSession, touched = new Set<string>()): Set<string> {
+export function finishTile(net: Net, res: OsmImport, session: ImportSession, touched = new Set<string>(), docked: string[] = []): Set<string> {
   const changed = new Set<string>();
   for (const [k, list] of Object.entries(res.arms ?? {})) session.arms.set(k, list);
   const nodeAt = new Map(Object.values(net.nodes).map((n) => [keyOf(n.pos), n.id]));
-  for (const k of res.seams ?? []) {
+  const strict = new Set(docked);
+  for (const k of [...(res.seams ?? []), ...docked]) {
     const id = nodeAt.get(k);
     if (!id || !net.nodes[id]) continue;
     const pair = corridorsAt(net, id);
     if (pair.length !== 2) continue;
+    // angedockt: nur bei ganz gleichem Querschnitt samt Pfeilen
+    if (strict.has(k) && !sameAtNode(pair[0], pair[1], id)) continue;
     const ways = [...new Set(pair.flatMap((c) => c.osm ?? []))];
     const ends = pair.flatMap((c) => [c.a, c.b]).filter((n) => n !== id);
     const pos = net.nodes[id].pos;
@@ -312,6 +375,20 @@ export function finishTile(net: Net, res: OsmImport, session: ImportSession, tou
   }
   for (const id of touched) if (net.nodes[id]) applyRoles(net, id, session);
   return changed;
+}
+
+/** Querschnitte zweier Straßenzüge am gemeinsamen Knoten gleich (samt Pfeilen und Linien)? */
+function sameAtNode(x: Corridor, y: Corridor, id: string): boolean {
+  const at = (c: Corridor) => {
+    const p = c.b === id ? c.cross[c.cross.length - 1].profile : c.cross[0].profile;
+    // in Richtung vom Knoten weg
+    const q = c.b === id ? p.slice().reverse().map((s) => ({ ...s, dir: -s.dir })) : p;
+    return JSON.stringify(q.map((s) => [s.type, s.width.toFixed(2), s.dir, s.turn, s.planting, s.parkAngle, s.lineRight]));
+  };
+  // gegenläufig: der eine kommt an, der andere geht weg
+  const [a, b] = [at(x), at(y)];
+  const flip = (sig: string) => JSON.stringify((JSON.parse(sig) as unknown[][]).reverse().map((s) => [s[0], s[1], -(s[2] as number), ...s.slice(3)]));
+  return a === flip(b);
 }
 
 /** Vorfahrt je Arm nach gleicher Richtung */
@@ -360,9 +437,9 @@ export function restoreWays(net: Net, roads: Road[], ids: string[]) {
 
 /** Kachel ganz übernehmen (ohne Speicher, für Tests) */
 export function mergeTile(net: Net, res: OsmImport, session: ImportSession): string[] {
-  const { roads, touched } = prepareTile(net, res);
+  const { roads, touched, seams } = prepareTile(net, res);
   const ids = absorbRoads(net, { roads: withoutWays(roads), junctions: res.junctions as Record<string, JunctionSettings> });
   restoreWays(net, roads, ids);
-  finishTile(net, res, session, touched);
+  finishTile(net, res, session, touched, seams);
   return ids;
 }
