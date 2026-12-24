@@ -1,3 +1,4 @@
+import { tidyImport } from './core/tidy';
 import { NetIndex } from './core/index';
 import { FormatError, emptyDoc, migrate, serialize, toDoc, type ProjectDoc } from './core/format';
 import {
@@ -531,7 +532,15 @@ export class Store {
    * direkt ins Netz übernehmen. Doppelte OSM-Wege entfallen. Gibt die neuen Straßenzug-IDs zurück.
    */
   addImported(roads: Road[], junctions: Record<string, JunctionSettings> = {}): string[] {
-    return this.edit((net) => absorbRoads(net, { roads, junctions }), { reason: 'structure', source: 'import' });
+    return this.edit(
+      (net) => {
+        const ids = absorbRoads(net, { roads, junctions });
+        // Nacharbeit: offene Enden, dichte Knoten, kurze Querschnitte
+        tidyImport(net, ids);
+        return ids.filter((id) => net.corridors[id]);
+      },
+      { reason: 'structure', source: 'import' },
+    );
   }
 
   /** Altweg: ganzen Stand als Rückgängig-Punkt merken (vor direkten Änderungen ohne edit) */

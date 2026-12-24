@@ -6,11 +6,12 @@ import { execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
 execSync(
-  'npx --yes esbuild src/core/net.ts src/core/cluster.ts src/core/legacy.ts src/store.ts src/render.ts src/network.ts src/sim.ts src/model.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error',
+  'npx --yes esbuild src/core/net.ts src/core/cluster.ts src/core/tidy.ts src/core/legacy.ts src/store.ts src/render.ts src/network.ts src/sim.ts src/model.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error',
   { stdio: 'inherit' },
 );
 const N = await import('./.build/core/net.js');
 const C = await import('./.build/core/cluster.js');
+const { tidyImport } = await import('./.build/core/tidy.js');
 const { legacyView } = await import('./.build/core/legacy.js');
 const { Store } = await import('./.build/store.js');
 const { RoadRenderer } = await import('./.build/render.js');
@@ -161,6 +162,33 @@ check(rb && kr && rb !== kr && rb.nodes.length === 1 && kr.nodes.length === 1, '
   check(area && area.nodes.length === 2 && b.surfaces.features.filter((f) => f.properties.node === area.key && f.properties.kind === 'island').length >= 1, 'Bereich als Kreisverkehr: eine Mittelinsel für beide Knoten');
   const r = checkRender({ ...store.project, roads: store.project.roads, junctions: store.project.junctions });
   check(!r.errs.length, `Bereich als Kreisverkehr: keine Regelverstöße${r.errs.length ? ' — ' + r.errs.slice(0, 3).join(' · ') : ''}`);
+}
+
+// 7. Nacharbeit nach dem Import: offene Enden, dichte Knoten, kurze Querschnitte
+{
+  const S2 = (type, width, dir = 1) => ({ id: `t${Math.random().toString(36).slice(2, 8)}`, type, width, dir, lineRight: 'auto' });
+  const prof = () => [S2('sidewalk', 2.5), S2('drive', 3, -1), S2('drive', 3, 1), S2('sidewalk', 2.5)];
+  const road = (id, pts, profile = prof(), extra = {}) => ({ id, name: id, points: pts.map(([x, y]) => ll(x, y)), profile, smooth: false, ...extra });
+  const run = (roads) => {
+    const net = N.fromProject({ roads });
+    tidyImport(net, Object.keys(net.corridors));
+    return net;
+  };
+  const deg = (net, x, y) => Object.values(net.nodes).filter((n) => near(n.pos, x, y, 0.6)).map((n) => N.armsAt(net, n.id).length)[0] ?? 0;
+  // Ende zeigt auf eine Straße 6 m davor: wird angeschlossen
+  let net = run([road('a', [[-50, 0], [50, 0]]), road('b', [[0, 60], [0, 6]])]);
+  check(deg(net, 0, 0) === 3 && !N.checkNet(net).length, `Nacharbeit: Ende 6 m vor einer Straße wird angeschlossen (Knotengrad ${deg(net, 0, 0)})`);
+  // kurzer Stummel an einer Kreuzung, sein Ende dicht an der Querstraße: entfällt
+  net = run([road('a', [[-50, 0], [0, 0], [50, 0]]), road('b', [[0, 60], [0, 0]]), road('c', [[0, 0], [5, -5]])]);
+  check(!Object.values(net.corridors).some((c) => c.name === 'c') && deg(net, 0, 0) === 3, 'Nacharbeit: 7-m-Stummel neben der Kreuzung entfällt');
+  // zwei Kreuzungsknoten 5 m auseinander: ein Knoten
+  net = run([road('a', [[-50, 0], [0, 0], [5, 0], [50, 0]]), road('n', [[0, 0], [0, 50]]), road('s', [[5, 0], [5, -50]])]);
+  check(Object.values(net.nodes).filter((n) => N.armsAt(net, n.id).length === 4).length === 1 && !N.checkNet(net).length, 'Nacharbeit: Kreuzungsknoten 5 m auseinander werden einer');
+  // Querschnitt nur 10 m zwischen zwei anderen: übernimmt den ähnlicheren Nachbarn
+  const p1 = prof(), p2 = [S2('sidewalk', 2.5), S2('drive', 3, -1), S2('drive', 3, 1), S2('bike', 2, 1), S2('sidewalk', 2.5)], p3 = [S2('drive', 3.5, -1), S2('drive', 3.5, 1)];
+  net = run([road('q', [[-60, 0], [0, 0], [10, 0], [70, 0]], p1, { sections: [{ index: 1, profile: p2 }, { index: 2, profile: p3 }] })]);
+  const q = Object.values(net.corridors)[0];
+  check(q.cross.length === 2 && q.cross[0].profile.length === 4 && q.cross[1].at > 0.2, `Nacharbeit: kurzer Querschnitt geht im ähnlicheren Nachbarn auf (${q.cross.map((e) => e.profile.length).join('/')})`);
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nalles ok');

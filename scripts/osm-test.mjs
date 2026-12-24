@@ -4,8 +4,9 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/osm.ts src/render.ts src/network.ts src/sim.ts src/core/legacy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
-const { legacyView } = await import('./.build/core/legacy.js');
+execSync('npx --yes esbuild src/osm.ts src/render.ts src/network.ts src/sim.ts src/core/legacy.ts src/core/net.ts src/core/tidy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+const N = await import('./.build/core/net.js');
+const { tidyImport } = await import('./.build/core/tidy.js');
 const { osmToRoads, profileFromTags } = await import('./.build/osm.js');
 const { checkRender, checkSim, checkQuality } = await import('./checks.mjs');
 
@@ -43,8 +44,12 @@ console.log(`  davon mit Baumreihe ${withTrees}, mit Parken ${withPark}`);
 
 const legacy = { version: 1, name: 'OSM-Import', view: { center: [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2], zoom: 17 }, roads: res.roads, junctions: res.junctions };
 writeFileSync('scripts/.build/osm-project.json', JSON.stringify(legacy));
-// wie in der App: Import → Netz → Sicht mit Knoten-IDs
-const project = { ...legacy, ...legacyView(legacy) };
+// wie in der App (Store.addImported): Import → Netz → Nacharbeit → Sicht mit Knoten-IDs
+const net = N.fromProject(legacy);
+tidyImport(net, Object.keys(net.corridors));
+const netErrs = N.checkNet(net);
+if (netErrs.length) (bad++, console.log('Netz nach Nacharbeit ungültig:', netErrs.slice(0, 3).join(' · ')));
+const project = { ...legacy, net, ...N.toRoads(net) };
 const r = checkRender(project);
 const errs = [...r.errs, ...checkQuality(project, r.built, true), ...(process.env.NOSIM ? [] : checkSim(project, r.built, 3000))];
 const tally = new Map();

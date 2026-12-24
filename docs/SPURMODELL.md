@@ -115,3 +115,14 @@ dem vollständigen.
   Kreisverkehr-Werkzeug arbeiten auf dem ganzen Bereich (`areaOf`).
 - **Anteil am Zug**: Zwei getrennte Knoten an einem kurzen Zug teilen ihn nach Bedarf statt je zur
   Hälfte (`shareOf`), z. B. ein Kreisverkehr neben einer Kreuzung.
+
+## Nacharbeit nach dem Import
+
+`tidyImport(net, ids)` (`src/core/tidy.ts`, aufgerufen in `Store.addImported` und in
+`scripts/osm-test.mjs`) behebt an den neu übernommenen Straßenzügen, was die Regeln in
+`scripts/checks.mjs` als Lücke im Netz werten: Ein offenes Ende, das auf eine Straße zeigt, wird
+angeschlossen; ein kurzer Stummel an einer Kreuzung entfällt; sonst wird das Ende zurückgenommen,
+wenn das Abstand bringt; liegt es auf einer anderen Straße und läuft daneben her (Rampe im
+Mittelstreifen, abgeschnittene Richtungsfahrbahn), entfällt der Straßenzug. Kreuzungsknoten unter
+8 m werden ein Knoten. Ein Querschnitt, der nur kurz (unter 30 m) zwischen zwei anderen gilt,
+übernimmt den ähnlicheren Nachbarn.
