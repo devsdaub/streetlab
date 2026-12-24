@@ -22,7 +22,7 @@ npm run dev        # http://localhost:5173
 - Abschnitt ziehen (A): entlang einer Straße ziehen, dort gilt der gewählte Querschnitt, Verziehungen entstehen automatisch (`src/brush.ts`)
 - Kreisverkehr aufziehen (R): auf eine Kreuzung drücken und den Radius ziehen, unter 10 m Mini-Kreisel (`src/roundabout.ts`)
 - Verkehrssimulation (Leertaste): Fahrten mit Ziel auf dem schnellsten Weg, Spurwechsel, Tagesgang mit Uhr, Mengen je Zufahrt, Zählwert-Import, Gebiete, Signalprogramme mit Grüner Welle, Verkehrslage und Rückstau, Tausende Fahrzeuge im Web Worker — siehe [docs/SIMULATION.md](docs/SIMULATION.md)
-- Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand, Zählern, Zoom und Simulationsuhr (`src/statusbar.ts`), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
+- Oberfläche: Werkzeug-Dock unten mit Modus-Hinweis (`src/toolbar.ts`), Befehlspalette mit Ortssuche (Strg+K, `src/palette.ts`), Statusleiste mit Speicherzustand (Klick öffnet „Projekte“), Zählern, Zoom und Simulations-Uhrzeit (`src/statusbar.ts`), Projektbefehle in der Palette (Neu, Herunterladen, Hochladen, Verknüpfen, andere Projekte öffnen), Toasts (`src/toast.ts`), Einführung, Hell/Dunkel, einklappbare Seitenleiste (P) (`src/shell.ts`), Luftbild abdunkeln/entsättigen (`src/mapstyle.ts`), eigene Icons (`src/icons.ts`)
 
 Als Container (Docker Desktop):
 
