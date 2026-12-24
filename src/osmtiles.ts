@@ -297,7 +297,25 @@ export function prepareTile(net: Net, res: OsmImport, own?: Set<string>): { road
           const d = Math.hypot(a[0] + t * dx - e[0], a[1] + t * dy - e[1]);
           if (d < best.d) best = { d, s: cum[i - 1] + t * l };
         }
-        if (best.d > 1.5 || best.s < 1 || best.s > L - 1) continue;
+        if (best.d > 1.5) continue;
+        // freies Ende am Anfang bzw. Ende der neuen Straße (Rand fast auf der Kachelnaht): andocken
+        if (best.s < 1 || best.s > L - 1) {
+          const start = best.s < 1;
+          // nur an früheren Importen; genau gleiche Punkte verbindet schon der Knoten
+          if (own?.has(cid) || best.d < 0.01 || L < 4 || idx.distToId(cid, at(start ? 2 : L - 2)) < 1) continue;
+          // nur als Fortsetzung: Ende vor der Straße, Bestand läuft in gleicher Richtung darauf zu
+          const [u, v] = start ? [q[0], q[1]] : [q[q.length - 1], q[q.length - 2]];
+          const lu = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1e-9;
+          const along = ((e[0] - u[0]) * (v[0] - u[0]) + (e[1] - u[1]) * (v[1] - u[1])) / lu;
+          const cp = corridorPoints(net, c).map(idx.proj.fwd);
+          const [p0, p1] = c.a === nid ? [cp[0], cp[1]] : [cp[cp.length - 1], cp[cp.length - 2]];
+          const lp = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]) || 1e-9;
+          const cos = ((p0[0] - p1[0]) * (v[0] - u[0]) + (p0[1] - p1[1]) * (v[1] - u[1])) / (lp * lu);
+          if (along > 0.05 || cos < 0.9) continue;
+          if (start && !first) first = nid;
+          else if (!start && !last) last = nid;
+          continue;
+        }
         // auf welcher Seite läuft der vorhandene Straßenzug mit?
         const [b, a] = [idx.distToId(cid, at(best.s - 2)) < 1, idx.distToId(cid, at(best.s + 2)) < 1];
         if (b && !a && best.s > from) (from = best.s), (first = nid);
@@ -314,9 +332,12 @@ export function prepareTile(net: Net, res: OsmImport, own?: Set<string>): { road
     const osm = r.osm ? { ...(!first && r.osm.a ? { a: r.osm.a } : {}), ...(!last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
     return { ...r, points: pts.map((p) => [p[0], p[1]] as LngLat), ...(osm ? { osm } : {}) };
   };
+  // freies Ende des Bestands auf der Straße: kürzen statt als vorhanden verwerfen
   const fresh = splitAtNodes(res.roads, nodeAt)
-    .filter((r) => !covered(r))
-    .map(trim)
+    .map((r) => {
+      const t = trim(r);
+      return t !== r || !covered(r) ? t : null;
+    })
     .filter((r): r is Road => !!r);
   const split = (cid: string, k: string) => {
     const { node, parts } = splitAtShape(net, cid, k);
