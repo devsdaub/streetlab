@@ -284,8 +284,13 @@ async function measureNet(name, doc) {
     };
     await page.keyboard.press('Escape');
     await page.keyboard.press('d');
-    const p1 = await px([node.pos[0] + 0.0004, node.pos[1] + 0.0005]);
-    const p2 = await px([node.pos[0] + 0.0024, node.pos[1] + 0.0005]);
+    // waagrecht durch die Kartenmitte (kreuzt bei Zoom 17 mindestens eine Straße), fern der Bedienelemente
+    const r = await page.evaluate(() => {
+      const b = document.getElementById('map').getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    });
+    const p1 = { x: r.x - 130, y: r.y + 70 };
+    const p2 = { x: r.x + 130, y: r.y + 70 };
     for (const p of [p1, p2]) {
       await page.mouse.move(p.x, p.y, { steps: 3 });
       await page.mouse.down();
