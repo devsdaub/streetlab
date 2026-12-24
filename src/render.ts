@@ -17,7 +17,7 @@ import {
 } from './geometry';
 import { stripColor, stripDecor } from './decor';
 import { speedSign } from './glyphs';
-import { buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
+import { armKey, buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import { clusterLead, clusterSettings } from './core/cluster';
 import {
   STRIP_TYPES,
@@ -569,16 +569,22 @@ function chainGeometry(parts: Part[], start: string | undefined, end: string | u
 }
 
 /** Strecke ab dem Knoten, auf der der Querschnitt gleich bleibt (vor der ersten Verziehung) */
-function uniformLength(c: Chain, atStart: boolean) {
+function uniformLength(c: Chain, atStart: boolean, share = Infinity) {
   const keys = c.profiles.map((p) => p.map((x) => `${x.type}${x.width}${x.dir}`).join('|'));
+  let d: number;
   if (atStart) {
     const k = keys.findIndex((x) => x !== keys[0]);
-    return k < 0 ? Infinity : c.bounds[k] - TRANSITION / 2 - 2;
+    if (k < 0) return Infinity;
+    d = c.bounds[k];
+  } else {
+    const last = keys.length - 1;
+    let k = last;
+    while (k > 0 && keys[k - 1] === keys[last]) k--;
+    if (k === 0) return Infinity;
+    d = c.length - c.bounds[k];
   }
-  const last = keys.length - 1;
-  let k = last;
-  while (k > 0 && keys[k - 1] === keys[last]) k--;
-  return k === 0 ? Infinity : c.length - c.bounds[k] - TRANSITION / 2 - 2;
+  // der andere Knoten schiebt die Verziehung höchstens bis an unseren Anteil
+  return Math.min(d, share - TRANSITION / 2 - 2) - TRANSITION / 2 - 2;
 }
 
 /** Arm eines Zugs an seinem Anfang bzw. Ende; share = Länge, die dem Knoten dort zusteht */
@@ -598,7 +604,7 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     maxTrim: Math.max(0.5, share - 0.5),
     both: !!(c.start && c.end),
     length: c.length,
-    uniform: uniformLength(c, atStart),
+    uniform: uniformLength(c, atStart, share),
     change: uniformLength(c, atStart) + TRANSITION / 2 + 2,
     sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
     ...(node ? { node } : {}),
@@ -1468,9 +1474,16 @@ export class RoadRenderer {
       else {
         res = buildJunction(key, center, inputs, st, opts.style);
         // Kreuzung auf einer Brücke bzw. im Tunnel: alle Arme auf derselben Ebene
-        const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
+        const armLv = new Map(armsOf.map(({ c, atStart }) => [armKey({ segId: c.id, atStart }), (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level]));
+        const lvs = new Set(armLv.values());
         const lv = lvs.size === 1 ? [...lvs][0] : 0;
-        if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
+        // gemischte Ebenen: Elemente einer Zufahrt auf deren Ebene
+        for (const list of [res.surfaces, res.markings, res.decor])
+          for (const f of list) {
+            const own = lv || (armLv.get(f.properties!.arm) ?? 0);
+            delete f.properties!.arm;
+            if (own) f.properties!.lv = own;
+          }
         this.junctionRes.set(key, { sig, res });
         this.setItem(`j:${key}`, { feats: res, chunk: chunkAt(center), roads: [], nodes: members });
       }

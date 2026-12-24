@@ -884,11 +884,43 @@ async function seedImportWorker(page, name) {
   });
 }
 
+/**
+ * Kacheln einzeln und mit Abstand an den Rechner geben (wie osm-import.test.mjs): sonst hängt die
+ * Bündelung der Übernahmen und damit die Vergabe der IDs an der Last
+ */
+const paceImportWorker = (app) =>
+  app.ev((PACE_MS) => {
+    const w = window;
+    const W = w.Worker;
+    w.Worker = class extends W {
+      constructor(url, o) {
+        super(url, o);
+        if (!String(url).includes('osmworker')) return;
+        this.__q = Promise.resolve();
+        this.__open = 0;
+        this.__last = 0;
+        this.addEventListener('message', () => {
+          this.__open--;
+          this.__last = performance.now();
+        });
+      }
+      postMessage(m, t) {
+        if (this.__q === undefined || (m?.type !== 'tile' && m?.type !== 'finish')) return super.postMessage(m, t);
+        this.__q = this.__q.then(async () => {
+          while (m.type === 'tile' && (this.__open > 0 || (this.__last && performance.now() - this.__last < PACE_MS))) await new Promise((r) => setTimeout(r, 25));
+          this.__open++;
+          super.postMessage(m, t);
+        });
+      }
+    };
+  }, 2700);
+
 // vier Kacheln (je 500 m): Südportal des Rosensteintunnels und König-Karls-Brücke
 const WILHELMA = { w: 9.204, s: 48.799, e: 9.2135, n: 48.804 };
 
 test('Import osm-wilhelma: Bauwerke übernommen, keine Knoten zwischen Ebenen', { project: { version: 1, name: 'Wilhelma', roads: [], view: { center: [(WILHELMA.w + WILHELMA.e) / 2, (WILHELMA.s + WILHELMA.n) / 2], zoom: 15.5 } }, timeout: 120000 }, async ({ app, page, expect }) => {
   await seedImportWorker(page, 'wilhelma');
+  await paceImportWorker(app);
   await app.tool('import');
   // Lasso als Rechteck mit Zwischenpunkten
   const { w, s, e, n } = WILHELMA;

@@ -337,6 +337,9 @@ function sideLayout(A: ArmStrip[], B: ArmStrip[]) {
   return { types: rows.map((r) => r.type), wa: rows.map((r) => r.wa), wb: rows.map((r) => r.wb) };
 }
 
+/** Kennung eines Zug-Endes am Knoten (Eigenschaft `arm`) */
+export const armKey = (a: { segId: string; atStart: boolean }) => `${a.segId}|${a.atStart ? 1 : 0}`;
+
 export function buildJunction(
   key: string,
   node: LngLat,
@@ -474,6 +477,8 @@ export function buildJunction(
     const r = dedupe(pts, 0.01).map(proj.inv);
     return [...r, r[0]];
   };
+  /** Elemente einer Zufahrt: Ebene folgt dem Arm */
+  let armTag: string | undefined;
   /** kind: Art des Elements (für Prüfungen und Auswahl), z. B. zebra, stopline, arrow, sign, asphalt oder Streifentyp */
   const push = (to: Feature<Polygon>[], pts: Vec[], color: string, rank = 0, kind?: string) => {
     // Flächen ohne Inhalt (alle Punkte auf einer Linie) nicht ausgeben
@@ -485,7 +490,7 @@ export function buildJunction(
     if (Math.abs(a) < 0.004) return; // doppelte Fläche: unter 0,002 m² ist nichts zu sehen
     // Flächen ohne gefaltete Ecken (Markierungen sind einfache Formen)
     const shape = to === res.surfaces && pts.length > 3 ? simpleRing(dedupe(pts, 0.01)) : pts;
-    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}) }, geometry: { type: 'Polygon', coordinates: [ring(shape)] } });
+    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}), ...(armTag ? { arm: armTag } : {}) }, geometry: { type: 'Polygon', coordinates: [ring(shape)] } });
   };
   const anyCw = arms.some((a) => a.hasCw);
 
@@ -687,6 +692,7 @@ export function buildJunction(
   /** Verbindungsstück zwischen zwei nahen Knoten — wird wie Kreuzungsinneres behandelt */
   const inner = (x: Arm) => !!x.internal || (!!x.both && (x.length ?? Infinity) < 30);
   for (const a of arms) {
+    armTag = armKey(a);
     let keepOut = 1.3;
     let lineAt = a.trim + 0.3;
     // Fußgängerquerung nur über die Fahrstreifen — Radwege bekommen ihre eigene Furt
@@ -751,6 +757,7 @@ export function buildJunction(
       if (sSign < reach(a) - 1) place(a, sSign, signOffset(a), zebraSign(), res.decor, 'sign');
     }
   }
+  armTag = undefined;
 
   // 5. Spurverbindungen (automatisch aus Pfeilen und Geometrie, oder im Editor festgelegt)
   const isLane = (x: ArmStrip) => x.type === 'drive' || x.type === 'bus';
@@ -959,6 +966,7 @@ export function buildJunction(
     return st.roles?.[x.armId] ?? (mainPair?.includes(x) ? 'main' : 'yield');
   };
   for (const x of ext) {
+    armTag = armKey(x);
     const lineAt = lineAtOf.get(x)!;
     const groups: ArmStrip[][] = [];
     let group: ArmStrip[] = [];
@@ -1013,6 +1021,7 @@ export function buildJunction(
     const signs = control === 'signals' ? trafficLight() : role === 'main' ? mainSign() : role === 'yield' ? yieldSign() : role === 'stop' ? stopSign() : null;
     if (signs) place(x, lineAt + 0.6, signOffset(x), signs, res.decor, 'sign');
   }
+  armTag = undefined;
 
   return res;
 }
