@@ -337,7 +337,11 @@ export function mountShell(ctx: ShellContext) {
     const t = e.target as HTMLElement | null;
     if (e.ctrlKey || e.metaKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)))) return;
     if (e.key === 'p' || e.key === 'P') togglePanel();
-    else if (e.key === '?') palette.open();
+    else if (e.key === '?') {
+      // Zeichen nicht ins Suchfeld tippen
+      e.preventDefault();
+      palette.open();
+    }
   });
 
   // Seitenleiste: Leertaste/Enter auf Knöpfen nicht als Kartenkürzel deuten

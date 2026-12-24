@@ -60,7 +60,14 @@ export class Palette {
       { class: 'pal-backdrop', hidden: true, 'data-dialog': 'palette', onmousedown: (e) => e.target === this.root && this.close() },
       h(
         'div',
-        { class: 'pal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Befehlspalette' },
+        {
+          class: 'pal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': 'Befehlspalette',
+          // Klicks daneben lassen Fokus im Suchfeld
+          onmousedown: (e) => e.target !== this.input && e.preventDefault(),
+        },
         h('div', { class: 'pal-head' }, icon('search', 16), this.input, h('kbd', {}, 'Esc')),
         this.list,
         h('div', { class: 'pal-foot' }, h('span', {}, h('kbd', {}, '↑'), h('kbd', {}, '↓'), ' wählen'), h('span', {}, h('kbd', {}, 'Enter'), ' ausführen'), h('span', { class: 'grow' }), h('span', { class: 'muted' }, 'Ortssuche: © OpenStreetMap')),
@@ -108,14 +115,21 @@ export class Palette {
   close() {
     if (!this.isOpen) return;
     this.root.hidden = true;
-    if (this.returnFocus instanceof HTMLElement && document.contains(this.returnFocus)) this.returnFocus.focus();
-    else (document.activeElement as HTMLElement | null)?.blur();
+    const back = this.returnFocus;
+    this.returnFocus = null;
+    if (back instanceof HTMLElement && back !== document.body && document.contains(back)) back.focus();
+    // verstecktes Suchfeld darf Fokus nicht behalten
+    if (document.activeElement === this.input) this.input.blur();
   }
 
   private matches(q: string): Command[] {
     const words = norm(q).split(/\s+/).filter(Boolean);
     const avail = [...this.commands, ...this.providers.flatMap((f) => f())].filter((c) => !c.when || c.when());
-    if (!words.length) return avail;
+    if (!words.length) {
+      // ohne Suche nach Gruppen geordnet
+      const order = [...new Set(avail.map((c) => c.group))];
+      return avail.map((c, i) => ({ c, i, g: order.indexOf(c.group) })).sort((a, b) => a.g - b.g || a.i - b.i).map((x) => x.c);
+    }
     const scored = avail
       .map((c) => {
         const hay = norm(`${c.label} ${c.group} ${c.keywords ?? ''}`);
