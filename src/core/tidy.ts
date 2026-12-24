@@ -63,6 +63,16 @@ function nearestOn(pts: Vec[], q: Vec) {
   return { ...best, at: acc ? best.s / acc : 0 };
 }
 
+/** OSM-Wege eines entfallenden Straßenzugs weitergeben (erneuter Import erkennt sie) */
+function giveWays(net: Net, from: Corridor, toId: string | undefined) {
+  const to = toId ? net.corridors[toId] : undefined;
+  if (!from.osm?.length || !to || to === from) return;
+  const ways = [...new Set([...(to.osm ?? []), ...from.osm])];
+  if (ways.length === to.osm?.length) return;
+  touchCorridor(net, to.id);
+  to.osm = ways;
+}
+
 /** freies Ende um d Meter zurücknehmen (Ereignisse bleiben an ihrer Stelle im Gelände) */
 function pullBack(net: Net, cid: string, end: End, d: number): boolean {
   const c = net.corridors[cid];
@@ -149,6 +159,7 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
     // kurzer Stummel an einer Kreuzung (Ende liegt neben den Straßen dort): entfällt
     if (corridorLength(net, c) < STUB) {
       const other = c[end === 'a' ? 'b' : 'a'];
+      giveWays(net, c, armsAt(net, other).find((x) => x.c.id !== c.id)?.c.id ?? hit.o.id);
       removeCorridor(net, c.id);
       mine.delete(c.id);
       touched.delete(c.id);
@@ -175,6 +186,7 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
       const half = hit.o.cross.reduce((m, e) => Math.max(m, e.profile.reduce((w, x) => w + x.width, 0) / 2), 0);
       if (hit.d < half && corridorLength(net, c) < OVERLAP_MAX) {
         const other = c[end === 'a' ? 'b' : 'a'];
+        giveWays(net, c, hit.o.id);
         removeCorridor(net, c.id);
         mine.delete(c.id);
         touched.delete(c.id);
@@ -199,6 +211,7 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
     const { c, keep, drop } = pair;
     const [p, q] = [net.nodes[keep].pos, net.nodes[drop].pos];
     for (const x of [...armsAt(net, keep), ...armsAt(net, drop)]) touched.add(x.c.id);
+    giveWays(net, c, armsAt(net, keep).find((x) => x.c.id !== c.id)?.c.id);
     touchCorridor(net, c.id);
     c.shape = [];
     moveNode(net, keep, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);

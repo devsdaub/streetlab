@@ -240,20 +240,30 @@ function splitAtNodes(roads: Road[], nodeAt: Map<string, string>): Road[] {
 }
 
 /** Vor dem Übernehmen: Dubletten weg, an gemeinsamen Punkten teilen */
-export function prepareTile(net: Net, res: OsmImport, beforeChange?: () => void): { roads: Road[]; changed: Set<string>; touched: Set<string>; seams: string[] } {
+/** Nacharbeit verschiebt oder entfernt Stücke höchstens so weit neben dem Bestand (m) */
+const TIDY_REACH = 25;
+
+/** `own`: Straßenzüge dieses Imports (nur dort gilt die genaue Kachel-Logik) */
+export function prepareTile(net: Net, res: OsmImport, own?: Set<string>): { roads: Road[]; changed: Set<string>; touched: Set<string>; seams: string[] } {
   const changed = new Set<string>(), touched = new Set<string>();
   if (!res.roads.length || !Object.keys(net.corridors).length) return { roads: res.roads, changed, touched, seams: [] };
   const idx = corridorIndex(net, res.roads[0].points[0]);
   const nodeAt = new Map(Object.values(net.nodes).map((n) => [keyOf(n.pos), n.id]));
   const onSame = (p: LngLat, name: string) => idx.near(p, 1.0).some((id) => net.corridors[id].name === name);
+  /** früher übernommen und nachgearbeitet: OSM-Wege liegen an einem Straßenzug in der Nähe */
+  const byWay = (p: LngLat, ways: number[]) => idx.near(p, TIDY_REACH).some((id) => !own?.has(id) && net.corridors[id].osm?.some((w) => ways.includes(w)));
+  const degree = new Map<string, number>();
+  for (const c of Object.values(net.corridors)) for (const k of [c.a, c.b]) degree.set(k, (degree.get(k) ?? 0) + 1);
+  /** setzt an einer offenen Naht fort (Kachelgrenze zu früher geladenen Teilen) */
+  const seamKeys = new Set(res.seams ?? []);
+  const continues = (r: Road) => [r.points[0], r.points[r.points.length - 1]].some((p) => seamKeys.has(keyOf(p)) && degree.get(nodeAt.get(keyOf(p)) ?? '') === 1);
   const covered = (r: Road) => {
     const probes: LngLat[] = [...r.points];
     for (let i = 1; i < r.points.length; i++) probes.push([(r.points[i - 1][0] + r.points[i][0]) / 2, (r.points[i - 1][1] + r.points[i][1]) / 2]);
-    return probes.every((p) => onSame(p, r.name));
+    const ways = continues(r) ? [] : (r.osm?.ways ?? []);
+    return probes.every((p) => onSame(p, r.name) || (ways.length > 0 && byWay(p, ways)));
   };
   // halb vorhanden (früherer Import mit anderem Rand): am freien Ende des vorhandenen kürzen
-  const degree = new Map<string, number>();
-  for (const c of Object.values(net.corridors)) for (const k of [c.a, c.b]) degree.set(k, (degree.get(k) ?? 0) + 1);
   const docked: string[] = [];
   const trim = (r: Road): Road | null => {
     const q = r.points.map(idx.proj.fwd);
@@ -305,7 +315,6 @@ export function prepareTile(net: Net, res: OsmImport, beforeChange?: () => void)
     .map(trim)
     .filter((r): r is Road => !!r);
   const split = (cid: string, k: string) => {
-    beforeChange?.();
     const { node, parts } = splitAtShape(net, cid, k);
     nodeAt.set(k, node);
     for (const id of parts) {
@@ -333,7 +342,6 @@ export function prepareTile(net: Net, res: OsmImport, beforeChange?: () => void)
       if (!seams.has(k) || nodeAt.has(k)) continue;
       const hit = idx.near(end, 0.05).find((id) => net.corridors[id]);
       if (!hit) continue;
-      beforeChange?.();
       const node = splitCorridor(net, hit, fractionNear(net, hit, end));
       net.nodes[node].pos = [end[0], end[1]];
       nodeAt.set(k, node);
@@ -365,6 +373,7 @@ export function finishTile(net: Net, res: OsmImport, session: ImportSession, tou
     // übriger Straßenzug trägt beide Wege
     const keep = net.corridors[pair.find((c) => net.corridors[c.id])!.id];
     if (ways.length) keep.osm = ways;
+    if (pair.some((c) => session.ids.has(c.id))) session.ids.add(keep.id);
     // Naht liegt auf der Geraden: entfällt
     const pts = corridorPoints(net, keep);
     const i = pts.findIndex((q) => q[0] === pos[0] && q[1] === pos[1]);
@@ -423,6 +432,7 @@ function applyRoles(net: Net, nodeId: string, session: ImportSession) {
       if (best) roles[armKey(c.id, end)] = best.role;
     }
   }
+  if (JSON.stringify(st.roles ?? {}) === JSON.stringify(roles)) return;
   touchNode(net, nodeId);
   st.roles = roles;
 }
@@ -446,7 +456,7 @@ export function restoreWays(net: Net, roads: Road[], ids: string[]) {
 
 /** Kachel ganz übernehmen; liefert neue Straßenzüge und Zahl der geänderten */
 export function mergeTile(net: Net, res: OsmImport, session: ImportSession): { ids: string[]; changed: number } {
-  const { roads, changed, touched, seams } = prepareTile(net, res);
+  const { roads, changed, touched, seams } = prepareTile(net, res, session.ids);
   const ids = roads.length ? absorbRoads(net, { roads: withoutWays(roads), junctions: res.junctions as Record<string, JunctionSettings> }) : [];
   restoreWays(net, roads, ids);
   const healed = finishTile(net, res, session, touched, seams);

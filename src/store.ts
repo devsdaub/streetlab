@@ -396,11 +396,12 @@ export class Store {
     const { change, fields } = finish();
     if (!change || (!change.corridors.size && !change.nodes.size && !fields?.size)) return result;
     if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge);
+    this.refresh(change.corridors.keys(), change.nodes.keys());
+    // erst nach dem Nachführen der Indizes prüfen (neue Straßenzüge sonst unsichtbar)
     if (DEV) {
       const errs = checkChange(net, change);
       if (errs.length) console.error('Netz-Invarianten verletzt:', errs);
     }
-    this.refresh(change.corridors.keys(), change.nodes.keys());
     this.scheduleSave();
     this.emit(opts.reason ?? 'structure', opts.source);
     return result;

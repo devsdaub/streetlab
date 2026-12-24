@@ -35,7 +35,7 @@ await page.locator('.arm', { hasText: 'wohn aus Norden' }).locator('select[data-
 await page.screenshot({ path: `${out}/je-3.png` });
 
 // 3. Kreisverkehr → Mini-Kreisel, Verkehr an
-await page.evaluate(([c]) => window.__streetlab.map.jumpTo({ center: c, zoom: 18.6 }), [ll(160, 0)]);
+await page.evaluate(([c]) => { window.__streetlab.map.jumpTo({ center: c, zoom: 18.6 }); }, [ll(160, 0)]);
 await page.waitForTimeout(600);
 q = await px(ll(172, 0)); await page.mouse.click(q.x, q.y); await page.waitForTimeout(300);
 await page.locator('#panel [data-action=kind] button[data-value=mini]').click(); await page.waitForTimeout(400);

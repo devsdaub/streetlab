@@ -165,7 +165,7 @@ check((await roads()) === 0, 'leer für den nächsten Versuch');
 await page.evaluate(() => indexedDB.deleteDatabase('streetlab-osm'));
 delay = 900;
 queries = 0;
-await page.evaluate((c) => window.__streetlab.map.jumpTo({ center: c, zoom: 16 }), center);
+await page.evaluate((c) => { window.__streetlab.map.jumpTo({ center: c, zoom: 16 }); }, center);
 await page.waitForTimeout(300);
 await page.keyboard.press('b');
 await lasso(300);
@@ -193,7 +193,7 @@ await page.keyboard.press('Control+z');
 await page.waitForTimeout(500);
 check((await roads()) === 0, 'zwei Strg+Z: Fortsetzung und abgebrochener Teil zurück');
 
-await page.evaluate((c) => window.__streetlab.map.jumpTo({ center: c, zoom: 17 }), center);
+await page.evaluate((c) => { window.__streetlab.map.jumpTo({ center: c, zoom: 17 }); }, center);
 await page.waitForTimeout(300);
 
 // Server überlastet: 429 mit Retry-After, danach geht es weiter

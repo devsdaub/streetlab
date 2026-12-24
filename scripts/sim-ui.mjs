@@ -127,7 +127,8 @@ check((await settings()).areas?.length === 1, 'Gebiet angelegt');
 check((await page.evaluate(() => window.__streetlab.map.querySourceFeatures('sim-areas').length)) >= 1, 'Gebiet auf der Karte');
 
 // ---- Signalprogramm im Kreuzungseditor ----
-const nodeKey = Object.keys(project.junctions)[1];
+// Koordinaten-Schlüssel der Szene → Knoten-ID im Netz
+const nodeKey = await page.evaluate((k) => Object.values(window.__streetlab.store.project.net.nodes).find((n) => `${n.pos[0].toFixed(8)},${n.pos[1].toFixed(8)}` === k)?.id, Object.keys(project.junctions)[1]);
 await page.evaluate((k) => window.__streetlab.editor.selectNode(k), nodeKey);
 await page.waitForTimeout(400);
 const sig = page.locator('[data-signal]');

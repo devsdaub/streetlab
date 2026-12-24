@@ -65,7 +65,7 @@ for (const road of p0.roads) for (const [mx, my] of MOVES) {
   const a = road.points[i], b = road.points[i + 1];
   // bei 30 % greifen — in der Mitte sitzt der Griff „Punkt einfügen“
   const mid = [a[0] + (b[0] - a[0]) * 0.3, a[1] + (b[1] - a[1]) * 0.3];
-  await page.evaluate((c) => window.__streetlab.map.jumpTo({ center: c, zoom: 19 }), mid);
+  await page.evaluate((c) => { window.__streetlab.map.jumpTo({ center: c, zoom: 19 }); }, mid);
   await page.waitForTimeout(800);
   const q = await px(page, mid);
   await page.mouse.click(q.x, q.y); await page.waitForTimeout(300);
@@ -85,7 +85,7 @@ for (const [k, n] of keys) for (const [mx, my] of MOVES) {
   const pt = k.split(',').map(Number);
   const page = await open();
   const before = await state(page);
-  await page.evaluate((c) => window.__streetlab.map.jumpTo({ center: c, zoom: 19 }), pt);
+  await page.evaluate((c) => { window.__streetlab.map.jumpTo({ center: c, zoom: 19 }); }, pt);
   await page.waitForTimeout(800);
   // Knoten zuerst anklicken (Griffe erscheinen), dann ziehen
   const q = await px(page, pt);

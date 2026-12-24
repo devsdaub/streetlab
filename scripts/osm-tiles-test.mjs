@@ -190,6 +190,18 @@ for (const [file, [w, s, e, n]] of onlyBench ? [] : areas) {
     check(!dc.onlyA.length && !dc.onlyB.length && !checkNet(ft).length, `Nacharbeit: Kacheln gleich am Stück (${b.corridors.length} Straßenzüge${dc.onlyA.length + dc.onlyB.length ? `, ${dc.onlyA.length} fehlen, ${dc.onlyB.length} anders` : ''})`);
     const [vt, vw] = [violations(ft), violations(wt)];
     check(vt.length <= vw.length, `Nacharbeit: Regelverstöße Kacheln ${vt.length}, am Stück ${vw.length}`);
+    // derselbe Bereich noch einmal (wie in der App: neuer Import, danach Nacharbeit): nichts ändert sich
+    const asm = new TileAssembler(ring, grid, tiles), session = newSession();
+    let fresh = 0, changed = 0;
+    for (const t of tiles) {
+      const r = mergeTile(ft, asm.add(t, tileData.get(t.join(','))), session);
+      fresh += r.ids.length, changed += r.changed;
+    }
+    const last = mergeTile(ft, asm.finish(), session);
+    fresh += last.ids.length, changed += last.changed;
+    const tidied = tidyTiles(ft, session).length;
+    const d3 = diff(b.corridors, canon(ft).corridors);
+    check(!fresh && !changed && !tidied && !d3.onlyA.length && !d3.onlyB.length, `nach der Nacharbeit: zweiter Import ändert nichts (${fresh} neu, ${changed} geändert, ${tidied} nachgearbeitet)`);
   }
 
   // abgebrochen nach der Hälfte (ohne Schlussdurchgang), später derselbe Bereich noch einmal ganz

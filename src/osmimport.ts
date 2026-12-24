@@ -223,7 +223,7 @@ export class OsmImporter {
     });
   }
 
-  private async run() {
+  private async run(resume?: ImportSession) {
     if (!this.ring || this.job) return;
     const ring = (this.lastRing = this.ring);
     const grid = gridAt(centerOf(ring)[1]);
@@ -235,7 +235,7 @@ export class OsmImporter {
       grid,
       tiles,
       state: new Map(tiles.map((t) => [tk(t), 'wait' as TileState])),
-      session: newSession(),
+      session: resume ?? newSession(),
       before: Object.keys(this.store.project.net.corridors).length,
       committed: false,
       received: 0,
@@ -357,8 +357,8 @@ export class OsmImporter {
     const job = this.job;
     if (!job) return this.editor.setMode('select');
     // schon Fertiges übernehmen, dann anhalten
+    // ohne Nacharbeit: Übernommenes bleibt genau so (Fortsetzen arbeitet nach)
     this.flush(job);
-    this.tidy(job);
     this.stop();
     this.editor.setMode('select');
     if (job.committed) this.summary(job, true);
@@ -392,7 +392,8 @@ export class OsmImporter {
       this.editor.setMode('import');
       this.ring = this.lastRing;
       this.draw(this.ring!, true);
-      void this.run();
+      // Fortsetzen: gleicher Import, Nacharbeit am Ende über alles
+      void this.run(job.session);
     };
     this.dock.show(
       h(
