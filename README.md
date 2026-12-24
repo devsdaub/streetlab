@@ -87,6 +87,7 @@ node scripts/osm-import.mjs <ordner>           # Bestand übernehmen (Lasso, Kac
 node scripts/sim.mjs <ordner>                  # Simulation: Start, Zeitraffer, Umbau während der Fahrt
 node scripts/sim-ui.mjs <ordner>               # Simulation: Uhr, Nachfrage, Zählwerte, Zufahrten, Signalprogramm, Grüne Welle
 node scripts/sim-load.mjs <ordner>             # Simulation: 5.000 Fahrzeuge im Browser
+PORT=5332 node scripts/perf.mjs                # Leistung großer Netze (2k–30k Straßenzüge), siehe docs/PERFORMANCE.md
 node scripts/measure.mjs <ordner>              # Messen: Strecke, Fläche, Fang, Tasten, kein Eingriff ins Projekt
 node scripts/labels.mjs <ordner>               # Straßennamen: Zusammenfassen, eigene Schrift, Schalter, Nachführen
 node scripts/daylight.mjs <ordner>             # Tageszeit: Abdunklung, Laternen, Simulationsuhr, Scheinwerfer

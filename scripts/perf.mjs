@@ -438,3 +438,5 @@ if (results.sim) {
   console.log('|---|---|---|---|---|');
   for (const r of results.sim.runs) console.log(`| ${r.vehicles} | ${r.frameP50} / ${r.frameP95} | ${r.stepsPerSec} | ${r.frameP95Max} | ${r.long} |`);
 }
+// offene Dienste (esbuild) halten den Prozess sonst am Leben
+process.exit(0);
