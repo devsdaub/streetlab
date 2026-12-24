@@ -110,6 +110,10 @@ export interface Vehicle {
   lat: number;
   /** Spur, von der gewechselt wurde, solange das Fahrzeug noch hineinragt */
   lcFrom: Track | null;
+  /** Lage beim letzten Spurwechsel */
+  lcS: number;
+  /** vorige Strecke, Heck ragt evtl. hinein */
+  prev: Track | null;
   /** nächste Prüfung auf Spurwechsel / Neuplanung */
   lcAt: number;
   replanAt: number;
@@ -336,7 +340,8 @@ export class Simulation {
   private rnd: () => number;
   private stepNo = 0;
   /** Fahrzeuge auf der Kreisfahrbahn je Knoten, mit Winkel (je Schritt neu) */
-  private onRing = new Map<string, { v: Vehicle; a: number }[]>();
+  private onRing = new Map<string, { v: Vehicle; a: number; len: number }[]>();
+  private ringNodes: Map<string, NodeDef> | null = null;
   private connsByNode = new Map<string, Track[]>();
   /** Vorrang nach langer Wartezeit: Einfädelpunkt (m:Spur) bzw. Knoten (n:Knoten) */
   private holds = new Map<string, { by: string; until: number; since: number }>();
@@ -735,10 +740,9 @@ export class Simulation {
       v.v = Math.max(0, v.v + acc[i] * dt);
       v.s += v.v * dt;
       if (v.v < 0.3) v.stopped = true;
-      if (v.lat) {
-        v.lat = Math.sign(v.lat) * Math.max(0, Math.abs(v.lat) - dt * Math.max(0.9, v.v * 0.25));
-        if (v.lcFrom && Math.abs(v.lat) < 0.4) this.dropGhost(v);
-      }
+      if (v.lat) v.lat = Math.sign(v.lat) * Math.max(0, Math.abs(v.lat) - dt * Math.max(0.9, v.v * 0.25));
+      // alte Spur frei, wenn Heck drüben
+      if (v.lcFrom && Math.abs(v.lat) < 0.4 && v.s - v.lcS >= v.len && this.rearLeft(v, v.lcFrom)) this.dropGhost(v);
     }
     if (this.cfg.laneChange) for (let i = 0; i < n; i++) {
       const v = this.vehicles[i];
@@ -861,7 +865,7 @@ export class Simulation {
       id: this.nextId++, kind, len: p.len, track: lane, s, v: v0 * vFrac, exit: null, v0, a: p.a, T: p.T, s0: p.s0, born: this.time,
       stopped: false, waitFrom: null, trail: [], cleared: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
       lcAt: this.time + 2 + this.rnd() * 2, replanAt: this.time + 30, vf, edgeT: this.time, free: 0, acc: 0, color: Math.floor(this.rnd() * 9),
-      tl: 0, rt: null, rs: 0, pt: null, ps: 0, cx: 0, cy: 0, hx: 1, hy: 0, lcFrom: null,
+      tl: 0, rt: null, rs: 0, pt: null, ps: 0, cx: 0, cy: 0, hx: 1, hy: 0, lcFrom: null, lcS: 0, prev: null,
     };
   }
 
@@ -960,6 +964,8 @@ export class Simulation {
     let room = first ? first.s - first.len : t.length;
     const tail = this.tailBack(t);
     if (tail) room = Math.min(room, tail.pos);
+    const ghost = this.ghostTail(t);
+    if (ghost) room = Math.min(room, ghost.pos);
     return room;
   }
 
@@ -1089,12 +1095,10 @@ export class Simulation {
       for (const cf of t.conflicts) {
         const before = cf.mine - 2.5 - v.s;
         if (before < 0 || before > 30) continue;
-        for (const u of cf.other.vehicles)
-          if (u.s >= cf.theirs - 2.5 && u.s - u.len <= cf.theirs + 2.5) {
-            const g = Math.max(0.1, before);
-            if (g < gap) [gap, dv] = [g, v.v];
-            break;
-          }
+        if (this.anyOnConn(cf.other, (u, s) => s >= cf.theirs - 2.5 && s - u.len <= cf.theirs + 2.5)) {
+          const g = Math.max(0.1, before);
+          if (g < gap) [gap, dv] = [g, v.v];
+        }
       }
     // Ziel mitten auf der Kante (Gebiet): dort anhalten
     if (v.destS >= 0 && v.route && v.ri === v.route.length - 1 && t.lane) {
@@ -1168,6 +1172,9 @@ export class Simulation {
             const x = o.conn.vehicles[0];
             if (x && x.s < 12 && Math.abs(o.at - v.exit.at) < 2 && (!lead || x.s < lead.s)) lead = x;
           }
+        // Heck eines Spurwechslers auf nächster Spur
+        const ghost = next?.lane ? this.ghostTail(next) : null;
+        if (ghost && ghost.pos >= entry - 1) follow(rest + ghost.pos - entry, ghost.v);
         if (lead) follow(rest + (lead.s - entry) - lead.len, lead);
         else {
           // weiter vorausschauen: kurze Übergänge und Fahrwege bis zur nächsten Spur
@@ -1182,6 +1189,8 @@ export class Simulation {
               // Spur leer: Heck eines Fahrzeugs, das schon in den nächsten Knoten eingefahren ist
               const tail = this.tailBack(cur);
               if (tail) follow(dist + tail.pos - from, tail.v);
+              const ghost = this.ghostTail(cur);
+              if (ghost && ghost.pos >= from - 1) follow(dist + ghost.pos - from, ghost.v);
               break;
             }
             dist += cur.length - from;
@@ -1217,16 +1226,16 @@ export class Simulation {
     if (ring) {
       const list = this.onRing.get(t.conn!.node.id) ?? [];
       const me = list.find((x) => x.v === v);
-      if (me) {
-        let best = Infinity, lv: Vehicle | null = null;
+      if (me && me.len) {
+        let best = Infinity, lv: { v: Vehicle; len: number } | null = null;
         for (const o of list) {
           if (o.v === v) continue;
           const d = ccw(me.a, o.a) * ring;
-          if (d > 0.1 && d < best) [best, lv] = [d, o.v];
+          if (d > 0.1 && d - o.len < best) [best, lv] = [d - o.len, o];
         }
-        if (lv && best - lv.len < gap) {
-          gap = best - lv.len;
-          dv = v.v - lv.v;
+        if (lv && best < gap) {
+          gap = best;
+          dv = v.v - lv.v.v;
         }
       }
     }
@@ -1307,6 +1316,23 @@ export class Simulation {
     return outs[0];
   }
 
+  /** hinterstes Heck weggewechselter Fahrzeuge */
+  private ghostTail(t: Track): { pos: number; v: Vehicle } | null {
+    let best: { pos: number; v: Vehicle } | null = null;
+    for (const g of t.ghosts ?? []) {
+      const pos = mapS(g.track, t, g.s) - g.len;
+      if (!best || pos < best.pos) best = { pos, v: g };
+    }
+    return best;
+  }
+
+  /** Heck weit genug von alter Spur */
+  private rearLeft(v: Vehicle, old: Track): boolean {
+    const r = this.pointBehind(v, v.len - 0.3);
+    const p = pose(old, project(old, r)).p;
+    return Math.hypot(r[0] - p[0], r[1] - p[1]) >= 2;
+  }
+
   private dropGhost(v: Vehicle) {
     const g = v.lcFrom?.ghosts;
     if (g) g.splice(g.indexOf(v) >>> 0, 1);
@@ -1316,6 +1342,7 @@ export class Simulation {
   private changeLane(v: Vehicle, T: Track, s2: number, side: 'left' | 'right') {
     if (v.lcFrom) this.dropGhost(v);
     v.lcFrom = v.track;
+    v.lcS = s2;
     (v.track.ghosts ??= []).push(v);
     const from = v.track.vehicles;
     from.splice(v.i, 1);
@@ -1409,6 +1436,8 @@ export class Simulation {
     const entry = conn.conn!.entryS;
     let need = v.len + 3;
     for (const f of target.feeders ?? []) for (const x of f.vehicles) need += x.len + 2;
+    const ghost = this.ghostTail(target);
+    if (ghost && ghost.pos >= entry - 1 && ghost.pos - entry < Math.min(need, target.length - entry - 1)) return false;
     const last = firstFrom(target, entry - 1);
     if (!last) {
       // Heck eines Fahrzeugs, das die Spur gerade in den nächsten Knoten verlässt
@@ -1417,6 +1446,8 @@ export class Simulation {
       // freie Strecke, auch über Übergänge (nur zwei Straßen) hinweg
       let free = target.length - entry, cur = target;
       for (let hop = 0; free < need && hop < 3; hop++) {
+        // Spur ohne Weiterfahrt: Fahrzeuge verlassen Netz
+        if (cur.lane && !cur.lane.outs.length) return true;
         const o = cur.lane?.outs[0];
         if (!o || o.conn.conn!.node.kind !== 'pass') break;
         const c = o.conn.conn!;
@@ -1437,22 +1468,43 @@ export class Simulation {
   /** Fahrzeuge auf der Kreisfahrbahn mit ihrem Winkel erfassen */
   private updateRing() {
     this.onRing.clear();
+    if (!this.ringNodes) {
+      this.ringNodes = new Map();
+      for (const t of this.tracks) if (t.conn?.node.ring) this.ringNodes.set(t.conn.node.id, t.conn.node);
+    }
+    if (!this.ringNodes.size) return;
     for (const v of this.vehicles) {
-      const n = v.track.conn?.node;
+      const t = v.track;
+      // Ring des Fahrwegs oder gerade verlassen
+      const pc = v.prev?.conn;
+      const n = t.conn?.node.ring ? t.conn.node : t.lane && pc?.node.ring && pc.to === t && v.s - pc.entryS < v.len + 1 ? pc.node : undefined;
       if (!n?.ring) continue;
-      const p = pose(v.track, v.s).p;
-      if (Math.abs(Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1]) - n.ring) > 1.5) continue;
+      const on = (p: Vec) => Math.abs(Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1]) - n.ring!) <= 1.5;
+      const p = pose(t, v.s).p;
+      let a: number, len: number;
+      if (t.conn && on(p)) (a = Math.atan2(p[1] - n.pos[1], p[0] - n.pos[0])), (len = v.len);
+      else {
+        const r = this.pointBehind(v, v.len - 0.3);
+        if (!on(r)) continue;
+        // Front draußen: nur Heck zählt
+        a = Math.atan2(r[1] - n.pos[1], r[0] - n.pos[0]);
+        len = 0;
+      }
       let list = this.onRing.get(n.id);
       if (!list) this.onRing.set(n.id, (list = []));
-      list.push({ v, a: Math.atan2(p[1] - n.pos[1], p[0] - n.pos[0]) });
+      list.push({ v, a, len });
     }
   }
 
   /** Kreisverkehr: einfahren, wenn auf dem Ring von links niemand naht und die Einfahrt frei ist */
-  private ringFree(v: Vehicle, conn: Track): boolean {
+  private ringFree(v: Vehicle, conn: Track, rest = 0): boolean {
     const c = conn.conn!;
     const R = c.node.ring!;
     if (c.ringIn === undefined) return true;
+    // Zeit, bis ich ganz im Ring bin
+    const stub = conn.pts.length > 1 ? Math.hypot(conn.pts[1][0] - conn.pts[0][0], conn.pts[1][1] - conn.pts[0][1]) : 0;
+    const d = Math.max(0, rest) + stub + v.len;
+    const tMe = (Math.sqrt(v.v * v.v + 2 * v.a * d) - v.v) / v.a;
     // Fahrzeuge anderer Zufahrten, die gerade einfahren, aber noch nicht auf dem Ring sind
     // (nur Zufahrten kurz vor meiner, deren Fahrzeuge gleich vor mir auf dem Ring sind)
     for (const t of this.nodeConns(c.node.id)) {
@@ -1464,9 +1516,14 @@ export class Simulation {
       if (o.v === v) continue;
       const before = ccw(o.a, c.ringIn) * R; // Strecke, bis es die Einfahrt erreicht
       const after = ccw(c.ringIn, o.a) * R; // schon an der Einfahrt vorbei
+      // fährt aus: nur das Heck zählt
+      if (!o.len) {
+        if (before < 2 || after < 2) return false;
+        continue;
+      }
       // nach langer Wartezeit genügt eine kürzere Lücke (ungeduldige Fahrer)
       const impatient = v.waitFrom !== null && this.time - v.waitFrom > 30;
-      if (before < (impatient ? 7 : Math.max(10, o.v.v * 2.5 + 5)) || after < o.v.len + 2) return false;
+      if (before < (impatient ? 7 : Math.max(10, o.v.v * tMe + 5)) || after < o.len + 2) return false;
     }
     return true;
   }
@@ -1485,7 +1542,9 @@ export class Simulation {
     const c = conn.conn!;
     const node = c.node;
     // Kreisverkehr: nur einfahren, wenn hinter der Ausfahrt Platz ist (sonst staut der Ring)
-    if (node.ring && node.kind === 'junction') return !spaceOnly && !this.roomAfter(v, conn) ? 'room' : this.ringFree(v, conn) ? null : 'ring';
+    if (node.ring && node.kind === 'junction') return !spaceOnly && !this.roomAfter(v, conn) ? 'room' : this.ringFree(v, conn, rest) ? null : 'ring';
+    // Rot zuerst, sonst blockiert Vorrang andere
+    if (!spaceOnly && node.kind === 'junction' && this.signalOf(conn)?.state === 'red') return 'red';
     if (!this.mergeFree(v, conn)) return 'merge';
     // Kreuzung nicht blockieren: nur einfahren, wenn hinter dem Knoten Platz ist
     if (node.kind === 'junction' && !this.roomAfter(v, conn)) return 'room';
@@ -1549,20 +1608,24 @@ export class Simulation {
             (X.siblings ??= []).push({ other: Y, split });
             (Y.siblings ??= []).push({ other: X, split });
           }
+          // jede Kreuzungsstelle, auch eine zweite
+          let inZone = false;
           for (const a of sx) {
+            hit = null;
+            let near = Infinity;
             for (const b of sy) {
               const d = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
               if (sameStart && !apart && d > 2.6) apart = true;
-              if (apart && d < 2.2) {
-                hit = [a.s, b.s];
-                break;
-              }
+              if (apart) near = Math.min(near, d);
+              if (apart && d < 2.2 && !hit) hit = [a.s, b.s];
             }
-            if (hit) break;
+            if (hit && !inZone) {
+              (X.conflicts ??= []).push({ other: Y, mine: hit[0], theirs: hit[1] });
+              (Y.conflicts ??= []).push({ other: X, mine: hit[1], theirs: hit[0] });
+            }
+            if (hit) inZone = true;
+            else if (near > 4) inZone = false;
           }
-          if (!hit) continue;
-          (X.conflicts ??= []).push({ other: Y, mine: hit[0], theirs: hit[1] });
-          (Y.conflicts ??= []).push({ other: X, mine: hit[1], theirs: hit[0] });
         }
     }
   }
@@ -1579,12 +1642,28 @@ export class Simulation {
   private conflictBusy(conn: Track, me?: Vehicle): boolean {
     const still = this.time - (this.nodeMoved.get(conn.conn!.node.id) ?? 0) > 8;
     for (const cf of conn.conflicts ?? [])
-      for (const u of cf.other.vehicles) {
-        if (u.s - u.len >= cf.theirs + 1) continue;
-        // steht weit vor dem Konfliktpunkt im Stau: wartet, kommt nicht in meinen Weg
-        if (still && me && u.v < 0.1 && cf.theirs - u.s > 3 && this.pathClear(conn, cf.mine)) continue;
+      if (
+        this.anyOnConn(cf.other, (u, s) => {
+          if (s - u.len >= cf.theirs + 1) return false;
+          // steht weit vor dem Konfliktpunkt im Stau: wartet, kommt nicht in meinen Weg
+          return !(still && me && u.v < 0.1 && cf.theirs - s > 3 && this.pathClear(conn, cf.mine));
+        })
+      )
         return true;
-      }
+    return false;
+  }
+
+  /** Fahrzeug auf dem Fahrweg (auch hineinragendes Heck) erfüllt f */
+  private anyOnConn(t: Track, f: (u: Vehicle, s: number) => boolean): boolean {
+    for (const u of t.vehicles) if (f(u, u.s)) return true;
+    const c = t.conn;
+    if (!c) return false;
+    for (const u of c.to.vehicles) {
+      const into = u.s - c.entryS;
+      if (into > 25) break;
+      // nur langsame, schnelle sind gleich draußen
+      if (u.prev === t && into < u.len && u.v < 3 && f(u, t.length + into)) return true;
+    }
     return false;
   }
 
@@ -1666,9 +1745,11 @@ export class Simulation {
   }
 
   private move(v: Vehicle, to: Track, s: number) {
+    if (v.lcFrom) this.dropGhost(v);
     const from = v.track.vehicles;
     from.splice(v.i, 1);
     for (let i = v.i; i < from.length; i++) from[i].i = i;
+    v.prev = v.track;
     v.track = to;
     v.s = s;
     v.waitFrom = null;
