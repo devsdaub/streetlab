@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { Editor } from './editor';
-import { EMPTY, createMap, levelSource, setBasemap, setData, setTunnelsVisible, tunnelPref, updateSource, watchBasemapErrors, type Basemap } from './map';
+import { EMPTY, createMap, levelSource, setBasemap, setData, setDetailZoom, setTunnelsVisible, tunnelPref, updateSource, watchBasemapErrors, type Basemap } from './map';
 import { MapEditor } from './mapedit';
 import { OsmImporter } from './osmimport';
 import { SectionBrush } from './brush';
@@ -14,8 +14,9 @@ import { entryEditor } from './simpanel';
 import { mountShell } from './shell';
 import { mountViewOptions } from './viewopts';
 import { Toolbar } from './toolbar';
-import { FEATURE_KINDS, RoadRenderer, type Built, type FeatureKind } from './render';
+import { FEATURE_KINDS, RoadRenderer, type Box, type Built, type FeatureKind, type RenderView } from './render';
 import type { Feature } from 'geojson';
+import { STRIP_TYPES, type Road } from './model';
 import { Store } from './store';
 import { mountSaveBanner } from './projects';
 import * as netOps from './core/net';
@@ -25,6 +26,13 @@ const map = createMap(document.getElementById('map')!, store.project.view, (stor
 const roads = new RoadRenderer();
 const draft = new RoadRenderer();
 let built: Built = roads.build([], {}, true);
+/** ab so vielen Straßenzügen nur die Umgebung der Ansicht bauen */
+const STREAM_MIN = 1500;
+/** großes Netz: darunter nur die Übersicht */
+const LOD_ZOOM = 16;
+/** Rechenzeit je Bild für Offenes (ms), weniger während die Karte sich bewegt */
+const BUDGET = 10;
+const BUDGET_MOVING = 4;
 
 // Kachelfehler kommen teils schon vor 'load' — daher sofort mitzählen, Anzeige folgt mit dem Panel
 const basemapFailed = new Set<string>();
@@ -149,16 +157,96 @@ map.on('load', () => {
     for (const kind of FEATURE_KINDS) setData(map, `${kind}-active`, { type: 'FeatureCollection', features: out[kind] });
   };
 
-  const renderRoads = () => {
+  // ---- Ausschnitt: großes Netz nur um die Ansicht, weit draußen die Übersicht
+  let streaming = false;
+  let lastRect: Box | null = null;
+  let lastZoom = -1;
+  const expand = (b: Box, f: number): Box => {
+    const w = (b[2] - b[0]) * f, h = (b[3] - b[1]) * f;
+    return [b[0] - w, b[1] - h, b[2] + w, b[3] + h];
+  };
+  const inside = (a: Box, b: Box) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+  /** Ausschnitt nachführen (Ansicht plus Rand); neu erst, wenn die Ansicht den Rand anschneidet */
+  const updateView = () => {
+    const big = store.project.roads.length >= STREAM_MIN;
+    if (big !== streaming) {
+      streaming = big;
+      lastRect = null;
+      setDetailZoom(map, big ? LOD_ZOOM : 0, map.getCenter().lat);
+      updateOverview(true);
+    }
+    if (!streaming) return roads.setView(null);
+    const z = map.getZoom();
+    if (z < LOD_ZOOM) {
+      lastRect = null;
+      return roads.setView('none');
+    }
+    const b = map.getBounds();
+    const vis: Box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    if (lastRect && Math.abs(z - lastZoom) < 0.5 && inside(vis, expand(lastRect, -0.1))) return;
+    lastRect = expand(vis, 0.3);
+    lastZoom = z;
+    const c = map.getCenter();
+    const view: RenderView = { rect: lastRect, keep: expand(vis, 1.5), center: [c.lng, c.lat] };
+    roads.setView(view);
+  };
+
+  /** Übersicht: je Straße eine Linie in Gesamt- und Fahrbahnbreite */
+  const overviewIds = new Map<string, number>();
+  let overviewNext = 1;
+  const overviewFeature = (r: Road): Feature => {
+    let w = 0, d = 0;
+    for (const st of r.profile) {
+      w += st.width;
+      if (STRIP_TYPES[st.type]?.carriageway) d += st.width;
+    }
+    let id = overviewIds.get(r.id);
+    if (!id) overviewIds.set(r.id, (id = overviewNext++));
+    return { type: 'Feature', id, properties: { w, d, roadId: r.id }, geometry: { type: 'LineString', coordinates: r.points } };
+  };
+  const updateOverview = (all: boolean) => {
+    const remove: number[] = [];
+    const add: Feature[] = [];
+    const change = store.lastChange;
+    if (!streaming || all || !change) {
+      remove.push(...overviewIds.values());
+      overviewIds.clear();
+      if (streaming) for (const r of store.project.roads) if (r.points.length >= 2) add.push(overviewFeature(r));
+    } else
+      for (const id of change.corridors) {
+        const old = overviewIds.get(id);
+        if (old) remove.push(old);
+        const r = store.road(id);
+        if (r && r.points.length >= 2) add.push(overviewFeature(r));
+        else overviewIds.delete(id);
+      }
+    updateSource(map, 'overview', add, remove);
+  };
+
+  /** Netz seit dem letzten Bild geändert (Simulation, Hilfslinien nachführen) */
+  let netDirty = false;
+  /** seit dem letzten Bild geänderte Straßen und Knoten (null = alles neu vergleichen) */
+  let hintRoads: Set<string> | null = null;
+  let hintNodes = new Set<string>();
+  let overlayDue = false;
+  const renderRoads = (explicit = true) => {
+    if (explicit) overlayDue = true;
     if (pending) return;
     pending = true;
     requestAnimationFrame(() => {
       pending = false;
       const t0 = performance.now();
-      // nur Geändertes und seine direkten Nachbarn werden neu berechnet
-      built = roads.build(store.project.roads, store.project.junctions, true, opts());
+      updateView();
+      // nur Geändertes und seine direkten Nachbarn sofort, Offenes nach Abstand mit Budget (nicht beim Ziehen)
+      const hint = hintRoads && { roads: hintRoads, nodes: hintNodes, road: (id: string) => store.road(id) };
+      const budget = active ? 0 : map.isMoving() ? BUDGET_MOVING : BUDGET;
+      built = roads.build(store.project.roads, store.project.junctions, true, opts(), budget, hint ?? undefined);
+      hintRoads = new Set();
+      hintNodes = new Set();
       const changed = built.changed ?? new Set<string>();
       const t1 = performance.now();
+      const dirty = netDirty;
+      netDirty = false;
       if (active) {
         // beim Ziehen geänderte Einträge wandern in die Ebene „active“ (Brücken, Tunnel bleiben in ihrer)
         for (const k of changed) active.add(k);
@@ -167,13 +255,26 @@ map.on('load', () => {
       } else {
         sync(changed);
         // Netz geändert: laufende Simulation übernimmt den neuen Stand
-        if (simView.sim && changed.size) simView.rebuild();
+        if (simView.sim && dirty && changed.size) simView.rebuild();
       }
       if (import.meta.env.DEV) Object.assign((window as any).__streetlab, { lastBuildMs: performance.now() - t0, lastSyncMs: performance.now() - t1 });
-      editor.refreshOverlays();
-      mapEditor.refresh();
+      if (overlayDue) {
+        overlayDue = false;
+        editor.refreshOverlays();
+        mapEditor.refresh();
+      }
+      // Rest im nächsten Bild
+      if (!active && roads.backlog) renderRoads(false);
     });
   };
+  map.on('move', () => streaming && renderRoads(false));
+  if (import.meta.env.DEV)
+    (window as any).__streetlab.renderStats = (reset = false) => ({
+      ...roads.renderStats(reset),
+      streaming,
+      lod: streaming && map.getZoom() < LOD_ZOOM,
+      overview: overviewIds.size,
+    });
 
   editor.onDragStart = (ids) => {
     // gezogene Straßen samt der Kreuzungen an ihren Enden
@@ -202,6 +303,14 @@ map.on('load', () => {
   };
 
   store.on((reason, source) => {
+    netDirty = true;
+    const ch = store.lastChange;
+    if (!ch || !hintRoads) hintRoads = null;
+    else {
+      for (const id of ch.corridors) hintRoads.add(id);
+      for (const id of ch.nodes) hintNodes.add(id);
+    }
+    if (streaming) updateOverview(reason === 'load');
     if (source === 'project') {
       // anderes Projekt: Ansicht und Hintergrund übernehmen
       if (store.project.view) map.jumpTo(store.project.view);
@@ -222,7 +331,7 @@ map.on('load', () => {
         await frame();
         await frame();
         await store.flush();
-        if (!pending && store.saveState !== 'dirty' && store.saveState !== 'saving') break;
+        if (!pending && !roads.backlog && store.saveState !== 'dirty' && store.saveState !== 'saving') break;
         if (performance.now() > end) return false;
       }
       // laufende Simulation zeichnet ständig

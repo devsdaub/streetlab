@@ -2,7 +2,7 @@ import maplibregl, { type GeoJSONSource, type LayerSpecification, type LineLayer
 import type { Feature, FeatureCollection } from 'geojson';
 import { RENDER_CHUNKS } from './render';
 import { GLYPHS_URL, registerGlyphs } from './fontglyphs';
-import type { Project } from './model';
+import { STRIP_TYPES, type Project } from './model';
 
 export const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -69,6 +69,28 @@ const DESIGN_LAYERS = [...SOURCE_IDS.filter((c) => c !== 't').flatMap((c) => [`s
 const TUNNEL_LAYERS = ['surfaces-t', 'markings-t', 'decor-t'];
 const SHADOW_LAYERS = CHUNK_IDS.map((c) => `shadow-${c}`);
 const SHADOW_OPACITY = 1;
+/** alle Ebenen des Entwurfs (Übersicht weit draußen: erst ab einem Zoom sichtbar) */
+const DETAIL_LAYERS = [...TUNNEL_LAYERS, ...SHADOW_LAYERS, ...DESIGN_LAYERS, ...SOURCE_IDS.map((c) => `strip-select-${c}`)];
+/** Ebenen der Übersicht (Mittellinien in Straßenbreite) */
+export const OVERVIEW_LAYERS = ['overview-edge', 'overview-road'];
+
+/** Linienbreite in Pixeln aus Metern (`prop`) für die Breite `lat` */
+const metres = (prop: string, lat: number): any => {
+  const k = 512 / (40075016.686 * Math.cos((lat * Math.PI) / 180));
+  return ['interpolate', ['exponential', 2], ['zoom'], 10, ['max', 0.5, ['*', ['get', prop], k * 2 ** 10]], 18, ['max', 0.5, ['*', ['get', prop], k * 2 ** 18]]];
+};
+
+/**
+ * Großes Netz: Einzelheiten erst ab `minzoom` (darunter die Übersicht), sonst immer.
+ * `lat` = Breite für die Umrechnung der Straßenbreite.
+ */
+export function setDetailZoom(map: maplibregl.Map, minzoom: number, lat: number) {
+  for (const id of DETAIL_LAYERS) if (map.getLayer(id)) map.setLayerZoomRange(id, minzoom, 24);
+  for (const id of OVERVIEW_LAYERS) map.setLayerZoomRange(id, 0, Math.max(minzoom, 0.01));
+  map.setPaintProperty('overview-edge', 'line-width', metres('w', lat));
+  map.setPaintProperty('overview-road', 'line-width', metres('d', lat));
+}
+
 /** Tunnel liegen gedämpft unter dem Gelände */
 export const TUNNEL_OPACITY = 0.45;
 /** erste Ebene des Geländes bzw. der Brücken (Einfügepunkt für Fahrzeuge) */
@@ -145,6 +167,12 @@ export function updateSource(map: maplibregl.Map, source: string, add: Feature[]
   else src.updateData({ add, remove });
 }
 
+/** Kartenquelle ganz ersetzen (danach wieder per Differenz) */
+export function replaceSource(map: maplibregl.Map, source: string, features: Feature[]) {
+  mirror.set(source, new Map(features.map((f) => [f.id!, f])));
+  (map.getSource(source) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+}
+
 /** aktueller Inhalt einer per Differenz geführten Quelle */
 export function sourceData(source: string): FeatureCollection | undefined {
   const m = mirror.get(source);
@@ -178,6 +206,7 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
     sources: {
       ...rasterSources,
       ...Object.fromEntries(SOURCE_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`].map((id) => [id, geo()]))),
+      overview: geo(),
       'draft-surfaces': geo(),
       'draft-markings': geo(),
       'edit-line': geo(),
@@ -197,6 +226,23 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#26282b' } },
       ...rasterLayers,
+      // Übersicht großer Netze weit draußen: Gesamtbreite und Fahrbahn
+      {
+        id: 'overview-edge',
+        type: 'line',
+        source: 'overview',
+        maxzoom: 0.01,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': STRIP_TYPES.sidewalk.color, 'line-width': metres('w', 48.78) },
+      },
+      {
+        id: 'overview-road',
+        type: 'line',
+        source: 'overview',
+        maxzoom: 0.01,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': STRIP_TYPES.drive.color, 'line-width': metres('d', 48.78) },
+      },
       ...designLayers(),
       {
         id: 'sim',

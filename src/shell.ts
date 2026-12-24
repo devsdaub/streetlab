@@ -298,7 +298,8 @@ export function mountShell(ctx: ShellContext) {
       requestAnimationFrame(() => {
         countPending = false;
         // Kreuzungsbereiche einmal zählen
-        const junctions = [...(getBuilt().junctions ?? new Map())].filter(([k, j]) => k === j.key && j.arms.length >= 3).length;
+        const b = getBuilt();
+        const junctions = b.renderer?.junctionCount() ?? [...(b.junctions ?? new Map())].filter(([k, j]) => k === j.key && j.arms.length >= 3).length;
         statusbar.setCounts(store.project.roads.length, junctions);
       }),
     );
