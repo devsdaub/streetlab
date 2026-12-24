@@ -6,6 +6,7 @@ import type { Map as MapLibre } from 'maplibre-gl';
 import { LngLatBounds } from 'maplibre-gl';
 import type { Editor } from './editor';
 import { exportSvg } from './export';
+import { setTunnelsVisible, tunnelsVisible } from './map';
 import { icon, logo, toolIcon } from './icons';
 import { ACCENT, applyLook, applyMapAccent, getTheme, loadLook, setTheme } from './mapstyle';
 import { PRESETS } from './model';
@@ -149,6 +150,25 @@ export function mountShell(ctx: ShellContext) {
     { id: 'theme', label: 'Helles/dunkles Design', group: 'Ansicht', icon: 'sun', keywords: 'thema farbe hell dunkel', run: toggleTheme },
     { id: 'look', label: 'Luftbild abdunkeln …', group: 'Ansicht', icon: 'eye', keywords: 'hintergrund entsättigen grau', run: () => openFold('look') },
     {
+      id: 'tunnels',
+      label: 'Tunnel zeigen/ausblenden',
+      group: 'Ansicht',
+      icon: 'eye',
+      keywords: 'tunnel unterführung ebene unterirdisch',
+      run: () => {
+        setTunnelsVisible(map, !tunnelsVisible(map));
+        panel.render();
+      },
+    },
+    ...([null, 'bridge', 'tunnel'] as const).map((k) => ({
+      id: `draw-level-${k ?? 'ground'}`,
+      label: k === 'bridge' ? 'Neue Straßen als Brücke' : k === 'tunnel' ? 'Neue Straßen als Tunnel' : 'Neue Straßen ebenerdig',
+      group: 'Bauwerk',
+      icon: 'road',
+      keywords: 'brücke tunnel ebene layer zeichnen',
+      run: () => toolbar.setDrawStructure(k),
+    })),
+    {
       id: 'sim-toggle',
       label: 'Simulation starten/anhalten',
       group: 'Simulation',
@@ -175,7 +195,7 @@ export function mountShell(ctx: ShellContext) {
       run: () => {
         const b = getBuilt();
         const name = store.project.name.replace(/[^\wäöüÄÖÜß -]/g, '').trim() || 'projekt';
-        if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`)) toast('Noch keine Straßen vorhanden.', { kind: 'warn' });
+        if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`, { tunnels: tunnelsVisible(map) })) toast('Noch keine Straßen vorhanden.', { kind: 'warn' });
       },
     },
     { id: 'export', label: 'Export (PNG, SUMO) …', group: 'Export', icon: 'image', run: () => openFold('export') },

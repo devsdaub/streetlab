@@ -11,12 +11,15 @@ import type { Built } from './render';
 import type { EntryInfo, SimConfig, SimStats } from './sim';
 import { PROFILES, SIM_DEFAULTS, type SimSettings } from './simdemand';
 import { VehicleLayer } from './simgl';
+import { BRIDGE_FIRST, GROUND_FIRST, tunnelsVisible } from './map';
 import type { SignalPlan } from './simsignal';
 import type { FromWorker, ToWorker } from './simworker';
 import type { Store } from './store';
 
 export type Entry = EntryInfo & { name: string; lngLat: LngLat };
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
+/** Verkehrslage und Rückstau, je unter und über den Brücken */
+const OVERLAY_LAYERS = ['sim-traffic', 'sim-traffic-up', 'sim-queue', 'sim-queue-up'];
 const COMPASS = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'];
 
 export class SimView {
@@ -52,7 +55,13 @@ export class SimView {
   importMsg = '';
   waveMsg = '';
 
-  readonly layer = new VehicleLayer();
+  /** Fahrzeuge im Gelände; im Tunnel (gedämpft, unter dem Gelände) und auf Brücken eigene Ebenen */
+  readonly layer = new VehicleLayer('sim-vehicles', 1);
+  readonly layerDown = new VehicleLayer('sim-vehicles-down', 0, 0.45);
+  readonly layerUp = new VehicleLayer('sim-vehicles-up', 2);
+  private get layers() {
+    return [this.layerDown, this.layer, this.layerUp];
+  }
   private worker: Worker | null = null;
   private raf = 0;
   private last = 0;
@@ -219,9 +228,9 @@ export class SimView {
     this.stats = null;
     this.series = [];
     this.entries = [];
-    this.layer.setFrame(null);
+    for (const l of this.layers) l.setFrame(null);
     this.dock?.close();
-    for (const id of ['sim-vehicles', 'sim-traffic', 'sim-queue', 'sim-entries', 'sim-areas']) if (this.map.getLayer(id)) this.map.removeLayer(id);
+    for (const id of ['sim-vehicles', 'sim-vehicles-down', 'sim-vehicles-up', ...OVERLAY_LAYERS, 'sim-entries', 'sim-areas']) if (this.map.getLayer(id)) this.map.removeLayer(id);
     for (const id of ['sim-traffic', 'sim-queue', 'sim-entries', 'sim-areas']) if (this.map.getSource(id)) this.map.removeSource(id);
     this.onChange();
   }
@@ -272,7 +281,7 @@ export class SimView {
     this.inFlight = true;
     const buf = this.spare;
     this.spare = null;
-    this.layer.rate = this.speed;
+    for (const l of this.layers) l.rate = this.speed;
     this.post({ t: 'advance', dt, budget: 28, buf: buf ?? undefined }, buf ? [buf] : []);
   };
 
@@ -289,7 +298,7 @@ export class SimView {
       }
       const prev = this.current;
       this.current = new Float32Array(m.buf);
-      this.layer.setFrame({ buf: this.current, counts: m.counts, ref: m.ref });
+      for (const l of this.layers) l.setFrame({ buf: this.current, counts: m.counts, ref: m.ref });
       if (prev && prev.buffer.byteLength) this.spare = prev.buffer as ArrayBuffer;
       this.frames++;
     } else if (m.t === 'idle') {
@@ -343,33 +352,50 @@ export class SimView {
     src('sim-areas');
     if (!map.getLayer('sim-areas'))
       map.addLayer({ id: 'sim-areas', type: 'fill', source: 'sim-areas', paint: { 'fill-color': '#a78bfa', 'fill-opacity': 0.12, 'fill-outline-color': '#a78bfa' } }, before);
-    if (!map.getLayer('sim-traffic'))
-      map.addLayer(
-        {
-          id: 'sim-traffic',
-          type: 'line',
-          source: 'sim-traffic',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': ['interpolate', ['linear'], ['get', 'level'], 0, '#c81d25', 0.3, '#f26b21', 0.55, '#f7b32b', 0.8, '#3ecf5a'],
-            'line-opacity': ['case', ['>', ['get', 'count'], 0], 0.75, 0.25],
-            'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 17, 3, 20, 14],
+    // Verkehrslage je Ebene: Gelände und Tunnel (gedämpft) unter den Brücken, Brücken darüber
+    const bridges = map.getLayer(BRIDGE_FIRST) ? BRIDGE_FIRST : before;
+    for (const [id, filter, at] of [
+      ['sim-traffic', ['<=', ['get', 'lv'], 0], bridges],
+      ['sim-traffic-up', ['>', ['get', 'lv'], 0], before],
+    ] as const)
+      if (!map.getLayer(id))
+        map.addLayer(
+          {
+            id,
+            type: 'line',
+            source: 'sim-traffic',
+            filter: filter as any,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: {
+              'line-color': ['interpolate', ['linear'], ['get', 'level'], 0, '#c81d25', 0.3, '#f26b21', 0.55, '#f7b32b', 0.8, '#3ecf5a'],
+              'line-opacity': ['case', ['<', ['get', 'lv'], 0], 0.3, ['>', ['get', 'count'], 0], 0.75, 0.25],
+              'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 17, 3, 20, 14],
+            },
           },
-        },
-        before,
-      );
-    if (!map.getLayer('sim-queue'))
-      map.addLayer(
-        {
-          id: 'sim-queue',
-          type: 'line',
-          source: 'sim-queue',
-          layout: { 'line-cap': 'round' },
-          paint: { 'line-color': '#ff2d55', 'line-opacity': 0.55, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 3, 17, 6, 20, 26] },
-        },
-        before,
-      );
-    if (!map.getLayer('sim-vehicles')) map.addLayer(this.layer, before);
+          at,
+        );
+    for (const [id, filter, at] of [
+      ['sim-queue', ['<=', ['get', 'lv'], 0], bridges],
+      ['sim-queue-up', ['>', ['get', 'lv'], 0], before],
+    ] as const)
+      if (!map.getLayer(id))
+        map.addLayer(
+          {
+            id,
+            type: 'line',
+            source: 'sim-queue',
+            filter: filter as any,
+            layout: { 'line-cap': 'round' },
+            paint: { 'line-color': '#ff2d55', 'line-opacity': 0.55, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 3, 17, 6, 20, 26] },
+          },
+          at,
+        );
+    if (!map.getLayer('sim-vehicles')) map.addLayer(this.layer, map.getLayer(BRIDGE_FIRST) ? BRIDGE_FIRST : before);
+    if (!map.getLayer('sim-vehicles-up')) map.addLayer(this.layerUp, before);
+    if (!map.getLayer('sim-vehicles-down')) {
+      map.addLayer(this.layerDown, map.getLayer(GROUND_FIRST) ? GROUND_FIRST : before);
+      map.setLayoutProperty('sim-vehicles-down', 'visibility', tunnelsVisible(map) ? 'visible' : 'none');
+    }
     if (!map.getLayer('sim-entries'))
       map.addLayer(
         {
@@ -385,12 +411,12 @@ export class SimView {
         },
         before,
       );
-    for (const id of ['sim-traffic', 'sim-queue']) map.setLayoutProperty(id, 'visibility', this.overlay ? 'visible' : 'none');
+    for (const id of OVERLAY_LAYERS) map.setLayoutProperty(id, 'visibility', this.overlay ? 'visible' : 'none');
   }
 
   setOverlay(on: boolean) {
     this.overlay = on;
-    for (const id of ['sim-traffic', 'sim-queue']) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    for (const id of OVERLAY_LAYERS) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     this.onChange();
   }
 
@@ -407,7 +433,7 @@ export class SimView {
       const car = e.lanes.filter((l) => l.cls === 'car');
       const lane = car[Math.floor(car.length / 2)] ?? e.lanes.find((l) => l.cls !== 'ped') ?? e.lanes[0];
       const shape = trim(lane?.shape ?? [], cut(e.from), cut(e.to));
-      return { f: { type: 'Feature', properties: { i, level: 1, count: 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
+      return { f: { type: 'Feature', properties: { i, level: 1, count: 0, lv: e.level ?? 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
     });
     this.markerAt.clear();
     for (const n of net.nodes.values()) {
@@ -446,7 +472,7 @@ export class SimView {
       this.edgeLines.forEach(({ shape }, i) => {
         if (queue[i] < 6 || shape.length < 2) return;
         const part = tail(shape, queue[i] + 2);
-        qs.push({ type: 'Feature', properties: { i, m: Math.round(queue[i]) }, geometry: { type: 'LineString', coordinates: part.map(net.toLngLat) } });
+        qs.push({ type: 'Feature', properties: { i, m: Math.round(queue[i]), lv: net.edges[i]?.level ?? 0 }, geometry: { type: 'LineString', coordinates: part.map(net.toLngLat) } });
       });
       this.setSource('sim-queue', { type: 'FeatureCollection', features: qs });
     }

@@ -1,7 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { Editor } from './editor';
-import { EMPTY, createMap, setBasemap, setData, updateSource, watchBasemapErrors, type Basemap } from './map';
+import { EMPTY, createMap, levelSource, setBasemap, setData, setTunnelsVisible, tunnelPref, updateSource, watchBasemapErrors, type Basemap } from './map';
 import { MapEditor } from './mapedit';
 import { OsmImporter } from './osmimport';
 import { SectionBrush } from './brush';
@@ -36,6 +36,7 @@ if (import.meta.env.DEV) (window as any).__streetlab = { map, store, net: netOps
 mountSaveBanner(store);
 
 map.on('load', () => {
+  setTunnelsVisible(map, tunnelPref(), false);
   const editor = new Editor(map, store);
   editor.getInfo = (key) => built.junctions?.get(key);
   editor.getTransition = (key) => built.transitions?.get(key);
@@ -66,6 +67,7 @@ map.on('load', () => {
   const toolbar = new Toolbar(document.getElementById('toolbar')!, map, store, editor);
   panel.onRender = () => toolbar.render();
   brush.profile = () => toolbar.currentPreset();
+  brush.target = () => toolbar.brushTarget;
   panel.basemapFailed = basemapFailed;
   basemapNotice = () => panel.render();
   panel.dock = toolbar.dock = mapEditor;
@@ -87,47 +89,49 @@ map.on('load', () => {
   /** Einträge, die gerade gezogen werden: sie stehen nur in der Ebene „active“ (null = keine Bearbeitung) */
   let active: Set<string> | null = null;
   const opts = () => ({ style: store.project.markingStyle ?? 'de', traffic: !!store.project.traffic, links: store.project.stripLinks });
-  /** je Eintrag: Paket und Feature-IDs, wie sie gerade in den Kartenquellen stehen */
-  const shown = new Map<string, { chunk: number; ids: Record<FeatureKind, (string | number)[]> }>();
+  /** je Eintrag: Feature-IDs je Kartenquelle, wie sie gerade darin stehen */
+  const shown = new Map<string, Map<string, (string | number)[]>>();
+  /** Quelle eines Features: Gelände im Paket des Eintrags, Brücken und Tunnel in ihrer Ebene */
+  const sourceOf = (kind: FeatureKind, chunk: number | 'active', f: Feature) => `${kind}-${levelSource(f.properties?.lv) ?? chunk}`;
 
-  /** Kartenquellen für diese Einträge per Differenz nachführen (aktive Einträge stehen nicht darin) */
+  /**
+   * Kartenquellen für diese Einträge per Differenz nachführen. Aktive (gezogene) Einträge stehen
+   * nur mit ihren Brücken und Tunneln darin, das Gelände zeigt die Ebene „active“.
+   */
   const sync = (keys: Iterable<string>) => {
     const diffs = new Map<string, { add: Feature[]; remove: (string | number)[] }>();
-    const diff = (kind: FeatureKind, chunk: number) => {
-      const id = `${kind}-${chunk}`;
+    const diff = (id: string) => {
       let d = diffs.get(id);
       if (!d) diffs.set(id, (d = { add: [], remove: [] }));
       return d;
     };
     for (const key of keys) {
-      const old = shown.get(key);
-      if (old) for (const kind of FEATURE_KINDS) if (old.ids[kind].length) diff(kind, old.chunk).remove.push(...old.ids[kind]);
-      const it = active?.has(key) ? undefined : roads.item(key);
+      for (const [id, ids] of shown.get(key) ?? []) diff(id).remove.push(...ids);
+      const it = roads.item(key);
       if (!it) {
         shown.delete(key);
         continue;
       }
-      const ids = { surfaces: [], markings: [], decor: [] } as Record<FeatureKind, (string | number)[]>;
-      for (const kind of FEATURE_KINDS) {
-        const list = it.feats[kind];
-        if (!list.length) continue;
-        const d = diff(kind, it.chunk);
-        for (const f of list) {
-          d.add.push(f);
-          ids[kind].push(f.id!);
+      const isActive = !!active?.has(key);
+      const ids = new Map<string, (string | number)[]>();
+      for (const kind of FEATURE_KINDS)
+        for (const f of it.feats[kind]) {
+          if (isActive && !f.properties?.lv) continue;
+          const id = sourceOf(kind, it.chunk, f);
+          diff(id).add.push(f);
+          (ids.get(id) ?? ids.set(id, []).get(id)!).push(f.id!);
         }
-      }
-      shown.set(key, { chunk: it.chunk, ids });
+      shown.set(key, ids);
     }
     for (const [id, d] of diffs) updateSource(map, id, d.add, d.remove);
   };
 
-  /** Ebene „active“: alle gerade gezogenen Einträge */
+  /** Ebene „active“: Gelände aller gerade gezogenen Einträge */
   const showActive = () => {
     const out: Record<FeatureKind, Feature[]> = { surfaces: [], markings: [], decor: [] };
     for (const key of active ?? []) {
       const it = roads.item(key);
-      if (it) for (const kind of FEATURE_KINDS) out[kind].push(...it.feats[kind]);
+      if (it) for (const kind of FEATURE_KINDS) for (const f of it.feats[kind]) if (!f.properties?.lv) out[kind].push(f);
     }
     for (const kind of FEATURE_KINDS) setData(map, `${kind}-active`, { type: 'FeatureCollection', features: out[kind] });
   };
@@ -143,10 +147,9 @@ map.on('load', () => {
       const changed = built.changed ?? new Set<string>();
       const t1 = performance.now();
       if (active) {
-        // beim Ziehen geänderte Einträge wandern in die Ebene „active“
-        const added = [...changed].filter((k) => !active!.has(k));
-        for (const k of added) active.add(k);
-        sync(added);
+        // beim Ziehen geänderte Einträge wandern in die Ebene „active“ (Brücken, Tunnel bleiben in ihrer)
+        for (const k of changed) active.add(k);
+        sync(changed);
         showActive();
       } else {
         sync(changed);

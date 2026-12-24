@@ -53,11 +53,27 @@ const BASEMAP_IDS = Object.keys(BASEMAPS) as (keyof typeof BASEMAPS)[];
  */
 export const CHUNKS = RENDER_CHUNKS;
 const CHUNK_IDS = [...Array.from({ length: CHUNKS }, (_, i) => String(i)), 'active'];
-/** alle Flächen-Ebenen (für Klicks und Hervorhebung) */
-export const SURFACE_LAYERS = CHUNK_IDS.map((c) => `surfaces-${c}`);
-const DESIGN_LAYERS = CHUNK_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`]);
+/**
+ * Ebenen außerhalb des Geländes stehen in eigenen Quellen (wenige Bauwerke, nicht nach Lage
+ * verteilt): t = Tunnel (unter allem, gedämpft), b1 = Brücken, b2 = Brücken ab Ebene 2.
+ */
+export const LEVEL_IDS = ['t', 'b1', 'b2'] as const;
+export type LevelId = (typeof LEVEL_IDS)[number];
+/** Quelle eines Features nach Ebene (`lv`): Gelände im Paket, sonst die Ebene */
+export const levelSource = (lv: number | undefined): LevelId | null => (!lv ? null : lv < 0 ? 't' : lv === 1 ? 'b1' : 'b2');
+/** alle Flächen-Ebenen (für Klicks und Hervorhebung), oberste zuletzt */
+export const SURFACE_LAYERS = [...LEVEL_IDS.map((l) => `surfaces-${l}`), ...CHUNK_IDS.map((c) => `surfaces-${c}`)];
+const SOURCE_IDS = [...CHUNK_IDS, ...LEVEL_IDS];
+const DESIGN_LAYERS = [...SOURCE_IDS.filter((c) => c !== 't').flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`]), 'bshadow-b1', 'bshadow-b2'];
+const TUNNEL_LAYERS = ['surfaces-t', 'markings-t', 'decor-t'];
 const SHADOW_LAYERS = CHUNK_IDS.map((c) => `shadow-${c}`);
 const SHADOW_OPACITY = 1;
+/** Tunnel liegen gedämpft unter dem Gelände */
+export const TUNNEL_OPACITY = 0.45;
+/** erste Ebene des Geländes bzw. der Brücken (Einfügepunkt für Fahrzeuge) */
+export const GROUND_FIRST = 'shadow-0';
+export const BRIDGE_FIRST = 'bshadow-b1';
+let designOpacity = 1;
 
 const shadowPaint: LineLayerSpecification['paint'] = {
   'line-color': 'rgba(0,0,0,0.55)',
@@ -75,23 +91,37 @@ function designLayers(): LayerSpecification[] {
     ...(sorted ? { layout: { 'fill-sort-key': ['get', 'rank'] } } : {}),
     paint: { 'fill-color': ['get', 'color'] },
   });
+  const select = (c: string) =>
+    ({
+      id: `strip-select-${c}`,
+      type: 'line',
+      source: `surfaces-${c}`,
+      filter: ['==', ['get', 'stripId'], '__none__'],
+      paint: { 'line-color': '#5b8def', 'line-width': 2.5 },
+    }) as LayerSpecification;
+  const tunnel = (l: LayerSpecification): LayerSpecification => ({ ...l, paint: { ...(l as any).paint, 'fill-opacity': TUNNEL_OPACITY } }) as LayerSpecification;
   return [
+    // Tunnel: unter dem Gelände, gedämpft
+    tunnel(fill('surfaces-t', true)),
+    tunnel(fill('markings-t', false)),
+    tunnel(fill('decor-t', true)),
     // weicher Schlagschatten unter dem Entwurf (nur die Außenkanten bleiben sichtbar)
     ...CHUNK_IDS.map((c) => ({ id: `shadow-${c}`, type: 'line', source: `surfaces-${c}`, paint: shadowPaint }) as LayerSpecification),
     ...CHUNK_IDS.map((c) => fill(`surfaces-${c}`, true)),
     ...CHUNK_IDS.map((c) => fill(`markings-${c}`, false)),
     ...CHUNK_IDS.map((c) => fill(`decor-${c}`, true)),
     // gewählter Streifen: Umriss in Akzentfarbe
-    ...CHUNK_IDS.map(
-      (c) =>
-        ({
-          id: `strip-select-${c}`,
-          type: 'line',
-          source: `surfaces-${c}`,
-          filter: ['==', ['get', 'stripId'], '__none__'],
-          paint: { 'line-color': '#5b8def', 'line-width': 2.5 },
-        }) as LayerSpecification,
-    ),
+    ...CHUNK_IDS.map(select),
+    select('t'),
+    // Brücken über allem: Schatten (eigene Ebene, ohne Kantenglättung — deren Linien lägen sonst
+    // über der Platte), Platte, Fahrbahn, Markierung, Brüstung — je Ebene
+    ...(['b1', 'b2'] as const).flatMap((c) => [
+      { id: `bshadow-${c}`, type: 'fill', source: `surfaces-${c}`, filter: ['==', ['get', 'kind'], 'shadow'], paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } } as LayerSpecification,
+      { ...fill(`surfaces-${c}`, true), filter: ['!=', ['get', 'kind'], 'shadow'] } as LayerSpecification,
+      fill(`markings-${c}`, false),
+      fill(`decor-${c}`, true),
+      select(c),
+    ]),
   ];
 }
 
@@ -120,7 +150,7 @@ export function sourceData(source: string): FeatureCollection | undefined {
 
 /** Hervorhebung des gewählten Streifens in allen Paketen */
 export function setStripHighlight(map: maplibregl.Map, stripId: string | null) {
-  for (const c of CHUNK_IDS) map.setFilter(`strip-select-${c}`, ['==', ['get', 'stripId'], stripId ?? '__none__']);
+  for (const c of SOURCE_IDS) map.setFilter(`strip-select-${c}`, ['==', ['get', 'stripId'], stripId ?? '__none__']);
 }
 
 export function createMap(container: HTMLElement, view: Project['view'], basemap: Basemap) {
@@ -142,7 +172,7 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
     version: 8,
     sources: {
       ...rasterSources,
-...Object.fromEntries(CHUNK_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`].map((id) => [id, geo()]))),
+...Object.fromEntries(SOURCE_IDS.flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`].map((id) => [id, geo()]))),
             'draft-surfaces': geo(),
       'draft-markings': geo(),
       'edit-line': geo(),
@@ -359,8 +389,35 @@ export function watchBasemapErrors(map: maplibregl.Map, onFail: (id: keyof typeo
 }
 
 export function setDesignOpacity(map: maplibregl.Map, opacity: number) {
+  designOpacity = opacity;
   for (const id of DESIGN_LAYERS) map.setPaintProperty(id, 'fill-opacity', opacity);
+  for (const id of TUNNEL_LAYERS) map.setPaintProperty(id, 'fill-opacity', opacity * TUNNEL_OPACITY);
   for (const id of SHADOW_LAYERS) map.setPaintProperty(id, 'line-opacity', opacity * SHADOW_OPACITY);
+}
+
+/** Deckkraft des Entwurfs (Vorher/Nachher) */
+export const designOpacityOf = () => designOpacity;
+
+/** Tunnel zeigen oder ausblenden (samt Fahrzeugen darin) — bleibt für diesen Browser gespeichert */
+export function setTunnelsVisible(map: maplibregl.Map, on: boolean, remember = true) {
+  for (const id of [...TUNNEL_LAYERS, 'strip-select-t', 'sim-vehicles-down']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  if (remember)
+    try {
+      localStorage.setItem('streetlab.tunnels', on ? '1' : '0');
+    } catch {
+      /* kein localStorage */
+    }
+}
+
+export const tunnelsVisible = (map: maplibregl.Map) => map.getLayoutProperty('surfaces-t', 'visibility') !== 'none';
+
+/** gespeicherte Wahl „Tunnel zeigen“ (Standard: an) */
+export function tunnelPref(): boolean {
+  try {
+    return localStorage.getItem('streetlab.tunnels') !== '0';
+  } catch {
+    return true;
+  }
 }
 
 /** Größte Bildfläche (Pixel) — darüber wird es für den Browser-Speicher eng. */

@@ -228,11 +228,15 @@ function splitAtNodes(roads: Road[], nodeAt: Map<string, string>): Road[] {
   const out: Road[] = [];
   for (const r of roads) {
     let s = 0;
+    // Inneres einer Brücke bzw. eines Tunnels bleibt ohne Knoten
+    const lifted = (i: number) => !!r.structures?.some((x) => x.layer !== 0 && x.from < i && i < x.to);
     for (let i = 1; i < r.points.length; i++) {
-      if (i < r.points.length - 1 && !nodeAt.has(keyOf(r.points[i]))) continue;
+      if (i < r.points.length - 1 && (!nodeAt.has(keyOf(r.points[i])) || lifted(i))) continue;
       const first = s === 0, last = i === r.points.length - 1;
       const osm = r.osm ? { ...(first && r.osm.a ? { a: r.osm.a } : {}), ...(last && r.osm.b ? { b: r.osm.b } : {}), ...(r.osm.ways ? { ways: r.osm.ways } : {}) } : undefined;
-      out.push({ ...r, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}) });
+      const structures = r.structures?.filter((x) => x.to > s && x.from < i).map((x) => ({ ...x, from: Math.max(x.from, s) - s, to: Math.min(x.to, i) - s }));
+      const { structures: _drop, ...rest } = r;
+      out.push({ ...rest, id: first && last ? r.id : uid(), points: r.points.slice(s, i + 1), profile: first ? r.profile : r.profile.map((x) => ({ ...x, id: uid() })), ...(osm ? { osm } : {}), ...(structures?.length ? { structures } : {}) });
       s = i;
     }
   }

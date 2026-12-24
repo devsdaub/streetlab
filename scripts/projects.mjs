@@ -52,7 +52,7 @@ await draw(ll(0, 0), ll(80, 0));
 await saved();
 check(states.includes('dirty') && states.includes('saving') && states.at(-1) === 'saved', `Speicherzustand: ${[...new Set(states)].join(' → ')}`);
 const doc = JSON.parse(await idb(`doc:${(await S()).id}`));
-check(doc.format === 'streetlab' && doc.schema === 2 && !doc.roads && Object.keys(doc.net.corridors).length === 1, 'gespeichert im Dateiformat (schema 2, ohne Straßen)');
+check(doc.format === 'streetlab' && doc.schema === 3 && !doc.roads && Object.keys(doc.net.corridors).length === 1, 'gespeichert im Dateiformat (schema 3, ohne Straßen)');
 await page.reload();
 await ready();
 s = await S();
@@ -98,7 +98,7 @@ const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data
 const file = `${out}/projekt-download.streetlab.json`;
 await dl.saveAs(file);
 const down = JSON.parse(readFileSync(file, 'utf8'));
-check(dl.suggestedFilename().endsWith('.streetlab.json') && down.format === 'streetlab' && down.schema === 2 && !down.roads && Object.keys(down.net.corridors).length === 2, `Herunterladen: ${dl.suggestedFilename()}`);
+check(dl.suggestedFilename().endsWith('.streetlab.json') && down.format === 'streetlab' && down.schema === 3 && !down.roads && Object.keys(down.net.corridors).length === 2, `Herunterladen: ${dl.suggestedFilename()}`);
 // alte Datei (Version 1 mit Straßen) hochladen → neues Projekt im aktuellen Format
 const v1 = JSON.parse(readFileSync(new URL('fixtures/mein-stadtteil.json', import.meta.url), 'utf8'));
 await openFold();

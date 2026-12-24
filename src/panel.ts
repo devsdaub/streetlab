@@ -5,13 +5,15 @@ import { stripColor } from './decor';
 import type { Editor } from './editor';
 import { exportSvg } from './export';
 import { addTurnLane, approachesAt, type Approach } from './lanes';
-import { BASEMAPS, exportPng, exportSize, setBasemap, setDesignOpacity, type Basemap } from './map';
+import { BASEMAPS, exportPng, exportSize, setBasemap, setDesignOpacity, setTunnelsVisible, tunnelsVisible, type Basemap } from './map';
 import {
   CONTROL_LABELS,
   CROSSING_LABELS,
   KIND_LABELS,
   ROLE_LABELS,
   STRIP_TYPES,
+  STRUCTURE_LABELS,
+  normStructure,
   controlOf,
   defaultJunction,
   makeStrip,
@@ -25,9 +27,10 @@ import {
   type MarkingStyle,
   type Road,
   type StripType,
+  type StructureKind,
 } from './model';
 import { buildNetwork } from './network';
-import { armsAt, detachEnd, removeCorridor, removeEvent, setCorridorProps, setEventProfile, type Net } from './core/net';
+import { armsAt, corridorLength, detachEnd, liftCrossings, removeCorridor, removeEvent, setCorridorProps, setEventProfile, setStructure, type Net } from './core/net';
 import { areaOf, setClusterJunction } from './core/cluster';
 import { projectsGroup } from './projects';
 import { lookControls } from './mapstyle';
@@ -135,7 +138,7 @@ export class Panel {
                       this.zoomTo(r);
                     },
                   },
-                  h('span', {}, r.name),
+                  h('span', {}, r.name, ...(r.structures?.length ? [h('span', { class: 'muted small' }, ` · ${[...new Set(r.structures.map((x) => STRUCTURE_LABELS[x.kind]))].join(', ')}`)] : [])),
                   h('span', { class: 'muted' }, fmtM(totalWidth(r))),
                 ),
               ),
@@ -194,6 +197,7 @@ export class Panel {
         ),
         this.basemap !== 'none' ? lookControls(this.map) : null,
         toggle('Verkehr zeigen', !!p.traffic, (v) => this.edit('traffic', () => this.store.setField('traffic', v || undefined), 'structure'), 'traffic'),
+        toggle('Tunnel zeigen', tunnelsVisible(this.map), (v) => setTunnelsVisible(this.map, v), 'tunnels'),
       ),
       this.simGroup(),
       this.exportGroup(),
@@ -289,7 +293,7 @@ export class Panel {
           'Netz als SVG',
           () => {
             const b = this.getBuilt();
-            if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`)) toast('Noch keine Straßen vorhanden.', { kind: 'warn' });
+            if (!exportSvg(b.surfaces, b.markings, b.decor, `${name}.svg`, { tunnels: tunnelsVisible(this.map) })) toast('Noch keine Straßen vorhanden.', { kind: 'warn' });
           },
           { icon: 'layers', action: 'export-svg', title: 'Ganzes Netz als Vektorgrafik (1 Einheit = 1 m)' },
         ),
@@ -369,6 +373,7 @@ export class Panel {
             : null,
         ),
       ),
+      this.structureGroup(road, sec, k, count),
       group(
         'Querschnitt',
         button(
@@ -430,6 +435,62 @@ export class Panel {
         ),
       ),
     ];
+  }
+
+  /**
+   * Bauwerk des gewählten Abschnitts: ebenerdig, Brücke oder Tunnel samt Ebene. Endet das Bauwerk an
+   * einer Kreuzung, wird sie aufgelöst — die Straßen kreuzen dann ohne Knoten.
+   */
+  private structureGroup(road: Road, sec: number, k: number, count: number) {
+    const id = road.id;
+    const c = this.store.project.net.corridors[id];
+    const at0 = c.cross[k].at, at1 = c.cross[k + 1]?.at ?? 1;
+    const L = corridorLength(this.store.project.net, c);
+    const inRange = (c.structures ?? []).filter((x) => x.to > at0 + 1e-6 && x.from < at1 - 1e-6);
+    // genau ein Bauwerk im Abschnitt (ganz oder teilweise): dessen Art und Ebene
+    const one = inRange.length === 1 ? inRange[0] : null;
+    const partial = !!one && (one.from > at0 + 1e-6 || one.to < at1 - 1e-6);
+    const cur: StructureKind | 'ground' | '' = one ? one.kind : inRange.length ? '' : 'ground';
+    const apply = (kind: StructureKind | 'ground', layer?: number, range: [number, number] = [at0, at1]) =>
+      this.change((net) => {
+        setStructure(net, id, range[0], range[1], kind === 'ground' ? null : normStructure({ kind, layer }));
+        if (liftCrossings(net, id).length) toast('Kreuzung aufgelöst: die Straßen kreuzen jetzt ohne Knoten', { kind: 'success' });
+      });
+    const layers = one && one.kind !== 'covered' ? (one.kind === 'bridge' ? [1, 2, 3] : [-1, -2, -3]) : [];
+    const label = (kind: StructureKind | 'ground') => (kind === 'ground' ? 'Gelände' : STRUCTURE_LABELS[kind]);
+    const summary = (c.structures ?? []).map((x) => `${STRUCTURE_LABELS[x.kind]} ${Math.round(x.from * L)}–${Math.round(x.to * L)} m${x.layer ? ` · Ebene ${x.layer}` : ''}`);
+    return group(
+      'Bauwerk',
+      segmented<string>(
+        [
+          { value: 'ground', label: 'Gelände', title: 'Ebenerdig: kreuzende Straßen werden verbunden' },
+          { value: 'bridge', label: 'Brücke', title: 'Über anderen Straßen, ohne Knoten' },
+          { value: 'tunnel', label: 'Tunnel', title: 'Unter anderen Straßen, ohne Knoten' },
+          { value: 'covered', label: 'Dach', title: 'Überdacht: ebenerdig mit Dach (Durchfahrt, Galerie)' },
+        ],
+        cur,
+        (v) => apply(v as StructureKind | 'ground'),
+        'structure',
+      ),
+      layers.length
+        ? field(
+            'Ebene',
+            segmented(
+              layers.map((l) => ({ value: l, label: String(l) })),
+              one!.layer,
+              (l) => apply(one!.kind, l, [one!.from, one!.to]),
+              'structure-layer',
+            ),
+          )
+        : null,
+      partial
+        ? button(`${label(one!.kind)} auf den ganzen Abschnitt`, () => apply(one!.kind, one!.layer), { kind: 'ghost', action: 'structure-section' })
+        : null,
+      count > 1 && cur !== '' && !partial
+        ? button(`${label(cur as StructureKind | 'ground')} für die ganze Straße`, () => apply(cur as StructureKind | 'ground', one?.layer, [0, 1]), { kind: 'ghost', action: 'structure-all' })
+        : null,
+      summary.length ? h('p', { class: 'muted small', 'data-info': 'structures' }, summary.join(' · ')) : null,
+    );
   }
 
   // ---- Kreuzung --------------------------------------------------------------

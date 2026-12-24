@@ -21,6 +21,8 @@ const NODE_TYPE = {
 } as const;
 
 const xy = (p: Vec) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+/** Höhe je Ebene (m): Brücken oben, Tunnel unten */
+export const LEVEL_HEIGHT = 6;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 export interface SumoFiles {
@@ -34,12 +36,20 @@ export function sumoFiles(net: Network, name: string): SumoFiles {
   const nodes = [...net.nodes.values()]
     .map((n) => {
       const type = n.kind === 'end' ? 'dead_end' : n.kind === 'pass' ? 'priority' : n.junctionKind !== 'cross' ? 'priority' : NODE_TYPE[n.control];
-      return `  <node id="${n.id}" x="${n.pos[0].toFixed(2)}" y="${n.pos[1].toFixed(2)}" type="${type}"/>`;
+      const z = (n.level ?? 0) * LEVEL_HEIGHT;
+      return `  <node id="${n.id}" x="${n.pos[0].toFixed(2)}" y="${n.pos[1].toFixed(2)}"${z ? ` z="${z.toFixed(2)}"` : ''} type="${type}"/>`;
     })
     .join('\n');
 
+  const nodeZ = new Map([...net.nodes.values()].map((n) => [n.id, (n.level ?? 0) * LEVEL_HEIGHT]));
   const edges = net.edges
     .map((e) => {
+      // Brücke/Tunnel: Verlauf auf der Höhe der Ebene, Enden auf der Höhe der Knoten
+      const z = (e.level ?? 0) * LEVEL_HEIGHT;
+      const pts = z && e.shape.length === 2 ? [0, 0.2, 0.8, 1].map((t): Vec => [e.shape[0][0] + (e.shape[1][0] - e.shape[0][0]) * t, e.shape[0][1] + (e.shape[1][1] - e.shape[0][1]) * t]) : e.shape;
+      const shape = z
+        ? pts.map((p, i, l) => `${xy(p)},${(i === 0 ? nodeZ.get(e.from) ?? 0 : i === l.length - 1 ? nodeZ.get(e.to) ?? 0 : z).toFixed(2)}`).join(' ')
+        : pts.map(xy).join(' ');
       const cars = e.lanes.filter((l) => l.cls === 'car').length;
       const lanes = e.lanes
         .map((l) => {
@@ -49,7 +59,7 @@ export function sumoFiles(net: Network, name: string): SumoFiles {
         .join('\n');
       return (
         `  <edge id="${e.id}" from="${e.from}" to="${e.to}" priority="${Math.max(1, cars)}" numLanes="${e.lanes.length}" ` +
-        `speed="${e.speed.toFixed(2)}" spreadType="right" shape="${e.shape.map(xy).join(' ')}" name="${esc(e.roadId)}">\n${lanes}\n  </edge>`
+        `speed="${e.speed.toFixed(2)}" spreadType="right" shape="${shape}" name="${esc(e.roadId)}">\n${lanes}${e.level ? `\n    <param key="layer" value="${e.level}"/>` : ''}\n  </edge>`
       );
     })
     .join('\n');

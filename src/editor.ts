@@ -3,7 +3,7 @@ import type { Feature } from 'geojson';
 import { EMPTY, SURFACE_LAYERS, setData, setStripHighlight } from './map';
 import type { JunctionInfo } from './junction';
 import type { TransitionInfo } from './render';
-import { defaultJunction, leftEdge, presetProfile, sectionProfile, type LngLat, type Road, type Strip } from './model';
+import { defaultJunction, leftEdge, levelOf, presetProfile, sectionProfile, type LngLat, type Road, type Strip, type Structure } from './model';
 import { localProjection, tangentArc, type Vec } from './geometry';
 import { locateOnCorridor, roadOutline } from './brush';
 import type { Store } from './store';
@@ -24,6 +24,7 @@ import {
   removeShapePoint,
   resolveAnchor,
   setStripLink,
+  setStructure,
   shortenFreeEnd,
   splitCorridor,
   touchCorridor,
@@ -75,6 +76,8 @@ export class Editor {
   snapping = true;
   /** Querschnitt für neu gezeichnete Straßen */
   drawProfile: Strip[] = presetProfile(0);
+  /** Bauwerk für neu gezeichnete Straßen (null = ebenerdig) */
+  drawStructure: Structure | null = null;
   /** Selektion oder Modus geändert */
   onChange = () => {};
   /** Klick auf etwas in der Karte (Eigenschaften des getroffenen Elements, oder null) */
@@ -229,12 +232,17 @@ export class Editor {
   draftRoad(): Road | null {
     if (this.mode === 'curve') {
       const pts = this.curveLine();
-      return pts ? { id: DRAFT_ID, name: '', points: pts, profile: this.drawProfile, smooth: true } : null;
+      return pts ? { id: DRAFT_ID, name: '', points: pts, profile: this.drawProfile, smooth: true, ...this.draftStructure(pts.length) } : null;
     }
     if (this.mode !== 'draw' || !this.draft.length) return null;
     const points = this.hover ? [...this.draft, this.hover] : this.draft;
     if (points.length < 2) return null;
-    return { id: DRAFT_ID, name: '', points, profile: this.drawProfile, smooth: true };
+    return { id: DRAFT_ID, name: '', points, profile: this.drawProfile, smooth: true, ...this.draftStructure(points.length) };
+  }
+
+  /** Vorschau als Brücke bzw. Tunnel */
+  private draftStructure(n: number): Partial<Road> {
+    return this.drawStructure ? { structures: [{ ...this.drawStructure, from: 0, to: n - 1 }] } : {};
   }
 
   finishDraft() {
@@ -257,6 +265,8 @@ export class Editor {
     // das Ende erst jetzt suchen — der Anfang kann eine Straße geteilt haben
     const end: Anchor = anchorAt(net, last);
     const id = addCorridor(net, { node: a }, inner, 'node' in end && end.node === a ? { pos: last } : end, this.drawProfile, `Straße ${Object.keys(net.corridors).length + 1}`);
+    // Brücke/Tunnel: ganze Länge; Enden schließen ans Gelände an, Kreuzungen dazwischen nicht
+    if (this.drawStructure) setStructure(net, id, 0, 1, this.drawStructure);
     connectCrossings(net, id);
     return id;
   }
@@ -757,7 +767,8 @@ export class Editor {
       [e.point.x - 3, e.point.y - 3],
       [e.point.x + 3, e.point.y + 3],
     ];
-    const hit = this.map.queryRenderedFeatures(box, { layers: SURFACE_LAYERS })[0];
+    // Schatten und Tunnelöffnungen lassen Klicks durch
+    const hit = this.map.queryRenderedFeatures(box, { layers: SURFACE_LAYERS }).find((f) => !f.properties?.pass);
     if (hit?.properties?.node) this.selectNode(hit.properties.node as string);
     else this.select((hit?.properties?.roadId as string) ?? null, (hit?.properties?.section as number) ?? 0, (hit?.properties?.stripId as string) ?? null);
     this.onPick(hit?.properties ?? null, e.lngLat.toArray() as [number, number]);
@@ -828,11 +839,13 @@ export class Editor {
         best = p;
       }
     };
+    // Brücken und Tunnel liegen nicht auf dem Gelände: nur ihre Enden fangen
+    const inside = (r: Road, i: number) => !!r.structures?.some((x) => x.layer !== 0 && x.from < i && i < x.to);
     // 1. Straßenenden mit großem Fangradius, dann übrige Stützpunkte
     for (const road of roads) {
       const last = road.points.length - 1;
       road.points.forEach((p, i) => {
-        if (skipped(road, i)) return;
+        if (skipped(road, i) || inside(road, i)) return;
         const isEnd = i === 0 || i === last;
         consider(p, isEnd && generous ? Math.max(SNAP_PX + 6, this.halfWidthPx(road, p) + 6) : SNAP_PX);
       });
@@ -844,7 +857,7 @@ export class Editor {
     for (const road of roads) {
       const radius = generous ? Math.max(SNAP_PX, this.halfWidthPx(road, road.points[0]) * 0.8) : SNAP_PX;
       for (let i = 0; i < road.points.length - 1; i++) {
-        if (skipped(road, i) || skipped(road, i + 1)) continue;
+        if (skipped(road, i) || skipped(road, i + 1) || levelOf(road, i) !== 0) continue;
         const [a, b] = [road.points[i], road.points[i + 1]];
         const pa = this.map.project(a), pb = this.map.project(b);
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
@@ -937,6 +950,7 @@ export class Editor {
     let cross: { p: LngLat; dist: number; along: number } | null = null;
     for (const road of close) {
       for (let i = 0; i < road.points.length - 1; i++) {
+        if (levelOf(road, i) !== 0) continue;
         const [a, b] = [this.map.project(road.points[i]), this.map.project(road.points[i + 1])];
         const ex = b.x - a.x, ey = b.y - a.y;
         const den = hit.d[0] * ey - hit.d[1] * ex;

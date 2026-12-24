@@ -801,6 +801,13 @@ export class Simulation {
     }
   }
 
+  /** Ebene, auf der das Fahrzeug fährt (Front): 0 = Gelände, Brücke > 0, Tunnel < 0 */
+  levelOf(v: Vehicle): number {
+    const t = v.track;
+    if (t.lane) return t.lane.edge.level ?? 0;
+    return t.conn ? (t.conn.node.level ?? 0) : 0;
+  }
+
   /** Mitte und Richtung für die Anzeige (nur neu, wenn sich das Fahrzeug bewegt hat) */
   displayPose(v: Vehicle) {
     if (v.pt === v.track && v.ps === v.s) return;

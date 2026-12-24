@@ -138,3 +138,24 @@ scenes.cluster = {
     road('rk-quer', [[782, 60], [782, 0], [782, -60]], wohn()),
   ],
 };
+// Brücke über eine Straße: Nord-Süd-Straße steigt als Brücke über die Hauptstraße (ohne Knoten),
+// dazu eine Einmündung auf der Brücke (Kreuzung auf Ebene 1)
+const bridgeAt = (from, to, layer = 1) => [{ kind: 'bridge', layer, from, to }];
+scenes.bridge = {
+  version: 1, name: 'Brücke über Straße', view: { center: ll(0, 0), zoom: 17.6 },
+  roads: [
+    road('unten', [[-90, 0], [90, 0]], haupt()),
+    { ...road('bruecke', [[0, -90], [0, -30], [0, 12], [0, 30], [0, 90]], wohn()), structures: bridgeAt(1, 3) },
+    { ...road('rampe', [[0, 12], [35, 40], [80, 55]], wohn()), structures: bridgeAt(0, 1) },
+  ],
+};
+// Tunnel unter einer Kreuzung: Ampelkreuzung, darunter quer ein Tunnel mit Portalen
+scenes.tunnel = {
+  version: 1, name: 'Tunnel unter Kreuzung', view: { center: ll(0, 0), zoom: 17.4 },
+  junctions: { [key(ll(0, 0))]: { ...sig, crossing: 'zebra' } },
+  roads: [
+    road('ow', [[-90, 0], [0, 0], [90, 0]], haupt()),
+    road('ns', [[0, -90], [0, 0], [0, 90]], wohn()),
+    { ...road('tunnel', [[-90, -75], [-40, -33], [40, 33], [90, 75]], [S('sidewalk', 1), S('drive', 3.5, -1), S('drive', 3.5, 1), S('sidewalk', 1)]), structures: [{ kind: 'tunnel', layer: -1, from: 1, to: 2 }] },
+  ],
+};

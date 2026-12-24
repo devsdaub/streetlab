@@ -34,6 +34,8 @@ export interface EdgeDef {
   lanes: LaneDef[];
   /** zulässige Geschwindigkeit (m/s) */
   speed: number;
+  /** Ebene: 0 = Gelände, Brücke > 0, Tunnel < 0 */
+  level: number;
 }
 
 export interface NodeDef {
@@ -45,6 +47,8 @@ export interface NodeDef {
   junctionKind: JunctionKind;
   /** Kreisverkehr: Radius der Mittellinie der Kreisfahrbahn (m) */
   ring?: number;
+  /** Ebene, wenn alle Kanten dort auf derselben liegen (sonst 0) */
+  level: number;
 }
 
 export interface ConnDef {
@@ -93,8 +97,8 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     let n = nodes.get(key);
     if (!n) {
       const st = { ...defaultJunction(), ...project.junctions?.[key] };
-      const kind = key.startsWith('end:') ? 'end' : key.startsWith('sec:') || key.startsWith('ev:') ? 'pass' : 'junction';
-      n = { id: `n${nodes.size}`, key, pos: proj.fwd(at), kind, control: controlOf(st), junctionKind: st.kind };
+      const kind = key.startsWith('end:') ? 'end' : key.startsWith('sec:') || key.startsWith('ev:') || key.startsWith('st:') ? 'pass' : 'junction';
+      n = { id: `n${nodes.size}`, key, pos: proj.fwd(at), kind, control: controlOf(st), junctionKind: st.kind, level: 0 };
       if (kind === 'junction' && st.kind !== 'cross') n.ring = st.rbRadius - st.rbLane / 2;
       nodes.set(key, n);
     }
@@ -145,6 +149,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
         shape: ref,
         lanes,
         speed: speedKmh / 3.6,
+        level: seg.level,
       };
       edges.push(e);
       edgeOf.set(`${seg.id}|${forward ? 'f' : 'b'}`, e);
@@ -155,6 +160,13 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   const degree = new Map<string, number>();
   for (const s of segments) if (!inner.has(s.id)) for (const k of [s.start, s.end]) if (k) degree.set(areaOf.get(k)?.key ?? k, (degree.get(areaOf.get(k)?.key ?? k) ?? 0) + 1);
   for (const n of nodes.values()) if (n.kind === 'junction' && (degree.get(n.key) ?? 0) <= 2) n.kind = 'pass';
+  // Ebene der Knoten: alle anliegenden Kanten gleich (Kreuzung auf der Brücke), sonst Gelände
+  const levels = new Map<string, Set<number>>();
+  for (const e of edges) for (const k of [e.from, e.to]) (levels.get(k) ?? levels.set(k, new Set()).get(k)!).add(e.level);
+  for (const n of nodes.values()) {
+    const l = levels.get(n.id);
+    n.level = l && l.size === 1 ? [...l][0] : 0;
+  }
 
   // ---- Verbindungen aus dem Kreuzungseditor ----
   /** Arm-ID `Straßenzug:a|b`: a = Straßenzug beginnt am Knoten */
