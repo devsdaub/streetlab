@@ -46,17 +46,39 @@ Fahrzeugen bedienbar.
 
 ## Knoten
 
-- Ampel: Signalprogramm (siehe unten). Linksabbieger warten bei bedingt verträglichem Grün auf
-  den Gegenverkehr, in geschützten Phasen nicht.
-- Vorfahrt, Stopp, rechts vor links: Konfliktpunkte zwischen den Fahrwegen; eingefahren wird nur,
-  wenn kein kreuzendes Fahrzeug den Punkt noch vor sich hat.
-- Kreuzung nicht blockieren: Einfahrt nur, wenn hinter dem Knoten Platz ist (auch für Fahrzeuge,
-  die schon dorthin unterwegs sind). Wer lange auf Platz wartet, bekommt ihn zuerst (Reißverschluss).
-- Im Knoten wird eine Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert.
+- Ampel: Signalprogramm (siehe unten). Linksabbieger bei bedingt verträglichem Grün warten auf eine
+  Lücke im Gegenverkehr (siehe Zeitlücken), in geschützten Phasen nicht. Wer lange gewartet hat,
+  räumt bei Gelb die Kreuzung.
+- Vorfahrt per Schild: Rang nach HBS — Hauptstrom geradeaus/rechts (1), links von der Hauptstraße und
+  rechts aus der Nebenstraße (2), Kreuzen (3), links aus der Nebenstraße (4). Rollen je Arm aus dem
+  Kreuzungseditor bzw. dem OSM-Import (höhere Straßenart = Vorfahrt). „Vorfahrt achten“: langsam
+  (unter 3 m/s) an die Wartelinie, Stopp: anhalten, dann Zeitlücke prüfen.
+- Rechts vor links, Haltlinien: gleichrangig — eingefahren wird, wenn kein kreuzendes Fahrzeug den
+  Konfliktpunkt noch vor sich hat und niemand zugleich am Einfädelpunkt ankommt.
+- **Zeitlücken**: Nachrangige fahren, wenn kein bevorrechtigtes Fahrzeug (im Knoten, auf der Zufahrt
+  oder bis zwei Strecken davor) seinen Konflikt- bzw. Einfädelpunkt erreicht, bevor sie selbst dort
+  sind plus Sicherheitszeit (Rang 2/3/4: 1/1,5/2 s, Linksabbieger an der Ampel 0 s), und keines näher
+  als 15 m ist. Daraus ergeben sich Grenzzeitlücken von etwa 6 s (Vorfahrt) bzw. 4,5–5 s
+  (Linksabbieger an der Ampel). Nach 30 s Warten werden die Lücken kleiner, nach 90 s drängt man sich
+  hinein (nur noch Konflikte im Knoten). Fahrwege derselben Zufahrt sind Folgefahrt, kein Konflikt.
+- Abbiegen mit Kurvengeschwindigkeit aus dem kleinsten Radius des Fahrwegs (Querbeschleunigung
+  4 m/s², 4–12 m/s).
+- Kreuzung nicht blockieren: Einfahrt nur, wenn direkt hinter dem Knoten kein langsames Fahrzeug steht
+  und hinter dem Knoten (auch über Übergänge) genug freie Länge für alle bleibt, die schon dorthin
+  unterwegs sind. Fahrende Kolonnen zählen nicht als belegt — sie fahren weiter. Wer lange auf Platz
+  wartet, bekommt ihn zuerst (Reißverschluss).
+- Haltlinie: Fahrzeuge halten 1 m davor.
+- Im Knoten wird eine Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert. Ein
+  Fahrzeug im Knoten, das den Konfliktpunkt sicher räumt, bevor man selbst dort ist (zügig unterwegs,
+  1,5 s Abstand), hält bevorrechtigte Fahrzeuge weiter weg nicht auf.
 - Gegenseitige Blockade: steht der Knoten still und das kreuzende Fahrzeug wartet weit vor dem
-  Konfliktpunkt, darf gefahren werden, wenn der eigene Weg frei ist (ersetzt das frühere pauschale
-  Auflösen nach 10 s).
-- Kreisverkehr: Einfahrt bei ausreichender Lücke auf der Kreisfahrbahn.
+  Konfliktpunkt, darf gefahren werden, wenn der eigene Weg frei ist.
+- Kreisverkehr: Einfahrt, wenn das nächste Fahrzeug auf dem Ring die Einfahrt erst erreicht, nachdem
+  man selbst auf dem Ring ist (plus 0,5 s), mindestens 8 m entfernt ist und das vorige um eine
+  Fahrzeuglänge vorbei ist. Vorausfahrende derselben Spur regelt die Folgefahrt. Ringgeschwindigkeit
+  aus dem Radius (Querbeschleunigung 4 m/s²).
+- Spurwechsel: freiwillig nicht in den letzten 40 m vor der Haltlinie und nicht in den ersten 30 m
+  einer Spur; innerorts (bis 54 km/h) ohne Rechtsfahrgebot.
 
 ## Signalprogramme
 
@@ -65,14 +87,23 @@ Je Ampelknoten (Kreuzungseditor → „Signalprogramm“):
 - **Zwei Phasen**: je Achse eine Phase, Linksabbieger bedingt verträglich. Vorgabe 25 s Grün.
 - **Links geschützt**: je Achse geradeaus/rechts, danach eigene Linksabbiegerphase (20 s / 8 s).
 - **Je Zufahrt**: jede Zufahrt einzeln (15 s).
-- Nach jeder Phase 3 s Gelb und 2 s Räumzeit. Umlauf = Summe.
+- Nach jeder Phase 3 s Gelb und 2 s Räumzeit (Zwischenzeit 5 s). Umlauf = Summe.
+- **Automatisch** (Vorgabe, solange keine Grünzeiten gesetzt sind): Umlauf und Grünzeiten nach
+  Webster aus den Belastungsgraden y = q/s je Phase (maßgebend die stärkste Zufahrt, s = 1.800 Kfz/h
+  je Streifen): C = (1,5 · L + 5) / (1 − Y) mit 4 s Verlustzeit je Phase, begrenzt auf 60–90 s,
+  Grünzeiten im Verhältnis der y, mindestens 8 s. Anfangs aus der Menge nach Straßenart geschätzt,
+  dann alle 5 min zum Umlaufbeginn aus der Messung (bediente Fahrzeuge plus Zuwachs des Rückstaus).
+  Im Kreuzungseditor „Grünzeiten: Automatisch | Fest“ (Fest übernimmt die Regler); eigene
+  Grünzeiten (Regler, Grüne Welle) schalten auf Fest, „Zurücksetzen“ wieder auf Automatisch.
+  Bedientest: `scripts/e2e/signals.test.mjs`.
 - **Versatz**: Lage des Umlaufs zur Simulationsuhr. Ohne Angabe zufällig je Knoten.
 - **Grüne Welle**: für eine Zufahrt („Hauptstraße · nach Ost“) werden alle Ampeln geradeaus auf
   diesem Straßenzug (stromauf und stromab) auf einen gemeinsamen Umlauf gebracht (Mehrzeit an die
   Phase der Welle) und so versetzt, dass eine Kolonne mit 50 km/h bei Grünbeginn ankommt.
 
 Gespeichert in `project.sim.signals` je Knoten-ID des Straßennetzes:
-`{ mode?: 'zwei'|'geschuetzt'|'arme', greens?: number[], offset?: number }`.
+`{ mode?: 'zwei'|'geschuetzt'|'arme', greens?: number[], offset?: number }` (ohne `greens`:
+automatisch).
 
 ## Nachfrage
 
@@ -227,6 +258,78 @@ gemeldet; eindeutig wird es mit ID oder Koordinate), dann Koordinate (nächstes 
 Umkreis von 150 m). Mehrere Zeilen für dieselbe Zufahrt und Stunde werden addiert. Zählstellen
 mitten im Netz werden nicht kalibriert, sondern als „nicht gefunden“ gemeldet.
 
+## Leistungsfähigkeit
+
+`node scripts/capacity-test.mjs [a|b|c|d|e|f]` misst mit Übersättigung (deterministisch, Mischverkehr
+80 % Pkw, 10 % Transporter, 6 % Lkw, 4 % Bus) und vergleicht mit HBS-Größenordnungen:
+
+- **a)** Ampelzufahrt geradeaus, 1/2/3 Streifen, 120 s Grün nach 70 s Rot: Zeitlücken an der
+  Haltlinie ab dem 5. Fahrzeug je Streifen, Anfahrverlust am 10. Fahrzeug.
+- **b)** Umlauf 60/90 s mit 50 % Grün: Abfluss über 20 min.
+- **c)** Linksabbieger ohne Gegenverkehr (Sättigung) und gegen 300/600 Kfz/h (180 s Grün je 193 s).
+  Richtwert: Lückenmodell mit tg 4,5 s, tf 2,5 s und 2 Nachzüglern je Umlauf auf den *gemessenen*
+  Lücken des Gegenstroms; die HBS-Formel (Siegloch, zufällige Ankünfte) zur Information.
+- **d)** Vorfahrt: Nebenrichtung kreuzt, Hauptstrom je zur Hälfte aus beiden Richtungen. Richtwert
+  Siegloch mit tg 6 s, tf 3 s sowie Lückenmodell auf den gemessenen Lücken.
+- **e)** Kreisverkehr einstreifig (Ring 11,75 m): Zufahrt über dem gemessenen Kreisstrom an der
+  Einfahrt. Richtwert HBS 2015 C = 1.218 − 0,74 · qK sowie Lückenmodell (tg 4,1 s, tf 2,9 s).
+- **f)** Netze 30 min ab 8 Uhr, 100 % Nachfrage, mit Verkehr begonnen: Stau-Szenario (Hauptstraße mit
+  Wohnstraßen) und Stuttgart-Mitte (wie `demand-test`, Mittel aus drei Importen, weil die IDs beim
+  Import die Reihenfolge im Netz und damit den Verlauf ändern).
+
+Grenzwerte im Test: ±15 % (Sättigung, Abfluss, Lückenmodell) bzw. ±20 % (Siegloch, Kreisel-Formel);
+Zeilen mit „Info“ werden nur angezeigt. „vorher“ = Stand f0f9100 mit demselben Messstand.
+
+| Messstand | Richtwert | vorher | nachher |
+| --- | --- | --- | --- |
+| a) Sättigung je Streifen, 1 / 2 / 3 Streifen | 1.900 Kfz/h (1.800–2.000) | 676 / 729 / 695 | 1.748 / 1.771 / 1.759 |
+| a) Zeitlücke beim Abfluss (1 Streifen) | 1,8–2,0 s | 5,32 s | 2,06 s |
+| a) Anfahrverlust je Grünbeginn | ~2 s | – (kein Abfluss im Takt) | 2,6 s |
+| b) Umlauf 60 s / 90 s, 50 % Grün | 950 Kfz/h | 381 / 375 | 843 / 882 |
+| c) Linksabbieger ohne Gegenverkehr | 1.615 Kfz/h (HBS-Abminderung 0,85) | 669 | 1.454 |
+| c) Linksabbieger gegen 300 Kfz/h | 1.072 (Lückenmodell) · 1.048 (Formel) | 444 | 980 |
+| c) Linksabbieger gegen 600 Kfz/h | 820 (Lückenmodell) · 793 (Formel) | 408 | 752 |
+| d) Nebenrichtung bei Hauptstrom 0 | 1.200 Kfz/h | 716 | 1.252 |
+| d) … bei 300 Kfz/h | 825 (Formel) · 800 (Lückenmodell) | 564 | 776 |
+| d) … bei 600 Kfz/h | 567 (Formel) · 524 (Lückenmodell) | 452 | 496 |
+| d) … bei 900 Kfz/h (Info) | 390 (Formel) · 320 (Lückenmodell) | 360 | 264 |
+| d) Hauptstrom fließt (300/600/900) | = Nachfrage | 296 / 556 / 736 | 316 / 600 / 948 |
+| e) Kreisel-Zufahrt bei leerem Kreis | 1.218 Kfz/h (1.200–1.400) | 696 | 1.432 |
+| e) … bei Kreisstrom ~400 | 913 (Formel) · 860 (Lückenmodell) | 304 (Kreisstrom 336) | 860 (412) |
+| e) … bei Kreisstrom ~800 (Formel: Info) | 614 (Formel) · 452 (Lückenmodell) | 352 (Kreisstrom 312) | 404 (816) |
+| e) … bei Kreisstrom ~1.100 (Info) | 380 (Formel) · 188 (Lückenmodell) | 320 (Kreisstrom 336) | 144 (1.132) |
+| f) Stau-Szenario: Warten / Verlustzeit / Durchsatz | 0 | 0 / 19 s / 1.336 | 0 / 13 s / 1.252 |
+| f) Stuttgart-Mitte: Warten an Zufahrten | klein | 511 (366–707) | 165 (108–216) |
+| f) Stuttgart-Mitte: ⌀ Verlustzeit | – | 227 s | 146 s |
+| f) Stuttgart-Mitte: Durchsatz (Nachfrage 4.073 Kfz/h) | – | 2.163 Kfz/h | 2.893 Kfz/h |
+| f) Stuttgart-Mitte: längster Rückstau | – | 143 m | 136 m |
+
+Lesehilfe: Vorher erreichte der Kreisstrom in e) die eingestellte Menge nicht (vor dem Kreisel
+gestaut), daher die kleinen Werte in Klammern. Die HBS-Formeln setzen zufällige Ankünfte voraus; in
+der Simulation fahren die bevorrechtigten Ströme dichter in Pulks (Folgefahrt, unterschiedliche
+Wunschgeschwindigkeiten), es bleiben weniger große Lücken — das Lückenmodell auf den gemessenen
+Lücken prüft daher das Verhalten der Wartepflichtigen (Grenz- und Folgezeitlücke) direkt.
+
+Ursachen des Staus vorher und was geändert wurde:
+
+- „Kreuzung nicht blockieren“ prüfte nur den Abstand zum letzten Fahrzeug hinter dem Knoten (plus
+  alle im Knoten). Eine anfahrende Kolonne stoppte so jedes zweite Fahrzeug (Zeitlücke 3/6 s,
+  ~680 Kfz/h). Jetzt zählt, ob hinter dem Knoten Platz bleibt; nur langsame Fahrzeuge direkt dahinter
+  sperren.
+- Einfädeln: Fahrwege auf dieselbe Spur (jede Ausfahrt hat mehrere) warteten auf ~6 s freie Zeit,
+  gerechnet aus dem Stand — auch zwischen parallelen Streifen und bei Gleichrangigen. Jetzt regelt die
+  Rangfolge; Gleichrangige halten nur bei gleichzeitiger Ankunft (±1,5 s, parallele Streifen ±0,8 s).
+- Vorfahrt per Schild wirkte nicht: Rollen kamen nicht im Spurnetz an, Haupt- und Nebenstrom waren
+  gleichrangig (Hauptstrom wartete auf die Nebenstraße). Jetzt Rang nach HBS mit Zeitlücken.
+- Ein Linksabbieger von der Hauptstraße wartete auf die Geradeausfahrer derselben Spur hinter sich
+  (gegenseitige Blockade) — Fahrwege derselben Zufahrt sind keine Konflikte mehr.
+- Kreisverkehr: zu vorsichtige Einfahrt (feste Mindestlücke, auch hinter dem eigenen Vordermann).
+- Fahrzeuge hielten 2,5 m vor der Haltlinie; Kurven 6 m/s fest; Spurwechsel direkt an der Einfahrt
+  und kurz vor der Haltlinie störten den Abfluss.
+- Fahrverhalten Pkw: T 1,0 s (vorher 1,2 s), a 2,0 m/s² (vorher 1,6) — ergibt ~1,85 s Zeitlücke
+  beim Abfluss (reiner Pkw-Verkehr ~1.950 Kfz/h, Mischverkehr ~1.760 Kfz/h).
+- Signalprogramme ohne Bezug zur Nachfrage (25/25 s): jetzt automatisch nach Webster.
+
 ## Auswertung
 
 - **Verkehrslage** je Straßenabschnitt und Richtung: grün (frei) über gelb, orange bis rot
@@ -258,6 +361,7 @@ node scripts/sim-demand.mjs                  # Ganglinie, Mengen, Zielgewicht, G
 node scripts/demand-test.mjs                 # Straßenart, Quellen, DTV, Sackgasse, Import-Marken, SVZ, Stau vorher/nachher
 node scripts/sim-signals.mjs                 # Phasen, kein Rot, geschützt links, Grüne Welle
 node scripts/sim-perf.mjs                    # Raster 16×16 mit 5.000 Fahrzeugen: Zeit je Schritt
+node scripts/capacity-test.mjs               # Leistungsfähigkeit: Ampel, Linksabbieger, Vorfahrt, Kreisel, Netze
 PORT=… node scripts/sim.mjs <ordner>         # Browser: Start, Zeitraffer, Umbau während der Fahrt
 PORT=… node scripts/sim-ui.mjs <ordner>      # Browser: alle Bedienelemente der Simulation
 PORT=… node scripts/sim-load.mjs <ordner>    # Browser: 5.000 Fahrzeuge, Bildrate, Zeitraffer
@@ -267,7 +371,12 @@ PORT=… node scripts/sim-load.mjs <ordner>    # Browser: 5.000 Fahrzeuge, Bildr
 
 - Busse fahren Wege wie Pkw (keine Linien, keine Haltestellen); Bahnen wählen ihr Ziel unter den
   Gleisenden.
-- Fußgänger und Radfahrer an Querungen werden nicht simuliert (Radfahrer fahren auf Radspuren).
+- Fußgänger und Radfahrer an Querungen werden nicht simuliert (Radfahrer fahren auf Radspuren);
+  Rechtsabbieger warten daher nie auf Fußgänger.
+- Gabelungen (zwei Arme fast geradeaus) behandelt der Kreuzungseditor beide als „geradeaus“; Pfeile
+  wie „rechts“ ordnen dort keine Fahrstreifen zu, alle Streifen führen in beide Arme.
+- Automatische Signalpläne sind nicht koordiniert (Versatz zufällig); die Grüne Welle setzt feste
+  Zeiten.
 - Zählstellen mitten im Netz werden nicht kalibriert (Zählwerte-CSV); DTV am Straßenzug wirkt nur
   an offenen Enden als Zufahrtsmenge, nicht als Kalibrierung der Wege.
 - Mengen ohne Zählung sind Schätzungen nach Straßenart, keine Messwerte.

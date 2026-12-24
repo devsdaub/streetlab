@@ -462,6 +462,8 @@ export function signalGroup(sim: SimView, store: Store, getBuilt: () => Built, k
     return Object.keys(res).length;
   };
   const waveMsg = h('div', { class: 'muted small', id: 'sim-wave-msg' }, sim.waveMsg);
+  // ohne Grünzeiten: automatisch aus der Nachfrage
+  const auto = !plan.greens?.length;
   return h(
     'section',
     { class: 'group sim-signal', 'data-signal': key },
@@ -471,6 +473,21 @@ export function signalGroup(sim: SimView, store: Store, getBuilt: () => Built, k
       plan.mode ?? 'zwei',
       (m: SignalMode) => set({ mode: m, offset: plan.offset }),
       'signal-mode',
+    ),
+    field(
+      'Grünzeiten',
+      segmented(
+        [
+          { value: 'auto', label: 'Automatisch', title: 'Umlauf und Grünzeiten nach Webster aus der gemessenen Nachfrage, alle 5 min neu' },
+          { value: 'fixed', label: 'Fest', title: 'Grünzeiten wie unten eingestellt' },
+        ],
+        auto ? 'auto' : 'fixed',
+        (v) => {
+          const { greens: _, ...rest } = plan;
+          set(v === 'auto' ? rest : { ...plan, greens: prog.phases.map((p) => p.green) });
+        },
+        'signal-auto',
+      ),
     ),
     phaseBand(prog),
     ...prog.phases.map((ph, i) =>
@@ -482,6 +499,7 @@ export function signalGroup(sim: SimView, store: Store, getBuilt: () => Built, k
     ),
     field('Versatz', slider(plan.offset ?? 0, 0, Math.round(prog.cycle), 1, (v) => set({ ...plan, offset: v }), (v) => `${v} s`), plan.offset === undefined ? 'nicht festgelegt: zufällig' : undefined),
     h('div', { class: 'muted small' }, `Umlauf ${prog.cycle.toFixed(0)} s · je Phasenwechsel ${AMBER} s Gelb und ${ALL_RED} s Räumzeit`),
+    auto ? h('div', { class: 'muted small sim-signal-auto' }, 'Umlauf und Grünzeiten aus der Nachfrage (Webster, 60–90 s), alle 5 min neu; die Regler zeigen die Vorgabe für „Fest“.') : null,
     h('div', { class: 'sim-sub' }, 'Grüne Welle (50 km/h)'),
     ...approaches.map((a) =>
       h(
