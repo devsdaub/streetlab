@@ -5,7 +5,7 @@
  */
 import { localProjection, offsetPolyline, type Vec } from './geometry';
 import type { JunctionInfo } from './junction';
-import { controlOf, defaultJunction, leftEdge, type Control, type EndRole, type JunctionKind, type LngLat, type Project, type RoadClass, type StripType } from './model';
+import { controlOf, defaultJunction, leftEdge, type ArmRole, type Control, type EndRole, type JunctionKind, type LngLat, type Project, type RoadClass, type StripType } from './model';
 import { networkGraph } from './render';
 import { endRoleOf, estimateRoadClass, nearBoxEdge, type EndWhy } from './simdemand';
 
@@ -71,6 +71,8 @@ export interface ConnDef {
   explicit: boolean;
   /** Haltlinie auf der Zufahrtsspur (vor der Querung); fehlt = Beginn des Fahrwegs */
   stop?: Vec;
+  /** Vorfahrt der Zufahrt (Vorfahrt per Schild, Allweg-Stopp) */
+  role?: ArmRole;
 }
 
 export interface Network {
@@ -237,7 +239,8 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       const li = eIn?.lanes.find((l) => l.stripId === link.from);
       const lo = eOut?.lanes.find((l) => l.stripId === link.to);
       if (!eIn || !eOut || !li || !lo) continue;
-      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop) });
+      const role = info.arms.find((a) => a.armId === inL.armId)?.role;
+      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}) });
     }
   }
 

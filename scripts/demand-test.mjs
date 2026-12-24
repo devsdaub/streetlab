@@ -21,6 +21,17 @@ const S = await import('./.build/sim.js');
 const Z = await import('./.build/svz.js');
 const M = await import('./.build/model.js');
 
+// IDs beim Import (Math.random) reproduzierbar: gleiches Netz bei jedem Lauf
+{
+  let a = 1;
+  Math.random = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 let failed = 0;
 const check = (ok, what) => (ok ? console.log(`ok   ${what}`) : (failed++, console.log(`FEHLER ${what}`)));
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
