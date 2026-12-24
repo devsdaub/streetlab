@@ -725,7 +725,8 @@ export class Simulation {
   // ---- Schritt -----------------------------------------------------------------
 
   step(dt: number) {
-    this.time += dt;
+    // auf µs runden, keine Summierfehler
+    this.time = Math.round((this.time + dt) * 1e6) / 1e6;
     this.stepNo++;
     this.spawn(dt);
     this.updateRing();

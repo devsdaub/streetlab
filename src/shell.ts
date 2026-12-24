@@ -184,7 +184,7 @@ export function mountShell(ctx: ShellContext) {
       icon: 'clock',
       run: () => {
         sim.speed = v;
-        panel.render();
+        sim.onChange();
       },
     })),
     {
