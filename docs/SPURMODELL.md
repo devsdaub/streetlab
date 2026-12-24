@@ -89,10 +89,10 @@ Jede Stufe endet mit grüner Testsuite (`scripts/all.sh`) und den Qualitätsrege
 
 Nahe Kreuzungsknoten gleicher Bauform bilden einen **Bereich** (`RoadRenderer.updateClusters` in
 `src/render.ts`): Zwei Knoten mit mindestens drei Armen gehören zusammen, wenn der Zug zwischen
-ihnen kürzer ist als der Platzbedarf beider Knoten (halbe Fahrbahnbreite der Querstraßen plus
-Eckradius, beim Kreisverkehr Radius plus Einfahrt; höchstens 30 m). Die kürzesten Verbindungen
-werden zuerst zusammengefasst, solange der Bereich höchstens 40 m groß bleibt und höchstens acht
-Knoten hat. Bestimmt wird je zusammenhängender Knotengruppe — so ist der schrittweise Aufbau gleich
+ihnen kürzer ist als der Platzbedarf beider Knoten (Länge der Ausrundung zu den Querstraßen:
+halbe Fahrbahnbreite plus Eckradius, an spitzen Ecken länger; beim Kreisverkehr Radius plus
+Einfahrt; höchstens 40 m). Die kürzesten Verbindungen werden zuerst zusammengefasst, solange der
+Bereich höchstens 50 m groß bleibt und höchstens acht Knoten hat. Bestimmt wird je zusammenhängender Knotengruppe — so ist der schrittweise Aufbau gleich
 dem vollständigen.
 
 - **Schlüssel** des Bereichs ist der führende Knoten (`clusterLead`: eingestellt vor Standard, Ampel

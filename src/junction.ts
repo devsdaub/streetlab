@@ -59,6 +59,8 @@ export interface ArmInput {
   length?: number;
   /** Länge ab Knoten mit gleichbleibendem Querschnitt (Pfeile nur dort) */
   uniform?: number;
+  /** Länge ab Knoten bis zum ersten Querschnittswechsel (Querungen nur davor) */
+  change?: number;
   /** Fingerabdruck des Arms (Geometrie + Querschnitt) für den Zwischenspeicher */
   sig?: string;
   /** Knoten-ID, an dem der Arm hängt (Kreuzungsbereich aus mehreren Knoten) */
@@ -686,7 +688,7 @@ export function buildJunction(
     // Fußgängerquerung nur über die Fahrstreifen — Radwege bekommen ihre eigene Furt
     const driven = a.strips.filter((s) => s.type === 'drive' || s.type === 'bus' || s.type === 'tram');
     // Querung nur, wenn sie samt Haltlinie in den eigenen Teil des Arms passt
-    const fits = a.trim + (roundabout ? 4 : 1) + CROSSING_LEN + 1.5 <= reach(a);
+    const fits = a.trim + (roundabout ? 4 : 1) + CROSSING_LEN + 1.5 <= Math.min(reach(a), (a.change ?? Infinity) - 1);
     const crossing = inner(a) || !fits ? 'none' : crossingOf(a);
     if (crossing !== 'none' && driven.length) {
       const [hi, lo] = [driven[0].l, driven[driven.length - 1].r];

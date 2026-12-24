@@ -589,6 +589,7 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     both: !!(c.start && c.end),
     length: c.length,
     uniform: uniformLength(c, atStart),
+    change: uniformLength(c, atStart) + TRANSITION / 2 + 2,
     sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
     ...(node ? { node } : {}),
     ...(internal ? { internal } : {}),
@@ -597,9 +598,9 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
 }
 
 /** Kreuzungsbereich: Verbindungsstücke bis zu dieser Länge (m) können Knoten zusammenfassen */
-const CLUSTER_MAX = 30;
+const CLUSTER_MAX = 40;
 /** größter Abstand zweier Knoten eines Bereichs (m) */
-const CLUSTER_SPAN = 40;
+const CLUSTER_SPAN = 50;
 /** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */
 const SHARE_RANGE = 70;
 
@@ -950,16 +951,23 @@ export class RoadRenderer {
   private need(k: string, c: Chain, junctions: Record<string, JunctionSettings>): number {
     const st = junctions[k];
     if (st && st.kind !== 'cross') return (st.rbRadius ?? 15) + (st.radius ?? 6) + 2;
-    const own = chainDir(c, c.start === k);
-    let w = 0;
+    const atK = c.start === k;
+    const own = chainDir(c, atK);
+    const r = st?.radius ?? defaultJunction().radius;
+    const hw = carriageway(atK ? c.profiles[0] : c.profiles[c.profiles.length - 1]) / 2;
+    let need = r;
     for (const a of this.armsAt(k)) {
       if (a.c === c) continue;
       const d = chainDir(a.c, a.atStart);
+      const cos = d[0] * own[0] + d[1] * own[1];
       // Fortsetzung geradeaus braucht keinen Platz entlang c
-      if (d[0] * own[0] + d[1] * own[1] < -0.82) continue;
-      w = Math.max(w, carriageway(a.atStart ? a.c.profiles[0] : a.c.profiles[a.c.profiles.length - 1]) / 2);
+      if (cos < -0.82) continue;
+      // Ausrundung zwischen c und dem Arm: Tangentenlänge auf c, spitze Ecken länger (gedeckelt)
+      const sin = Math.max(Math.sqrt(Math.max(0, 1 - cos * cos)), 0.5);
+      const w = carriageway(a.atStart ? a.c.profiles[0] : a.c.profiles[a.c.profiles.length - 1]) / 2;
+      need = Math.max(need, Math.min((w + r) / sin + Math.max(0, (hw + r) * cos) / sin, w + r + 15));
     }
-    return w + (st?.radius ?? defaultJunction().radius);
+    return need;
   }
 
   /** Länge des Zugs ab diesem Ende, die dem Knoten dort zusteht */

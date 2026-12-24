@@ -215,7 +215,8 @@ export function stripDecor(
       if (word) {
         // Schrift auf der Fahrbahn, in Fahrtrichtung lesbar, 9 m hinter jedem Pfeil
         const big = strip.type === 'bike' ? [1.2, 0.42] : [2.4, 0.7];
-        const textAt = at.length ? at : [L / 2];
+        // ohne Platz für Pfeile nur bei freiem Stück (nicht in Kreuzungen)
+        const textAt = at.length ? at : b - a > 2 ? [(a + b) / 2] : [];
         for (const s of textAt) placeShapes(s - 9 * k, fitToLane(roadText(word, big[0], big[1]), w), k, out.markings);
       }
       if (!at.length && b - a > 2) at = [(a + b) / 2];
