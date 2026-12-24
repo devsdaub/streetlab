@@ -71,12 +71,18 @@ export class MapEditor {
   private render() {
     const t = this.target;
     if (!t) return;
-    // Fokus in einem Eingabefeld des Felds nicht durch Neuaufbau verlieren
-    if (this.dock.contains(document.activeElement) && document.activeElement?.tagName === 'INPUT') return;
+    // Texteingabe nicht durch Neuaufbau stören
+    const active = document.activeElement;
+    const focused = active instanceof HTMLInputElement && this.dock.contains(active) ? active : null;
+    if (focused && focused.type !== 'range' && focused.type !== 'checkbox') return;
+    const at = focused ? [...this.dock.querySelectorAll('input')].indexOf(focused) : -1;
     const content = t.kind === 'strip' ? this.stripView(t) : t.kind === 'transition' ? this.transitionView(t.key) : this.nodeView(t.key);
     if (!content) return this.close();
     content.prepend(h('button', { class: 'dock-close', title: 'Schließen (Esc)', onclick: () => this.close() }, icon('close', 14)));
     this.dock.replaceChildren(h('div', { class: 'dock-card' }, content));
+    // Schieber behält den Fokus (Tastatur)
+    const again = at >= 0 ? this.dock.querySelectorAll('input')[at] : undefined;
+    if (again && again.type === focused?.type) again.focus();
   }
 
   private stripView(t: Extract<Target, { kind: 'strip' }>) {

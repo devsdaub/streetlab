@@ -517,10 +517,8 @@ export class Editor {
   }
 
   private startDrag(target: NetDrag, at: { x: number; y: number }, merge: string, insert?: LngLat) {
+    // Ebene „active“ erst bei Bewegung (Klick bleibt Klick)
     this.drag = { ...target, start: { x: at.x, y: at.y }, moved: false, merge, insert };
-    const net = this.store.project.net;
-    const ids = target.kind === 'node' ? corridorsAt(net, target.id).map((c) => c.id) : [target.cid];
-    this.onDragStart(new Set(ids));
   }
 
   /** Mittelpunkt einer Strecke ziehen: neuer Stützpunkt der Straße an dieser Stelle */
@@ -675,8 +673,12 @@ export class Editor {
     const noSnap = this.noSnap(e);
     if (this.drag) {
       const d = this.drag;
-      if (!d.moved && Math.hypot(e.point.x - d.start.x, e.point.y - d.start.y) < 2) return;
-      d.moved = true;
+      if (!d.moved) {
+        if (Math.hypot(e.point.x - d.start.x, e.point.y - d.start.y) < 2) return;
+        d.moved = true;
+        const n = this.store.project.net;
+        this.onDragStart(new Set(d.kind === 'node' ? corridorsAt(n, d.id).map((c) => c.id) : [d.cid]));
+      }
       if (d.insert && d.kind === 'shape') {
         const { cid, i, insert } = d;
         d.insert = undefined;
@@ -741,8 +743,8 @@ export class Editor {
     if (!this.drag) return;
     const d = this.drag;
     this.drag = null;
-    this.onDragEnd();
     if (!d.moved) return;
+    this.onDragEnd();
     this.suppressClickUntil = performance.now() + 100;
     // Knoten auf einen anderen Knoten oder eine Straße gezogen: ausdrücklich verbinden
     // (nur einrasten — neue Kreuzungen entstehen beim Ziehen nicht)

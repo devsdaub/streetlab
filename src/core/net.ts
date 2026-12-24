@@ -419,7 +419,7 @@ export interface DerivedRoad {
 
 /**
  * Straße im Darstellungsformat für einen Straßenzug. Querschnitts-Ereignisse werden zu Abschnitten;
- * liegt ein Ereignis nicht (±1 m) auf einem Stützpunkt, wird dort ein Hilfspunkt eingefügt — bei
+ * liegt ein Ereignis nicht (±0,5 m) auf einem Stützpunkt, wird dort ein Hilfspunkt eingefügt — bei
  * geglätteten Straßen auf der Kurve, damit sie sich nicht verbiegt (das Netz bleibt unberührt).
  */
 export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
@@ -446,9 +446,16 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
   c.cross.forEach((ev, k) => {
     if (k === 0) return;
     const s = ev.at * base.length;
-    const vertex = items.find((x) => x.ref.kind === 'shape' && x.ev === undefined && Math.abs(x.s - s) < 1);
+    const p = placeAt(ev.at);
+    // Abstand zum Stützpunkt, geglättet auf der Kurve
+    const near = (x: Item) => {
+      if (!smooth) return Math.abs(x.s - s) < 0.5;
+      const [u, v] = [base.proj.fwd(p), base.proj.fwd(x.p)];
+      return Math.hypot(u[0] - v[0], u[1] - v[1]) < 0.5;
+    };
+    const vertex = items.find((x) => x.ref.kind === 'shape' && x.ev === undefined && near(x));
     if (vertex) vertex.ev = k;
-    else if (s > 0.01 && s < base.length - 0.01) items.push({ s, p: placeAt(ev.at), ref: { kind: 'event' }, ev: k });
+    else if (s > 0.01 && s < base.length - 0.01) items.push({ s, p, ref: { kind: 'event' }, ev: k });
   });
   // Bauwerksgrenzen: vorhandener Punkt (±0,5 m) oder Hilfspunkt
   const spanItems = (c.structures ?? []).map((x) =>

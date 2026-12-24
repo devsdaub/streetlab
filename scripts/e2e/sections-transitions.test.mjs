@@ -220,8 +220,6 @@ async function brushAllee(app, expect) {
 /** Klick auf den Knoten öffnet ihn im Inspektor */
 async function selectNode(app, expect, x, y) {
   await app.tool('select');
-  // Auswahl aufheben: Griff-Klick wählt unzuverlässig
-  if ((await ui(app)).sel) await app.key('Escape');
   await app.click(x, y);
   await app.settled();
   await expect.poll(async () => (await app.ev(() => window.__streetlab.editor.selectedNode)) !== null, { message: 'Knoten gewählt' });
@@ -969,6 +967,38 @@ test('Abschnitte: zweimal Linksabbieger ergibt einen zweiten Abbiegestreifen', o
   await healthy(app, expect);
   await app.undo();
   expect((await crossOf(app, 'W'))[1].strips.filter((s) => s.turn === 'left').length, 'Rückgängig: ein Linksabbieger').toBe(1);
+});
+
+test('Abschnitte: Klick auf die Kreuzungsmitte bei gewählter Straße wählt jedes Mal den Knoten', opt(cross4()), async ({ page, app, expect }) => {
+  await app.tool('section');
+  await chooseTarget(app, 'bridge');
+  await brushDrag(app, expect, [20, 0.5], [60, 0.5]);
+  await chooseTarget(app, 'profile');
+  await app.tool('select');
+  for (let i = 0; i < 12; i++) {
+    // E wählen, dann Klick auf den Endpunkt-Griff in der Mitte
+    await app.click(40, 0.5);
+    await app.settled();
+    await expect.poll(async () => (await ui(app)).sel === 'E', { message: `Versuch ${i + 1}: E gewählt` });
+    // langsamer Klick: Karte rendert zwischen Drücken und Loslassen
+    const c = await app.px(0, 0);
+    await page.mouse.move(c.x, c.y, { steps: 4 });
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    // ohne Bewegung bleibt die Kreuzung in ihrer Ebene
+    const hold = await app.ev(([x, y]) => {
+      const m = window.__streetlab.map;
+      const r = m.getContainer().getBoundingClientRect();
+      const box = [[x - r.left - 3, y - r.top - 3], [x - r.left + 3, y - r.top + 3]];
+      return m.queryRenderedFeatures(box).filter((f) => f.properties?.node).map((f) => f.layer.id);
+    }, [c.x, c.y]);
+    expect(hold.some((id) => id.startsWith('surfaces-') && id !== 'surfaces-active'), `Versuch ${i + 1}: Kreuzung beim Drücken auf der Karte (${hold})`).toBeTruthy();
+    await page.mouse.up();
+    await app.settled();
+    const s = await app.ev(() => [window.__streetlab.editor.selectedId, window.__streetlab.editor.selectedNode]);
+    expect(s[0] === null && s[1] !== null, `Versuch ${i + 1}: Knoten gewählt (${JSON.stringify(s)})`).toBeTruthy();
+  }
+  expect(app.errors).toEqual([]);
 });
 
 // ---------------------------------------------------------------- Rückgängig, Neuladen
