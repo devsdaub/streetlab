@@ -238,7 +238,7 @@ export class Store {
   private emergencyCopy() {
     if (!this.lib || this.readonly || !this.projectId || this.savedRev === this.rev) return;
     try {
-      localStorage.setItem(PENDING_KEY, JSON.stringify({ id: this.projectId, json: serialize(this.doc()) }));
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ id: this.projectId, json: this.json() }));
     } catch {
       /* zu groß für localStorage: bleibt beim Speichern in IndexedDB */
     }
@@ -253,6 +253,30 @@ export class Store {
   /** gespeicherter Stand (ohne abgeleitete Straßen) */
   doc(): ProjectDoc {
     return toDoc(this.project);
+  }
+
+  /** Text je Knoten bzw. Straßenzug, bis er sich ändert (Speichern großer Netze) */
+  private jsonOf = { nodes: new Map<string, string>(), corridors: new Map<string, string>() };
+
+  /** Datei-Inhalt wie serialize(doc()), unveränderte Objekte aus dem Zwischenspeicher */
+  json(): string {
+    const doc = this.doc();
+    const net = doc.net;
+    const keys = Object.keys(net);
+    if (keys.length !== 2 || keys[0] !== 'nodes' || keys[1] !== 'corridors') return serialize(doc);
+    const part = (kind: 'nodes' | 'corridors') => {
+      const all = net[kind] as Record<string, object>;
+      const cache = this.jsonOf[kind];
+      const out: string[] = [];
+      for (const id of Object.keys(all)) {
+        let t = cache.get(id);
+        if (t === undefined) cache.set(id, (t = `${JSON.stringify(id)}:${JSON.stringify(all[id])}`));
+        out.push(t);
+      }
+      return out.join(',');
+    };
+    const head = JSON.stringify({ ...doc, net: undefined });
+    return `${head.slice(0, -1)}${head.length > 2 ? ',' : ''}"net":{"nodes":{${part('nodes')}},"corridors":{${part('corridors')}}}}`;
   }
 
   on(fn: Listener) {
@@ -295,6 +319,8 @@ export class Store {
 
   private rebuildAll() {
     const net = this.project.net;
+    this.jsonOf.nodes.clear();
+    this.jsonOf.corridors.clear();
     this.index.build(net);
     attachLookup(net, this.index);
     this.roadById.clear();
@@ -346,12 +372,38 @@ export class Store {
     this.setLinks(`n:${id}`, d.links);
   }
 
-  /** Straßenliste in der Reihenfolge des Netzes */
-  private collectRoads() {
+  /** Stelle jeder Straße in project.roads */
+  private roadPos = new Map<string, number>();
+
+  /**
+   * Straßenliste in der Reihenfolge des Netzes (immer eine neue Liste). Nur geänderte Straßen:
+   * an ihrer Stelle ersetzen; kommen Straßen hinzu oder fallen weg, ganz neu.
+   */
+  private collectRoads(changed?: Iterable<string>) {
+    if (changed) {
+      const roads = this.project.roads.slice();
+      let same = true;
+      for (const id of changed) {
+        const i = this.roadPos.get(id), r = this.roadById.get(id);
+        if (i !== undefined && r) roads[i] = r;
+        else if (i !== undefined || r) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        this.project.roads = roads;
+        return;
+      }
+    }
     const roads: Road[] = [];
+    this.roadPos.clear();
     for (const id of Object.keys(this.project.net.corridors)) {
       const r = this.roadById.get(id);
-      if (r) roads.push(r);
+      if (r) {
+        this.roadPos.set(id, roads.length);
+        roads.push(r);
+      }
     }
     this.project.roads = roads;
   }
@@ -360,10 +412,12 @@ export class Store {
   private refresh(corridors: Iterable<string>, nodes: Iterable<string>) {
     const nodeSet = new Set(nodes);
     const affected = this.index.update(this.project.net, corridors, nodeSet);
+    for (const id of affected) this.jsonOf.corridors.delete(id);
+    for (const id of nodeSet) this.jsonOf.nodes.delete(id);
     for (const id of affected) this.deriveCorridor(id);
     for (const id of nodeSet) this.deriveNodeView(id);
     this.lastChange = { corridors: affected, nodes: nodeSet };
-    this.collectRoads();
+    this.collectRoads(affected);
   }
 
   // ---- Bearbeiten ------------------------------------------------------------------
@@ -463,7 +517,7 @@ export class Store {
   /** Schritt anwenden; liefert den Gegenschritt (für Wiederholen bzw. Rückgängig) */
   private apply(entry: UndoEntry): UndoEntry {
     if (entry.full) {
-      const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) };
+      const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map(), full: this.json() };
       // Ansicht und Simulationseinstellungen bleiben (kein Teil von Rückgängig)
       const { view, basemap, sim } = this.project;
       const doc = migrate(entry.full).doc;
@@ -523,7 +577,7 @@ export class Store {
   /** ganzes Projekt ersetzen (Öffnen einer Datei, Tests); rückgängig machbar */
   replace(raw: unknown) {
     const m = migrate(raw);
-    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) });
+    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: this.json() });
     this.redoStack = [];
     this.setDoc(m.doc);
     this.loadNotes = m.warnings;
@@ -549,7 +603,7 @@ export class Store {
 
   /** Altweg: ganzen Stand als Rückgängig-Punkt merken (vor direkten Änderungen ohne edit) */
   checkpoint() {
-    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: serialize(this.doc()) });
+    this.undoStack.push({ corridors: new Map(), nodes: new Map(), fields: new Map(), full: this.json() });
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
     this.redoStack = [];
   }
@@ -606,7 +660,7 @@ export class Store {
     this.setSaveState('saving');
     this.saving = (async () => {
       try {
-        const json = serialize(this.doc());
+        const json = this.json();
         await this.lib!.writeDoc(id, json, this.project.name);
         this.savedBytes = json.length;
         await this.writeFile(json);
@@ -770,7 +824,7 @@ export class Store {
     this.handle = h;
     await this.lib.setHandle(this.projectId, h);
     this.setFile({ name: h.name, state: 'ok' });
-    await this.writeFile(serialize(this.doc()), true);
+    await this.writeFile(this.json(), true);
   }
 
   /** Projektdatei öffnen und verknüpfen (neues Projekt im Browser) */
@@ -801,7 +855,7 @@ export class Store {
     const perm = (await this.handle.requestPermission?.({ mode: 'readwrite' })) ?? 'granted';
     if (perm !== 'granted') return this.setFile({ name: this.handle.name, state: 'permission' });
     this.setFile({ name: this.handle.name, state: 'ok' });
-    await this.writeFile(serialize(this.doc()), true);
+    await this.writeFile(this.json(), true);
   }
 
   private async writeFile(json: string, force = false) {
