@@ -273,29 +273,29 @@ map.on('load', () => {
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId) {
       const road = store.road(editor.selectedId);
       if (road) panel.deleteRoad(road);
-    } else if (e.key.toLowerCase() === 'd') {
+    } else if (e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'draw' ? 'select' : 'draw');
     } else if (e.key === ' ') {
       e.preventDefault();
       if (simView.running) simView.pause();
       else simView.start();
-    } else if (e.key.toLowerCase() === 'v') {
+    } else if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey) {
       editor.setMode('select');
     } else if (e.key === 'Enter' && editor.mode === 'curve') {
       editor.setMode('select');
     } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'roundabout' ? 'select' : 'roundabout');
-    } else if (e.key.toLowerCase() === 'g') {
+    } else if (e.key.toLowerCase() === 'g' && !e.ctrlKey && !e.metaKey) {
       toolbar.toggleSnapping();
     } else if (e.key.toLowerCase() === 'k') {
       editor.setMode(editor.mode === 'curve' ? 'select' : 'curve');
     } else if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'section' ? 'select' : 'section');
-    } else if (e.key.toLowerCase() === 'b') {
+    } else if (e.key.toLowerCase() === 'b' && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'import' ? 'select' : 'import');
     } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'measure' ? 'select' : 'measure');
-    } else if (e.key.toLowerCase() === 's' && editor.selectedId) {
+    } else if (e.key.toLowerCase() === 's' && editor.selectedId && !e.ctrlKey && !e.metaKey) {
       editor.setMode(editor.mode === 'split' ? 'select' : 'split');
     }
   });

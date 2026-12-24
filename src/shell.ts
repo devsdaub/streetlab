@@ -212,7 +212,16 @@ export function mountShell(ctx: ShellContext) {
       when: () => store.fileSupported && !store.file && store.canManage && !store.readonly,
       run: () => projectAction('Verknüpfen', () => store.linkFile()),
     },
-    { id: 'intro', label: 'Einführung zeigen', group: 'Hilfe', icon: 'sparkle', run: () => showIntro(true) },
+    {
+      id: 'intro',
+      label: 'Einführung zeigen',
+      group: 'Hilfe',
+      icon: 'sparkle',
+      run: () => {
+        // nur in Auswählen, nicht über Werkzeugen
+        if (editor.mode === 'select') showIntro(true);
+      },
+    },
     { id: 'keys', label: 'Tastenkürzel', group: 'Hilfe', icon: 'keyboard', run: () => openFold('keys') },
   );
 
@@ -274,7 +283,7 @@ export function mountShell(ctx: ShellContext) {
     introHost.classList.add('show');
   };
   const updateIntro = () => {
-    const empty = !store.project.roads.length && editor.mode === 'select' && stored(INTRO_KEY) !== 'off';
+    const empty = !store.project.roads.length && editor.mode === 'select' && !sim.running && stored(INTRO_KEY) !== 'off';
     if (empty || (forced && editor.mode === 'select')) showIntro();
     else hideIntro();
   };

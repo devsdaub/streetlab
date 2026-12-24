@@ -57,6 +57,8 @@ export class Toolbar {
     }
     this.build();
     this.render();
+    // Projektname auch bei Eingaben im Inspektor
+    store.on(() => (this.projectName.textContent = this.store.project.name));
   }
 
   /** Fang an/aus — bleibt für diesen Browser gespeichert */
