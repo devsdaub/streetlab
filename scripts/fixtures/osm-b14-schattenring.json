@@ -1,0 +1,3410 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-24T13:27:36Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "node",
+  "id": 2080555638,
+  "lat": 48.7569372,
+  "lon": 9.1142237,
+  "tags": {
+    "crossing": "unmarked",
+    "crossing:island": "yes",
+    "highway": "crossing",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "node",
+  "id": 13400001485,
+  "lat": 48.7569579,
+  "lon": 9.1141480,
+  "tags": {
+    "crossing": "unmarked",
+    "crossing:island": "yes",
+    "highway": "crossing",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "way",
+  "id": 5932447,
+  "nodes": [
+    48775970,
+    12292436504,
+    12292436503,
+    48786174,
+    1721161151,
+    48783198,
+    12292436502,
+    1721161144,
+    48783201,
+    3426630582,
+    13399453063,
+    476324378
+  ],
+  "tags": {
+    "destination": "Leonberg;Gerlingen;Magstadt;S-Nord;S-West;S-Büsnau;ADAC-Übungsplatz",
+    "highway": "trunk_link",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5932457,
+  "nodes": [
+    21276848,
+    48783252,
+    12292436508,
+    12292436507,
+    592041611
+  ],
+  "tags": {
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5932459,
+  "nodes": [
+    1739420548,
+    48783270,
+    3426630588
+  ],
+  "tags": {
+    "change:lanes": "yes|not_left",
+    "destination": "Waiblingen;NeckarPark;Stuttgart-Süd;Stuttgart-Zentrum;Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "destination:ref": "B 14",
+    "destination:symbol": "stadium;zoo;centre",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5932482,
+  "nodes": [
+    48783231,
+    13400001701,
+    13400001703,
+    13400001702,
+    476324384,
+    13400001704,
+    13400001706,
+    13400001705,
+    48783594,
+    13400001707,
+    13400001708,
+    13400001710,
+    13400001709,
+    48783595,
+    13400001711,
+    13400001712,
+    13400001699,
+    48783598,
+    13400001697,
+    13400001698,
+    13400001696,
+    1195784715,
+    50575157,
+    13400001669,
+    50575159,
+    12292445061,
+    476324403
+  ],
+  "tags": {
+    "destination": "Böblingen;Messe;Stuttgart-Vaihingen",
+    "destination:ref": "B 14",
+    "destination:symbol": "motorway;airport",
+    "hazard": "deer",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5932606,
+  "nodes": [
+    48783236,
+    13399452670,
+    48785252,
+    3426630578,
+    476324371,
+    48785254,
+    3426630580,
+    2793761107,
+    48785255
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "destination": "Waiblingen;NeckarPark;Stuttgart-Süd;Stuttgart-Zentrum",
+    "destination:symbol": "zoo;stadium;city_centre",
+    "hazmat": "no",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motor_vehicle:conditional": "no @ (fuel=diesel AND emissions<euro_6)",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389148,
+  "nodes": [
+    48775970,
+    13399452982,
+    230092070,
+    48775505
+  ],
+  "tags": {
+    "destination": "Böblingen;Messe;S-Vaihingen",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389149,
+  "nodes": [
+    254081756,
+    9828204082,
+    3426630571,
+    48775525,
+    12292445058,
+    2602926514
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389152,
+  "nodes": [
+    498284,
+    12292445056,
+    12292445055,
+    498285
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389153,
+  "nodes": [
+    498282,
+    401868962,
+    401868964,
+    498283,
+    498284
+  ],
+  "tags": {
+    "bridge": "yes",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "2",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.9",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389154,
+  "nodes": [
+    36606372,
+    401868941,
+    36606373,
+    36606374,
+    71376635
+  ],
+  "tags": {
+    "bridge": "yes",
+    "bridge:ref": "7220 647",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "2",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.9",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9389155,
+  "nodes": [
+    71376635,
+    2850050507,
+    2850050508,
+    36606375
+  ],
+  "tags": {
+    "check_date": "2024-04-21",
+    "hazard": "deer",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.9",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 21395456,
+  "nodes": [
+    498285,
+    2602926513,
+    12292445057,
+    476324402,
+    2602926512
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "4",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "right_of:1",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "none|none|none|merge_to_left",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 21395464,
+  "nodes": [
+    36606370,
+    12292445064,
+    36606371,
+    476324406,
+    36606372
+  ],
+  "tags": {
+    "destination": "Leonberg;Gerlingen;Stuttgart-Nord;Stuttgart-West;US-Installations",
+    "hazard": "deer",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 22722984,
+  "nodes": [
+    498281,
+    13401607529,
+    498282
+  ],
+  "tags": {
+    "destination": "Böblingen;Messe;Stuttgart-Vaihingen;US-Installations",
+    "destination:ref": "B 14",
+    "destination:symbol": "motorway;airport",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.9",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 22723674,
+  "nodes": [
+    48783237,
+    13399453059,
+    12292428396,
+    476324374,
+    48785302
+  ],
+  "tags": {
+    "bridge": "yes",
+    "bridge:ref": "7220 971",
+    "destination:forward": "Gerlingen;S-Nord;S-West;S-Botnang",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.8",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 22723675,
+  "nodes": [
+    592026963,
+    48783205,
+    3426630584,
+    227397632,
+    3426630586,
+    48783206,
+    3426630587
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "destination": "Leonberg;Gerlingen;Stuttgart-Nord;Stuttgart-West;Stuttgart-Botnang",
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "ref": "B 14",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 23462125,
+  "nodes": [
+    48775521,
+    592027056,
+    476324376,
+    3426630573,
+    3426630572,
+    254081756
+  ],
+  "tags": {
+    "bridge": "yes",
+    "highway": "trunk",
+    "lanes": "2",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 24767705,
+  "nodes": [
+    13400001519,
+    13400001516,
+    13400001514,
+    13400001512,
+    13400001508,
+    13400001506,
+    13400001505,
+    13400001502,
+    13400001501,
+    13400001500,
+    13400001495,
+    13400001499,
+    13400001532,
+    13400001531,
+    13400001535,
+    13400001494,
+    13400001534
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "foot": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 24767714,
+  "nodes": [
+    248540091,
+    7114756613,
+    3196566244,
+    7114756612,
+    21276848
+  ],
+  "tags": {
+    "hazard": "pedestrians",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 34707122,
+  "nodes": [
+    48783236,
+    13399452811,
+    401869082,
+    13399452794,
+    3426630579,
+    48783237
+  ],
+  "tags": {
+    "destination": "Gerlingen;S-Nord;S-West;S-Botnang",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.8",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 38424364,
+  "nodes": [
+    48783226,
+    13399453024,
+    476324394,
+    13399453023,
+    48783251
+  ],
+  "tags": {
+    "change:lanes": "no|not_left",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "slight_left|slight_right",
+    "width": "8.9",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 38424366,
+  "nodes": [
+    48783251,
+    3426630581,
+    2609562020,
+    48783257
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "destination": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 38424502,
+  "nodes": [
+    48783230,
+    592041685,
+    13400001700,
+    48783231
+  ],
+  "tags": {
+    "change:lanes": "yes|not_left",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "slight_left|slight_right",
+    "width": "8.2",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 38424503,
+  "nodes": [
+    48783231,
+    6288057566,
+    6288057565,
+    12292428397,
+    48783232,
+    3426630574,
+    476324392,
+    6288057564,
+    48783234,
+    12292428398,
+    48783235
+  ],
+  "tags": {
+    "destination:forward": "Waiblingen;NeckarPark;S-Süd;S-Zentrum",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder:right": "yes",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 44956574,
+  "nodes": [
+    48785302,
+    48783203
+  ],
+  "tags": {
+    "destination:forward": "Gerlingen;S-Nord;S-West;S-Botnang",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "lanes:forward": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.8",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 45100931,
+  "nodes": [
+    1195784716,
+    48783582,
+    12292436501,
+    3195967593,
+    12292428400,
+    48783583,
+    12292428399,
+    48783235
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "destination:lanes": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz|Waiblingen;Stuttgart-Zentrum;Stuttgart-Süd;NeckarPark",
+    "destination:ref:lanes": "|B 14",
+    "destination:symbol:lanes": "|zoo;stadium;city_centre",
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 46340638,
+  "nodes": [
+    592026945,
+    5221167478,
+    5221167479,
+    48783210
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 46340639,
+  "nodes": [
+    48783203,
+    6288057563,
+    592026961,
+    13399453026,
+    592026963
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "destination:lanes": "Magstadt;Stuttgart-Büsnau|Leonberg;Gerlingen;Stuttgart-Nord;Stuttgart-West;Stuttgart-Botnang",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "slight_left;right|right",
+    "width": "8",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 46340640,
+  "nodes": [
+    592026963,
+    12292428395,
+    48783223,
+    6288057567,
+    476324380,
+    12292428394,
+    48783224,
+    3426668698,
+    1680013211,
+    48783226
+  ],
+  "tags": {
+    "destination": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 46340641,
+  "nodes": [
+    48783251,
+    3426668697,
+    476324382,
+    13399453019,
+    3426668696,
+    13399453018,
+    48783229,
+    12292436505,
+    48783230
+  ],
+  "tags": {
+    "destination:forward": "Waiblingen;NeckarPark;S-Süd;S-Zentrum",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "ref": "L 1187",
+    "shoulder:right": "yes",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 49357158,
+  "nodes": [
+    626841092,
+    1739420544
+  ],
+  "tags": {
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 161997373,
+  "nodes": [
+    1739420544,
+    1739420540
+  ],
+  "tags": {
+    "bridge": "yes",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 161997374,
+  "nodes": [
+    1739420539,
+    48783207
+  ],
+  "tags": {
+    "bridge": "yes",
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "layer": "1",
+    "lit": "no",
+    "maxspeed": "60",
+    "maxweight:signed": "no",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "ref": "B 14",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 161997375,
+  "nodes": [
+    1739420540,
+    48783275,
+    13399864883,
+    3426630585,
+    48783279,
+    13399864882,
+    3426630583,
+    48783280
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 161997376,
+  "nodes": [
+    48783207,
+    5798169919,
+    476324401,
+    5798169920,
+    48783208,
+    48783209,
+    592026945
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "ref": "B 14",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "merge_to_right|none",
+    "width": "7.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 254469540,
+  "nodes": [
+    2602926512,
+    476324404,
+    5181665512,
+    498286
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk",
+    "lanes": "3",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "right_of:1",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 255242911,
+  "nodes": [
+    48783261,
+    12292436509,
+    48783264,
+    21276848
+  ],
+  "tags": {
+    "destination": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 313647961,
+  "nodes": [
+    48785255,
+    48785256,
+    2793761089,
+    592041642,
+    401868869,
+    2793761086,
+    13399452671,
+    401868874,
+    48785257,
+    48785258,
+    178393541,
+    1194784065,
+    13399452674,
+    178393629,
+    48785259,
+    476324340,
+    34579867
+  ],
+  "tags": {
+    "hazmat": "no",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motor_vehicle:conditional": "no @ (fuel=diesel AND emissions<euro_6)",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 313648819,
+  "nodes": [
+    592041611,
+    12292436506,
+    48783256,
+    48783258,
+    13400001751,
+    13400001750,
+    3426630577,
+    13399453017,
+    48783230
+  ],
+  "tags": {
+    "destination:lanes": "|Böblingen;Messe;Stuttgart-Vaihingen",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564461,
+  "nodes": [
+    3426630570,
+    48783578,
+    48783580
+  ],
+  "tags": {
+    "destination:lanes": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz|Waiblingen;Stuttgart-Zentrum;Stuttgart-Süd;NeckarPark",
+    "destination:ref:lanes": "|B 14",
+    "destination:symbol:lanes": "|zoo;stadium;city_centre",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564466,
+  "nodes": [
+    48783257,
+    12292436510,
+    48783261
+  ],
+  "tags": {
+    "destination": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "placement": "middle_of:1",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "none|merge_to_left",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564467,
+  "nodes": [
+    3426630587,
+    3426668000,
+    1739420539
+  ],
+  "tags": {
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "name": "Wildparkstraße",
+    "oneway": "yes",
+    "ref": "B 14",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564468,
+  "nodes": [
+    3426630588,
+    48783274,
+    1739420546,
+    626841092
+  ],
+  "tags": {
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564471,
+  "nodes": [
+    48783235,
+    592027015,
+    13399452669,
+    592027017,
+    3426630576,
+    48783236
+  ],
+  "tags": {
+    "change:lanes": "yes|not_right|no",
+    "destination:lanes": "Leonberg;Magstadt;Stuttgart-Nord;Stuttgart-West;Stuttgart-Büsnau;ADAC-Übungsplatz|Waiblingen;;;Stuttgart-Zentrum;Stuttgart-Süd;;;NeckarPark|Waiblingen;;;Stuttgart-Zentrum;Stuttgart-Süd;;;NeckarPark",
+    "destination:ref:lanes": "|B 14;B 10;B 27|B 14;B 10;B 27",
+    "destination:symbol:lanes": "|stadium;zoo|stadium;zoo",
+    "hazmat": "designated",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "junction": "roundabout",
+    "lanes": "3",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "name": "Schattenring",
+    "placement": "middle_of:1",
+    "ref": "B 14",
+    "ref:lanes": "||B 14",
+    "shoulder": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "slight_left|through|through",
+    "width": "11.7",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 335564472,
+  "nodes": [
+    476324378,
+    13399453062,
+    48783202,
+    48783203
+  ],
+  "tags": {
+    "destination:lanes": "Magstadt;Stuttgart-Büsnau|Leonberg;Gerlingen;Stuttgart-Nord;Stuttgart-West;Stuttgart-Botnang",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "middle_of:1",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "none|right",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 345765663,
+  "nodes": [
+    48775505,
+    592027077,
+    401868857,
+    13399452981,
+    48775507
+  ],
+  "tags": {
+    "hazard": "slip_danger",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 534249388,
+  "nodes": [
+    2602926514,
+    12292445059,
+    498285
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "transition",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 534790421,
+  "nodes": [
+    48783580,
+    2918333751,
+    5185595387,
+    1195784716
+  ],
+  "tags": {
+    "destination:lanes": "Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz|Waiblingen;Stuttgart-Zentrum;Stuttgart-Süd;NeckarPark",
+    "destination:ref:lanes": "|B 14",
+    "destination:symbol:lanes": "|zoo;stadium;city_centre",
+    "hazmat": "designated",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "ref": "B 14",
+    "shoulder": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 539596995,
+  "nodes": [
+    498281,
+    1739420548
+  ],
+  "tags": {
+    "change:lanes": "yes|not_left",
+    "destination": "Waiblingen;NeckarPark;Stuttgart-Süd;Stuttgart-Zentrum;Magstadt;Stuttgart-Büsnau;ADAC-Übungsplatz",
+    "destination:ref": "B 14",
+    "destination:symbol": "stadium;zoo;centre",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lit": "no",
+    "maxspeed": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "transition",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 612556243,
+  "nodes": [
+    48783280,
+    48783226
+  ],
+  "tags": {
+    "change:lanes": "no|no",
+    "hazmat:water": "permissive",
+    "highway": "trunk_link",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "placement": "transition",
+    "ref": "L 1187",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "7.5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1071002162,
+  "nodes": [
+    48775510,
+    13399452977,
+    48775513,
+    13399452976,
+    592027121,
+    13399452975,
+    48775514,
+    1721161140,
+    401868933,
+    13399452974,
+    48775517,
+    401868891,
+    13399452973,
+    48775519,
+    48775520,
+    13399452972,
+    1721161132,
+    13399452971,
+    48775521
+  ],
+  "tags": {
+    "hazard": "slip_danger",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1071002163,
+  "nodes": [
+    48775507,
+    13399452980,
+    48775509,
+    13399452978,
+    1721161138,
+    254081755,
+    48775510
+  ],
+  "tags": {
+    "cutting": "yes",
+    "hazard": "slip_danger",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1461037551,
+  "nodes": [
+    13400001485,
+    13400001484,
+    13400001534
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "foot": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1461037552,
+  "nodes": [
+    2080555638,
+    13400001487,
+    2080555642
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1461037554,
+  "nodes": [
+    2080555642,
+    248540091
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1461037555,
+  "nodes": [
+    13400001534,
+    13400001493,
+    2080555638
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "foot": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1461037565,
+  "nodes": [
+    2080555642,
+    13400001486,
+    13400001485
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "hazard": "pedestrian;deer",
+    "hazmat:water": "permissive",
+    "highway": "secondary",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "50",
+    "name": "Magstadter Straße",
+    "oneway": "yes",
+    "ref": "L 1187",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "node",
+  "id": 498286,
+  "lat": 48.7536776,
+  "lon": 9.1152971
+},
+{
+  "type": "node",
+  "id": 36606370,
+  "lat": 48.7540253,
+  "lon": 9.1154691
+},
+{
+  "type": "node",
+  "id": 36606371,
+  "lat": 48.7546584,
+  "lon": 9.1154790
+},
+{
+  "type": "node",
+  "id": 48783578,
+  "lat": 48.7553820,
+  "lon": 9.1158089
+},
+{
+  "type": "node",
+  "id": 50575157,
+  "lat": 48.7555129,
+  "lon": 9.1151879
+},
+{
+  "type": "node",
+  "id": 50575159,
+  "lat": 48.7549357,
+  "lon": 9.1151732
+},
+{
+  "type": "node",
+  "id": 476324402,
+  "lat": 48.7554116,
+  "lon": 9.1154126
+},
+{
+  "type": "node",
+  "id": 476324403,
+  "lat": 48.7540658,
+  "lon": 9.1151849
+},
+{
+  "type": "node",
+  "id": 476324404,
+  "lat": 48.7547004,
+  "lon": 9.1153111
+},
+{
+  "type": "node",
+  "id": 476324406,
+  "lat": 48.7554311,
+  "lon": 9.1156292
+},
+{
+  "type": "node",
+  "id": 2602926512,
+  "lat": 48.7550452,
+  "lon": 9.1153551
+},
+{
+  "type": "node",
+  "id": 3426630570,
+  "lat": 48.7549649,
+  "lon": 9.1156836
+},
+{
+  "type": "node",
+  "id": 5181665512,
+  "lat": 48.7542303,
+  "lon": 9.1152956
+},
+{
+  "type": "node",
+  "id": 12292445061,
+  "lat": 48.7541796,
+  "lon": 9.1151831
+},
+{
+  "type": "node",
+  "id": 12292445064,
+  "lat": 48.7544175,
+  "lon": 9.1154600
+},
+{
+  "type": "node",
+  "id": 13400001669,
+  "lat": 48.7552242,
+  "lon": 9.1151769
+},
+{
+  "type": "node",
+  "id": 498284,
+  "lat": 48.7567499,
+  "lon": 9.1158542
+},
+{
+  "type": "node",
+  "id": 498285,
+  "lat": 48.7560663,
+  "lon": 9.1155954
+},
+{
+  "type": "node",
+  "id": 21276848,
+  "lat": 48.7579097,
+  "lon": 9.1146301
+},
+{
+  "type": "node",
+  "id": 36606372,
+  "lat": 48.7567291,
+  "lon": 9.1160211
+},
+{
+  "type": "node",
+  "id": 48775517,
+  "lat": 48.7585238,
+  "lon": 9.1160044
+},
+{
+  "type": "node",
+  "id": 48775519,
+  "lat": 48.7583427,
+  "lon": 9.1158211
+},
+{
+  "type": "node",
+  "id": 48775520,
+  "lat": 48.7582377,
+  "lon": 9.1157731
+},
+{
+  "type": "node",
+  "id": 48775521,
+  "lat": 48.7580073,
+  "lon": 9.1157542
+},
+{
+  "type": "node",
+  "id": 48775525,
+  "lat": 48.7567526,
+  "lon": 9.1156865
+},
+{
+  "type": "node",
+  "id": 48783226,
+  "lat": 48.7588618,
+  "lon": 9.1156403
+},
+{
+  "type": "node",
+  "id": 48783229,
+  "lat": 48.7581060,
+  "lon": 9.1153555
+},
+{
+  "type": "node",
+  "id": 48783230,
+  "lat": 48.7579648,
+  "lon": 9.1154092
+},
+{
+  "type": "node",
+  "id": 48783231,
+  "lat": 48.7577899,
+  "lon": 9.1156103
+},
+{
+  "type": "node",
+  "id": 48783232,
+  "lat": 48.7576206,
+  "lon": 9.1160516
+},
+{
+  "type": "node",
+  "id": 48783251,
+  "lat": 48.7586119,
+  "lon": 9.1153716
+},
+{
+  "type": "node",
+  "id": 48783252,
+  "lat": 48.7579992,
+  "lon": 9.1147557
+},
+{
+  "type": "node",
+  "id": 48783256,
+  "lat": 48.7580798,
+  "lon": 9.1150911
+},
+{
+  "type": "node",
+  "id": 48783257,
+  "lat": 48.7583250,
+  "lon": 9.1150681
+},
+{
+  "type": "node",
+  "id": 48783258,
+  "lat": 48.7580752,
+  "lon": 9.1151573
+},
+{
+  "type": "node",
+  "id": 48783261,
+  "lat": 48.7581027,
+  "lon": 9.1147599
+},
+{
+  "type": "node",
+  "id": 48783264,
+  "lat": 48.7580203,
+  "lon": 9.1146876
+},
+{
+  "type": "node",
+  "id": 48783274,
+  "lat": 48.7606995,
+  "lon": 9.1160276
+},
+{
+  "type": "node",
+  "id": 48783275,
+  "lat": 48.7593699,
+  "lon": 9.1160100
+},
+{
+  "type": "node",
+  "id": 48783279,
+  "lat": 48.7591329,
+  "lon": 9.1159485
+},
+{
+  "type": "node",
+  "id": 48783280,
+  "lat": 48.7589905,
+  "lon": 9.1158264
+},
+{
+  "type": "node",
+  "id": 48783580,
+  "lat": 48.7559511,
+  "lon": 9.1159846
+},
+{
+  "type": "node",
+  "id": 48783594,
+  "lat": 48.7574401,
+  "lon": 9.1156938
+},
+{
+  "type": "node",
+  "id": 48783595,
+  "lat": 48.7570916,
+  "lon": 9.1154873
+},
+{
+  "type": "node",
+  "id": 48783598,
+  "lat": 48.7566513,
+  "lon": 9.1153289
+},
+{
+  "type": "node",
+  "id": 248540091,
+  "lat": 48.7571512,
+  "lon": 9.1142938
+},
+{
+  "type": "node",
+  "id": 254081756,
+  "lat": 48.7572706,
+  "lon": 9.1158217
+},
+{
+  "type": "node",
+  "id": 401868891,
+  "lat": 48.7584464,
+  "lon": 9.1159053
+},
+{
+  "type": "node",
+  "id": 476324376,
+  "lat": 48.7575733,
+  "lon": 9.1158170
+},
+{
+  "type": "node",
+  "id": 476324382,
+  "lat": 48.7583919,
+  "lon": 9.1153167
+},
+{
+  "type": "node",
+  "id": 476324384,
+  "lat": 48.7575915,
+  "lon": 9.1157097
+},
+{
+  "type": "node",
+  "id": 476324394,
+  "lat": 48.7587500,
+  "lon": 9.1154963
+},
+{
+  "type": "node",
+  "id": 592027056,
+  "lat": 48.7577462,
+  "lon": 9.1157848
+},
+{
+  "type": "node",
+  "id": 592041611,
+  "lat": 48.7580682,
+  "lon": 9.1149459
+},
+{
+  "type": "node",
+  "id": 592041685,
+  "lat": 48.7578622,
+  "lon": 9.1155127
+},
+{
+  "type": "node",
+  "id": 626841092,
+  "lat": 48.7600002,
+  "lon": 9.1160148
+},
+{
+  "type": "node",
+  "id": 1195784715,
+  "lat": 48.7561177,
+  "lon": 9.1152433
+},
+{
+  "type": "node",
+  "id": 1680013211,
+  "lat": 48.7589408,
+  "lon": 9.1158442
+},
+{
+  "type": "node",
+  "id": 1721161132,
+  "lat": 48.7581140,
+  "lon": 9.1157487
+},
+{
+  "type": "node",
+  "id": 1739420540,
+  "lat": 48.7595890,
+  "lon": 9.1160169
+},
+{
+  "type": "node",
+  "id": 1739420544,
+  "lat": 48.7596377,
+  "lon": 9.1160157
+},
+{
+  "type": "node",
+  "id": 1739420546,
+  "lat": 48.7603447,
+  "lon": 9.1160087
+},
+{
+  "type": "node",
+  "id": 2080555638,
+  "lat": 48.7569372,
+  "lon": 9.1142237
+},
+{
+  "type": "node",
+  "id": 2080555642,
+  "lat": 48.7570859,
+  "lon": 9.1142655
+},
+{
+  "type": "node",
+  "id": 2602926513,
+  "lat": 48.7557392,
+  "lon": 9.1154898
+},
+{
+  "type": "node",
+  "id": 2602926514,
+  "lat": 48.7564417,
+  "lon": 9.1156315
+},
+{
+  "type": "node",
+  "id": 2609562020,
+  "lat": 48.7584200,
+  "lon": 9.1151840
+},
+{
+  "type": "node",
+  "id": 3196566244,
+  "lat": 48.7577254,
+  "lon": 9.1145252
+},
+{
+  "type": "node",
+  "id": 3426630571,
+  "lat": 48.7570592,
+  "lon": 9.1157731
+},
+{
+  "type": "node",
+  "id": 3426630572,
+  "lat": 48.7573705,
+  "lon": 9.1158309
+},
+{
+  "type": "node",
+  "id": 3426630573,
+  "lat": 48.7574695,
+  "lon": 9.1158300
+},
+{
+  "type": "node",
+  "id": 3426630577,
+  "lat": 48.7580313,
+  "lon": 9.1153094
+},
+{
+  "type": "node",
+  "id": 3426630581,
+  "lat": 48.7585224,
+  "lon": 9.1152934
+},
+{
+  "type": "node",
+  "id": 3426630583,
+  "lat": 48.7590478,
+  "lon": 9.1158896
+},
+{
+  "type": "node",
+  "id": 3426630585,
+  "lat": 48.7591873,
+  "lon": 9.1159746
+},
+{
+  "type": "node",
+  "id": 3426630588,
+  "lat": 48.7609232,
+  "lon": 9.1160572
+},
+{
+  "type": "node",
+  "id": 3426668696,
+  "lat": 48.7582666,
+  "lon": 9.1153104
+},
+{
+  "type": "node",
+  "id": 3426668697,
+  "lat": 48.7585054,
+  "lon": 9.1153417
+},
+{
+  "type": "node",
+  "id": 3426668698,
+  "lat": 48.7589793,
+  "lon": 9.1159690
+},
+{
+  "type": "node",
+  "id": 6288057565,
+  "lat": 48.7576739,
+  "lon": 9.1158569
+},
+{
+  "type": "node",
+  "id": 6288057566,
+  "lat": 48.7577161,
+  "lon": 9.1157522
+},
+{
+  "type": "node",
+  "id": 7114756612,
+  "lat": 48.7578235,
+  "lon": 9.1145727
+},
+{
+  "type": "node",
+  "id": 7114756613,
+  "lat": 48.7574796,
+  "lon": 9.1144252
+},
+{
+  "type": "node",
+  "id": 9828204082,
+  "lat": 48.7571582,
+  "lon": 9.1158020
+},
+{
+  "type": "node",
+  "id": 12292428397,
+  "lat": 48.7576439,
+  "lon": 9.1159533
+},
+{
+  "type": "node",
+  "id": 12292436505,
+  "lat": 48.7580306,
+  "lon": 9.1153938
+},
+{
+  "type": "node",
+  "id": 12292436506,
+  "lat": 48.7580761,
+  "lon": 9.1150180
+},
+{
+  "type": "node",
+  "id": 12292436507,
+  "lat": 48.7580503,
+  "lon": 9.1148715
+},
+{
+  "type": "node",
+  "id": 12292436508,
+  "lat": 48.7580267,
+  "lon": 9.1148076
+},
+{
+  "type": "node",
+  "id": 12292436509,
+  "lat": 48.7580792,
+  "lon": 9.1147350
+},
+{
+  "type": "node",
+  "id": 12292436510,
+  "lat": 48.7581305,
+  "lon": 9.1147946
+},
+{
+  "type": "node",
+  "id": 12292445055,
+  "lat": 48.7564271,
+  "lon": 9.1157423
+},
+{
+  "type": "node",
+  "id": 12292445056,
+  "lat": 48.7565885,
+  "lon": 9.1158039
+},
+{
+  "type": "node",
+  "id": 12292445057,
+  "lat": 48.7556043,
+  "lon": 9.1154538
+},
+{
+  "type": "node",
+  "id": 12292445058,
+  "lat": 48.7565832,
+  "lon": 9.1156522
+},
+{
+  "type": "node",
+  "id": 12292445059,
+  "lat": 48.7562799,
+  "lon": 9.1156209
+},
+{
+  "type": "node",
+  "id": 13399452971,
+  "lat": 48.7580331,
+  "lon": 9.1157495
+},
+{
+  "type": "node",
+  "id": 13399452972,
+  "lat": 48.7581763,
+  "lon": 9.1157562
+},
+{
+  "type": "node",
+  "id": 13399452973,
+  "lat": 48.7583982,
+  "lon": 9.1158608
+},
+{
+  "type": "node",
+  "id": 13399453017,
+  "lat": 48.7580078,
+  "lon": 9.1153516
+},
+{
+  "type": "node",
+  "id": 13399453018,
+  "lat": 48.7581820,
+  "lon": 9.1153298
+},
+{
+  "type": "node",
+  "id": 13399453019,
+  "lat": 48.7583297,
+  "lon": 9.1153096
+},
+{
+  "type": "node",
+  "id": 13399453023,
+  "lat": 48.7586829,
+  "lon": 9.1154283
+},
+{
+  "type": "node",
+  "id": 13399453024,
+  "lat": 48.7588075,
+  "lon": 9.1155591
+},
+{
+  "type": "node",
+  "id": 13399864882,
+  "lat": 48.7590889,
+  "lon": 9.1159212
+},
+{
+  "type": "node",
+  "id": 13399864883,
+  "lat": 48.7592787,
+  "lon": 9.1159990
+},
+{
+  "type": "node",
+  "id": 13400001484,
+  "lat": 48.7568583,
+  "lon": 9.1140815
+},
+{
+  "type": "node",
+  "id": 13400001485,
+  "lat": 48.7569579,
+  "lon": 9.1141480
+},
+{
+  "type": "node",
+  "id": 13400001486,
+  "lat": 48.7570187,
+  "lon": 9.1141838
+},
+{
+  "type": "node",
+  "id": 13400001487,
+  "lat": 48.7570115,
+  "lon": 9.1142639
+},
+{
+  "type": "node",
+  "id": 13400001493,
+  "lat": 48.7568432,
+  "lon": 9.1141586
+},
+{
+  "type": "node",
+  "id": 13400001494,
+  "lat": 48.7566675,
+  "lon": 9.1139786
+},
+{
+  "type": "node",
+  "id": 13400001495,
+  "lat": 48.7562476,
+  "lon": 9.1134411
+},
+{
+  "type": "node",
+  "id": 13400001499,
+  "lat": 48.7563088,
+  "lon": 9.1135367
+},
+{
+  "type": "node",
+  "id": 13400001500,
+  "lat": 48.7561817,
+  "lon": 9.1133308
+},
+{
+  "type": "node",
+  "id": 13400001501,
+  "lat": 48.7561134,
+  "lon": 9.1131991
+},
+{
+  "type": "node",
+  "id": 13400001502,
+  "lat": 48.7560013,
+  "lon": 9.1129506
+},
+{
+  "type": "node",
+  "id": 13400001505,
+  "lat": 48.7559624,
+  "lon": 9.1128547
+},
+{
+  "type": "node",
+  "id": 13400001506,
+  "lat": 48.7558866,
+  "lon": 9.1126425
+},
+{
+  "type": "node",
+  "id": 13400001508,
+  "lat": 48.7557856,
+  "lon": 9.1123139
+},
+{
+  "type": "node",
+  "id": 13400001512,
+  "lat": 48.7557060,
+  "lon": 9.1120088
+},
+{
+  "type": "node",
+  "id": 13400001514,
+  "lat": 48.7556368,
+  "lon": 9.1117081
+},
+{
+  "type": "node",
+  "id": 13400001516,
+  "lat": 48.7555778,
+  "lon": 9.1114074
+},
+{
+  "type": "node",
+  "id": 13400001519,
+  "lat": 48.7555292,
+  "lon": 9.1111110
+},
+{
+  "type": "node",
+  "id": 13400001531,
+  "lat": 48.7565066,
+  "lon": 9.1138029
+},
+{
+  "type": "node",
+  "id": 13400001532,
+  "lat": 48.7564149,
+  "lon": 9.1136856
+},
+{
+  "type": "node",
+  "id": 13400001534,
+  "lat": 48.7567391,
+  "lon": 9.1140359
+},
+{
+  "type": "node",
+  "id": 13400001535,
+  "lat": 48.7565977,
+  "lon": 9.1139082
+},
+{
+  "type": "node",
+  "id": 13400001696,
+  "lat": 48.7562515,
+  "lon": 9.1152627
+},
+{
+  "type": "node",
+  "id": 13400001697,
+  "lat": 48.7565177,
+  "lon": 9.1153026
+},
+{
+  "type": "node",
+  "id": 13400001698,
+  "lat": 48.7563846,
+  "lon": 9.1152805
+},
+{
+  "type": "node",
+  "id": 13400001699,
+  "lat": 48.7567677,
+  "lon": 9.1153593
+},
+{
+  "type": "node",
+  "id": 13400001700,
+  "lat": 48.7578246,
+  "lon": 9.1155594
+},
+{
+  "type": "node",
+  "id": 13400001701,
+  "lat": 48.7577373,
+  "lon": 9.1156483
+},
+{
+  "type": "node",
+  "id": 13400001702,
+  "lat": 48.7576383,
+  "lon": 9.1156962
+},
+{
+  "type": "node",
+  "id": 13400001703,
+  "lat": 48.7576838,
+  "lon": 9.1156788
+},
+{
+  "type": "node",
+  "id": 13400001704,
+  "lat": 48.7575490,
+  "lon": 9.1157126
+},
+{
+  "type": "node",
+  "id": 13400001705,
+  "lat": 48.7574723,
+  "lon": 9.1157036
+},
+{
+  "type": "node",
+  "id": 13400001706,
+  "lat": 48.7575079,
+  "lon": 9.1157100
+},
+{
+  "type": "node",
+  "id": 13400001707,
+  "lat": 48.7573958,
+  "lon": 9.1156727
+},
+{
+  "type": "node",
+  "id": 13400001708,
+  "lat": 48.7573527,
+  "lon": 9.1156473
+},
+{
+  "type": "node",
+  "id": 13400001709,
+  "lat": 48.7571779,
+  "lon": 9.1155329
+},
+{
+  "type": "node",
+  "id": 13400001710,
+  "lat": 48.7572652,
+  "lon": 9.1155862
+},
+{
+  "type": "node",
+  "id": 13400001711,
+  "lat": 48.7570008,
+  "lon": 9.1154407
+},
+{
+  "type": "node",
+  "id": 13400001712,
+  "lat": 48.7568844,
+  "lon": 9.1153935
+},
+{
+  "type": "node",
+  "id": 13400001750,
+  "lat": 48.7580479,
+  "lon": 9.1152694
+},
+{
+  "type": "node",
+  "id": 13400001751,
+  "lat": 48.7580664,
+  "lon": 9.1152168
+},
+{
+  "type": "node",
+  "id": 498281,
+  "lat": 48.7616931,
+  "lon": 9.1162472
+},
+{
+  "type": "node",
+  "id": 498282,
+  "lat": 48.7599723,
+  "lon": 9.1162615
+},
+{
+  "type": "node",
+  "id": 498283,
+  "lat": 48.7576406,
+  "lon": 9.1160889
+},
+{
+  "type": "node",
+  "id": 36606373,
+  "lat": 48.7581376,
+  "lon": 9.1163542
+},
+{
+  "type": "node",
+  "id": 36606374,
+  "lat": 48.7587836,
+  "lon": 9.1164098
+},
+{
+  "type": "node",
+  "id": 48775505,
+  "lat": 48.7587152,
+  "lon": 9.1192108
+},
+{
+  "type": "node",
+  "id": 48775507,
+  "lat": 48.7585309,
+  "lon": 9.1177750
+},
+{
+  "type": "node",
+  "id": 48775509,
+  "lat": 48.7585329,
+  "lon": 9.1175879
+},
+{
+  "type": "node",
+  "id": 48775510,
+  "lat": 48.7586517,
+  "lon": 9.1169992
+},
+{
+  "type": "node",
+  "id": 48775513,
+  "lat": 48.7586849,
+  "lon": 9.1168281
+},
+{
+  "type": "node",
+  "id": 48775514,
+  "lat": 48.7586841,
+  "lon": 9.1164452
+},
+{
+  "type": "node",
+  "id": 48775970,
+  "lat": 48.7587548,
+  "lon": 9.1198451
+},
+{
+  "type": "node",
+  "id": 48783198,
+  "lat": 48.7587990,
+  "lon": 9.1191414
+},
+{
+  "type": "node",
+  "id": 48783201,
+  "lat": 48.7586559,
+  "lon": 9.1179921
+},
+{
+  "type": "node",
+  "id": 48783202,
+  "lat": 48.7587227,
+  "lon": 9.1173272
+},
+{
+  "type": "node",
+  "id": 48783203,
+  "lat": 48.7587675,
+  "lon": 9.1172310
+},
+{
+  "type": "node",
+  "id": 48783205,
+  "lat": 48.7590265,
+  "lon": 9.1167221
+},
+{
+  "type": "node",
+  "id": 48783206,
+  "lat": 48.7592650,
+  "lon": 9.1166426
+},
+{
+  "type": "node",
+  "id": 48783207,
+  "lat": 48.7596385,
+  "lon": 9.1168105
+},
+{
+  "type": "node",
+  "id": 48783208,
+  "lat": 48.7603005,
+  "lon": 9.1168377
+},
+{
+  "type": "node",
+  "id": 48783209,
+  "lat": 48.7606863,
+  "lon": 9.1167565
+},
+{
+  "type": "node",
+  "id": 48783210,
+  "lat": 48.7619469,
+  "lon": 9.1165200
+},
+{
+  "type": "node",
+  "id": 48783223,
+  "lat": 48.7590156,
+  "lon": 9.1165582
+},
+{
+  "type": "node",
+  "id": 48783224,
+  "lat": 48.7590058,
+  "lon": 9.1160796
+},
+{
+  "type": "node",
+  "id": 48783234,
+  "lat": 48.7576111,
+  "lon": 9.1166336
+},
+{
+  "type": "node",
+  "id": 48783235,
+  "lat": 48.7576943,
+  "lon": 9.1169508
+},
+{
+  "type": "node",
+  "id": 48783236,
+  "lat": 48.7579901,
+  "lon": 9.1173623
+},
+{
+  "type": "node",
+  "id": 48783237,
+  "lat": 48.7584051,
+  "lon": 9.1174335
+},
+{
+  "type": "node",
+  "id": 48783270,
+  "lat": 48.7610805,
+  "lon": 9.1160903
+},
+{
+  "type": "node",
+  "id": 48783582,
+  "lat": 48.7573541,
+  "lon": 9.1164530
+},
+{
+  "type": "node",
+  "id": 48783583,
+  "lat": 48.7575748,
+  "lon": 9.1167045
+},
+{
+  "type": "node",
+  "id": 48785252,
+  "lat": 48.7582147,
+  "lon": 9.1175672
+},
+{
+  "type": "node",
+  "id": 48785254,
+  "lat": 48.7583694,
+  "lon": 9.1177814
+},
+{
+  "type": "node",
+  "id": 48785255,
+  "lat": 48.7584646,
+  "lon": 9.1182012
+},
+{
+  "type": "node",
+  "id": 48785256,
+  "lat": 48.7585585,
+  "lon": 9.1188286
+},
+{
+  "type": "node",
+  "id": 48785257,
+  "lat": 48.7585934,
+  "lon": 9.1208010
+},
+{
+  "type": "node",
+  "id": 48785258,
+  "lat": 48.7584853,
+  "lon": 9.1215796
+},
+{
+  "type": "node",
+  "id": 48785302,
+  "lat": 48.7586663,
+  "lon": 9.1173312
+},
+{
+  "type": "node",
+  "id": 48786174,
+  "lat": 48.7587833,
+  "lon": 9.1195529
+},
+{
+  "type": "node",
+  "id": 71376635,
+  "lat": 48.7599753,
+  "lon": 9.1164285
+},
+{
+  "type": "node",
+  "id": 178393541,
+  "lat": 48.7584276,
+  "lon": 9.1220276
+},
+{
+  "type": "node",
+  "id": 227397632,
+  "lat": 48.7591397,
+  "lon": 9.1166367
+},
+{
+  "type": "node",
+  "id": 230092070,
+  "lat": 48.7587356,
+  "lon": 9.1194162
+},
+{
+  "type": "node",
+  "id": 254081755,
+  "lat": 48.7586084,
+  "lon": 9.1171717
+},
+{
+  "type": "node",
+  "id": 401868857,
+  "lat": 48.7585551,
+  "lon": 9.1180110
+},
+{
+  "type": "node",
+  "id": 401868869,
+  "lat": 48.7586539,
+  "lon": 9.1198540
+},
+{
+  "type": "node",
+  "id": 401868874,
+  "lat": 48.7586301,
+  "lon": 9.1204303
+},
+{
+  "type": "node",
+  "id": 401868933,
+  "lat": 48.7585992,
+  "lon": 9.1161403
+},
+{
+  "type": "node",
+  "id": 401868941,
+  "lat": 48.7575099,
+  "lon": 9.1162309
+},
+{
+  "type": "node",
+  "id": 401868962,
+  "lat": 48.7587663,
+  "lon": 9.1162436
+},
+{
+  "type": "node",
+  "id": 401868964,
+  "lat": 48.7581393,
+  "lon": 9.1161799
+},
+{
+  "type": "node",
+  "id": 401869082,
+  "lat": 48.7581782,
+  "lon": 9.1174066
+},
+{
+  "type": "node",
+  "id": 476324371,
+  "lat": 48.7583269,
+  "lon": 9.1176991
+},
+{
+  "type": "node",
+  "id": 476324374,
+  "lat": 48.7585662,
+  "lon": 9.1174040
+},
+{
+  "type": "node",
+  "id": 476324378,
+  "lat": 48.7586690,
+  "lon": 9.1175611
+},
+{
+  "type": "node",
+  "id": 476324380,
+  "lat": 48.7590313,
+  "lon": 9.1163301
+},
+{
+  "type": "node",
+  "id": 476324392,
+  "lat": 48.7575895,
+  "lon": 9.1163570
+},
+{
+  "type": "node",
+  "id": 476324401,
+  "lat": 48.7599280,
+  "lon": 9.1168675
+},
+{
+  "type": "node",
+  "id": 592026945,
+  "lat": 48.7610201,
+  "lon": 9.1166919
+},
+{
+  "type": "node",
+  "id": 592026961,
+  "lat": 48.7588892,
+  "lon": 9.1170110
+},
+{
+  "type": "node",
+  "id": 592026963,
+  "lat": 48.7589647,
+  "lon": 9.1168433
+},
+{
+  "type": "node",
+  "id": 592027015,
+  "lat": 48.7577446,
+  "lon": 9.1170676
+},
+{
+  "type": "node",
+  "id": 592027017,
+  "lat": 48.7578386,
+  "lon": 9.1172106
+},
+{
+  "type": "node",
+  "id": 592027077,
+  "lat": 48.7586306,
+  "lon": 9.1185634
+},
+{
+  "type": "node",
+  "id": 592027121,
+  "lat": 48.7587011,
+  "lon": 9.1166386
+},
+{
+  "type": "node",
+  "id": 592041642,
+  "lat": 48.7586384,
+  "lon": 9.1195289
+},
+{
+  "type": "node",
+  "id": 1194784065,
+  "lat": 48.7584016,
+  "lon": 9.1225495
+},
+{
+  "type": "node",
+  "id": 1195784716,
+  "lat": 48.7572569,
+  "lon": 9.1164054
+},
+{
+  "type": "node",
+  "id": 1721161138,
+  "lat": 48.7585660,
+  "lon": 9.1173617
+},
+{
+  "type": "node",
+  "id": 1721161140,
+  "lat": 48.7586535,
+  "lon": 9.1163020
+},
+{
+  "type": "node",
+  "id": 1721161144,
+  "lat": 48.7587864,
+  "lon": 9.1189716
+},
+{
+  "type": "node",
+  "id": 1721161151,
+  "lat": 48.7587876,
+  "lon": 9.1193962
+},
+{
+  "type": "node",
+  "id": 1739420539,
+  "lat": 48.7595882,
+  "lon": 9.1167927
+},
+{
+  "type": "node",
+  "id": 1739420548,
+  "lat": 48.7613514,
+  "lon": 9.1161445
+},
+{
+  "type": "node",
+  "id": 2793761086,
+  "lat": 48.7586492,
+  "lon": 9.1201418
+},
+{
+  "type": "node",
+  "id": 2793761089,
+  "lat": 48.7586074,
+  "lon": 9.1191978
+},
+{
+  "type": "node",
+  "id": 2793761107,
+  "lat": 48.7584288,
+  "lon": 9.1179851
+},
+{
+  "type": "node",
+  "id": 2850050507,
+  "lat": 48.7611578,
+  "lon": 9.1164355
+},
+{
+  "type": "node",
+  "id": 2850050508,
+  "lat": 48.7617456,
+  "lon": 9.1164393
+},
+{
+  "type": "node",
+  "id": 2918333751,
+  "lat": 48.7568128,
+  "lon": 9.1162513
+},
+{
+  "type": "node",
+  "id": 3195967593,
+  "lat": 48.7574466,
+  "lon": 9.1165273
+},
+{
+  "type": "node",
+  "id": 3426630574,
+  "lat": 48.7575994,
+  "lon": 9.1161880
+},
+{
+  "type": "node",
+  "id": 3426630576,
+  "lat": 48.7579112,
+  "lon": 9.1172883
+},
+{
+  "type": "node",
+  "id": 3426630578,
+  "lat": 48.7582686,
+  "lon": 9.1176220
+},
+{
+  "type": "node",
+  "id": 3426630579,
+  "lat": 48.7582990,
+  "lon": 9.1174265
+},
+{
+  "type": "node",
+  "id": 3426630580,
+  "lat": 48.7583915,
+  "lon": 9.1178387
+},
+{
+  "type": "node",
+  "id": 3426630582,
+  "lat": 48.7586485,
+  "lon": 9.1177875
+},
+{
+  "type": "node",
+  "id": 3426630584,
+  "lat": 48.7590931,
+  "lon": 9.1166588
+},
+{
+  "type": "node",
+  "id": 3426630586,
+  "lat": 48.7591973,
+  "lon": 9.1166331
+},
+{
+  "type": "node",
+  "id": 3426630587,
+  "lat": 48.7593782,
+  "lon": 9.1166979
+},
+{
+  "type": "node",
+  "id": 3426668000,
+  "lat": 48.7594754,
+  "lon": 9.1167459
+},
+{
+  "type": "node",
+  "id": 5185595387,
+  "lat": 48.7570862,
+  "lon": 9.1163363
+},
+{
+  "type": "node",
+  "id": 5221167478,
+  "lat": 48.7614182,
+  "lon": 9.1166058
+},
+{
+  "type": "node",
+  "id": 5221167479,
+  "lat": 48.7617630,
+  "lon": 9.1165388
+},
+{
+  "type": "node",
+  "id": 5798169919,
+  "lat": 48.7597756,
+  "lon": 9.1168459
+},
+{
+  "type": "node",
+  "id": 5798169920,
+  "lat": 48.7601204,
+  "lon": 9.1168633
+},
+{
+  "type": "node",
+  "id": 6288057563,
+  "lat": 48.7588234,
+  "lon": 9.1171373
+},
+{
+  "type": "node",
+  "id": 6288057564,
+  "lat": 48.7575932,
+  "lon": 9.1164795
+},
+{
+  "type": "node",
+  "id": 6288057567,
+  "lat": 48.7590268,
+  "lon": 9.1164537
+},
+{
+  "type": "node",
+  "id": 12292428394,
+  "lat": 48.7590253,
+  "lon": 9.1162114
+},
+{
+  "type": "node",
+  "id": 12292428395,
+  "lat": 48.7590024,
+  "lon": 9.1166496
+},
+{
+  "type": "node",
+  "id": 12292428396,
+  "lat": 48.7584962,
+  "lon": 9.1174284
+},
+{
+  "type": "node",
+  "id": 12292428398,
+  "lat": 48.7576521,
+  "lon": 9.1168026
+},
+{
+  "type": "node",
+  "id": 12292428399,
+  "lat": 48.7576203,
+  "lon": 9.1167877
+},
+{
+  "type": "node",
+  "id": 12292428400,
+  "lat": 48.7575136,
+  "lon": 9.1166081
+},
+{
+  "type": "node",
+  "id": 12292436501,
+  "lat": 48.7574055,
+  "lon": 9.1164879
+},
+{
+  "type": "node",
+  "id": 12292436502,
+  "lat": 48.7587948,
+  "lon": 9.1190576
+},
+{
+  "type": "node",
+  "id": 12292436503,
+  "lat": 48.7587769,
+  "lon": 9.1196417
+},
+{
+  "type": "node",
+  "id": 12292436504,
+  "lat": 48.7587687,
+  "lon": 9.1197195
+},
+{
+  "type": "node",
+  "id": 13399452669,
+  "lat": 48.7577988,
+  "lon": 9.1171530
+},
+{
+  "type": "node",
+  "id": 13399452670,
+  "lat": 48.7580910,
+  "lon": 9.1174614
+},
+{
+  "type": "node",
+  "id": 13399452671,
+  "lat": 48.7586418,
+  "lon": 9.1203019
+},
+{
+  "type": "node",
+  "id": 13399452794,
+  "lat": 48.7582399,
+  "lon": 9.1174219
+},
+{
+  "type": "node",
+  "id": 13399452811,
+  "lat": 48.7580586,
+  "lon": 9.1173787
+},
+{
+  "type": "node",
+  "id": 13399452974,
+  "lat": 48.7585635,
+  "lon": 9.1160694
+},
+{
+  "type": "node",
+  "id": 13399452975,
+  "lat": 48.7586966,
+  "lon": 9.1165408
+},
+{
+  "type": "node",
+  "id": 13399452976,
+  "lat": 48.7586935,
+  "lon": 9.1167426
+},
+{
+  "type": "node",
+  "id": 13399452977,
+  "lat": 48.7586696,
+  "lon": 9.1169089
+},
+{
+  "type": "node",
+  "id": 13399452978,
+  "lat": 48.7585476,
+  "lon": 9.1174554
+},
+{
+  "type": "node",
+  "id": 13399452980,
+  "lat": 48.7585299,
+  "lon": 9.1176740
+},
+{
+  "type": "node",
+  "id": 13399452981,
+  "lat": 48.7585423,
+  "lon": 9.1179007
+},
+{
+  "type": "node",
+  "id": 13399452982,
+  "lat": 48.7587456,
+  "lon": 9.1195985
+},
+{
+  "type": "node",
+  "id": 13399453026,
+  "lat": 48.7589300,
+  "lon": 9.1169250
+},
+{
+  "type": "node",
+  "id": 13399453059,
+  "lat": 48.7584481,
+  "lon": 9.1174346
+},
+{
+  "type": "node",
+  "id": 13399453062,
+  "lat": 48.7586917,
+  "lon": 9.1174453
+},
+{
+  "type": "node",
+  "id": 13399453063,
+  "lat": 48.7586519,
+  "lon": 9.1176753
+},
+{
+  "type": "node",
+  "id": 13401607529,
+  "lat": 48.7611746,
+  "lon": 9.1162703
+},
+{
+  "type": "node",
+  "id": 36606375,
+  "lat": 48.7623631,
+  "lon": 9.1164511
+},
+{
+  "type": "node",
+  "id": 34579867,
+  "lat": 48.7585034,
+  "lon": 9.1242722
+},
+{
+  "type": "node",
+  "id": 48785259,
+  "lat": 48.7584218,
+  "lon": 9.1235807
+},
+{
+  "type": "node",
+  "id": 178393629,
+  "lat": 48.7583994,
+  "lon": 9.1231863
+},
+{
+  "type": "node",
+  "id": 476324340,
+  "lat": 48.7584345,
+  "lon": 9.1237678
+},
+{
+  "type": "node",
+  "id": 13399452674,
+  "lat": 48.7583947,
+  "lon": 9.1228648
+}
+
+  ]
+}

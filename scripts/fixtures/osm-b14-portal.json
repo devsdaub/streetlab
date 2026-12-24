@@ -1,0 +1,1963 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-24T13:28:37Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "node",
+  "id": 269563208,
+  "lat": 48.7586896,
+  "lon": 9.1281948,
+  "tags": {
+    "crossing": "unmarked",
+    "crossing:island": "no",
+    "crossing:markings": "no",
+    "highway": "crossing",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "way",
+  "id": 5082806,
+  "nodes": [
+    34579867,
+    2793761104,
+    34579868,
+    476324342,
+    3909993452,
+    3909993451,
+    34579869,
+    34579870,
+    254410626
+  ],
+  "tags": {
+    "TMC:cid_58:tabcd_1:Class": "Point",
+    "TMC:cid_58:tabcd_1:Direction": "positive",
+    "TMC:cid_58:tabcd_1:LCLversion": "8.00",
+    "TMC:cid_58:tabcd_1:LocationCode": "56783",
+    "TMC:cid_58:tabcd_1:NextLocationCode": "56784",
+    "TMC:cid_58:tabcd_1:PrevLocationCode": "20789",
+    "hazmat": "no",
+    "highway": "trunk",
+    "lanes": "2",
+    "layer": "-1",
+    "lit": "24/7",
+    "maxheight": "default",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "name": "Gäubahntunnel",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "tunnel": "yes",
+    "tunnel:name": "Gäubahntunnel",
+    "tunnel:ref": "7220 939",
+    "wikidata": "Q1558871",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5082880,
+  "nodes": [
+    34579493,
+    131215097,
+    2793761101,
+    12949963364,
+    34580015,
+    2793761093,
+    476324322,
+    12949963362,
+    2793761085,
+    34580016,
+    1194784063,
+    34580017,
+    476324330,
+    12949963365,
+    1194784079,
+    34580018,
+    2793761088,
+    34580019,
+    476324331,
+    2793761073,
+    34580020,
+    34580021,
+    12949963369,
+    7578364277,
+    476324364,
+    7578364278,
+    12949963367,
+    476324363
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 5931904,
+  "nodes": [
+    34579886,
+    476324353,
+    48775497,
+    2793761081,
+    48775499,
+    2793761077,
+    476324346,
+    48775501,
+    1721161142,
+    48775503
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 9206723,
+  "nodes": [
+    68711945,
+    2968410001,
+    68712981,
+    2968409998,
+    2968409997,
+    2968409999,
+    68712983,
+    12949963368,
+    476324363
+  ],
+  "tags": {
+    "bicycle": "no",
+    "foot": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "no",
+    "maxspeed": "40",
+    "motorroad": "yes",
+    "name": "Leonberger Straße",
+    "oneway": "yes",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 17183249,
+  "nodes": [
+    178393546,
+    476324355,
+    11449025646,
+    1739495812,
+    11449025647,
+    13399452704,
+    476324396,
+    3439993126,
+    11449025648,
+    48785259
+  ],
+  "tags": {
+    "bicycle": "no",
+    "foot": "no",
+    "highway": "unclassified",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "40",
+    "motorroad": "yes",
+    "name": "Leonberger Straße",
+    "oneway": "yes",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 23492889,
+  "nodes": [
+    254410627,
+    34579883,
+    3909993455,
+    34579884,
+    3909993558,
+    476324344,
+    3909993559,
+    34579885,
+    3909993454,
+    2793761079,
+    34579886
+  ],
+  "tags": {
+    "TMC:cid_58:tabcd_1:Class": "Point",
+    "TMC:cid_58:tabcd_1:Direction": "negative",
+    "TMC:cid_58:tabcd_1:LCLversion": "8.00",
+    "TMC:cid_58:tabcd_1:LocationCode": "56783",
+    "TMC:cid_58:tabcd_1:NextLocationCode": "56784",
+    "TMC:cid_58:tabcd_1:PrevLocationCode": "20789",
+    "highway": "trunk",
+    "lanes": "2",
+    "layer": "-1",
+    "lit": "24/7",
+    "maxheight": "default",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "name": "Gäubahntunnel",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "tunnel": "yes",
+    "tunnel:name": "Gäubahntunnel",
+    "tunnel:ref": "7220 939",
+    "wikidata": "Q1558871",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 23492890,
+  "nodes": [
+    254410626,
+    2793761103,
+    7578364280,
+    34580030,
+    7578364279,
+    476324338,
+    34580031,
+    2793761098,
+    34580032,
+    476324336,
+    2793761092,
+    34580033,
+    1194784083,
+    12949963366,
+    34580034,
+    34580035,
+    1194784078,
+    34580036,
+    12949963363,
+    2793761099,
+    476324325,
+    2793761075,
+    34580037,
+    2793761100,
+    476324327,
+    34579523
+  ],
+  "tags": {
+    "hazmat": "no",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 25462162,
+  "nodes": [
+    476324400,
+    11449026667,
+    68714434,
+    11449026668,
+    476324365,
+    11449078369,
+    277691739,
+    11449078433,
+    11449078374,
+    476324399,
+    11449078373,
+    12949963374,
+    68714436,
+    11449078372,
+    1739524475,
+    11449078371,
+    277691740,
+    11449078370,
+    68714437,
+    11449078375,
+    1739524476,
+    11449078376,
+    68714438,
+    1739524474,
+    11449078377,
+    68714439,
+    11449078378,
+    269563208
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "no",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 25462163,
+  "nodes": [
+    68714451,
+    68714452
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 25731422,
+  "nodes": [
+    68714455,
+    3102040246,
+    3102040247,
+    11449025650,
+    476324357,
+    11449025649,
+    178393546
+  ],
+  "tags": {
+    "bicycle": "no",
+    "foot": "no",
+    "highway": "unclassified",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 37530812,
+  "nodes": [
+    68714449,
+    11799626444
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxheight": "3.8",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "oneway": "no",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 305563383,
+  "nodes": [
+    68714452,
+    68714453,
+    3101413430,
+    476324368,
+    1739495794,
+    68714454,
+    1739495792,
+    3102040248,
+    476324369,
+    68714455
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "no",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 305563384,
+  "nodes": [
+    178393541,
+    13399452673,
+    178393547,
+    11449025645,
+    1739495810,
+    13399452672,
+    476324395,
+    178393546
+  ],
+  "tags": {
+    "bicycle": "no",
+    "destination": "Rudolf-Sophien-Stift",
+    "destination:colour": "white",
+    "foot": "no",
+    "highway": "unclassified",
+    "lanes": "1",
+    "lit": "no",
+    "maxspeed": "40",
+    "motorroad": "yes",
+    "name": "Leonberger Straße",
+    "oneway": "yes",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 313647961,
+  "nodes": [
+    48785255,
+    48785256,
+    2793761089,
+    592041642,
+    401868869,
+    2793761086,
+    13399452671,
+    401868874,
+    48785257,
+    48785258,
+    178393541,
+    1194784065,
+    13399452674,
+    178393629,
+    48785259,
+    476324340,
+    34579867
+  ],
+  "tags": {
+    "hazmat": "no",
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxheight": "default",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motor_vehicle:conditional": "no @ (fuel=diesel AND emissions<euro_6)",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 762508378,
+  "nodes": [
+    34580021,
+    12949963370,
+    2968409991,
+    68711944,
+    2968409994,
+    2968409995,
+    2968410002,
+    68711945
+  ],
+  "tags": {
+    "bicycle": "no",
+    "cycleway:right": "no",
+    "foot": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "no",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "oneway": "yes",
+    "sidewalk": "no",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "3",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 810529800,
+  "nodes": [
+    1739524472,
+    11449078383,
+    68714443,
+    11449078391,
+    476324398,
+    11449078390,
+    68714444,
+    11449078389,
+    476324397,
+    11449078388,
+    7447208041,
+    1739524471
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "parking:both": "no",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 810529802,
+  "nodes": [
+    476324363,
+    885533648,
+    7578364281
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "3",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "placement": "right_of:1",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "turn:lanes": "||merge_to_left",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 810529803,
+  "nodes": [
+    7578364281,
+    254410627
+  ],
+  "tags": {
+    "highway": "trunk",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "80",
+    "maxspeed:hgv": "60",
+    "motorroad": "yes",
+    "oneway": "yes",
+    "overtaking:hgv": "no",
+    "ref": "B 14",
+    "shoulder": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1178760356,
+  "nodes": [
+    269563208,
+    11449078380,
+    11449078379,
+    1739524473,
+    1739524472
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "sidewalk": "no",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1233775725,
+  "nodes": [
+    68711945,
+    476324400
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lanes": "2",
+    "lit": "no",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "shoulder": "no",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1270619110,
+  "nodes": [
+    11799626444,
+    68714451
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxheight": "3.8",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "oneway": "no",
+    "parking:left": "street_side",
+    "parking:left:orientation": "parallel",
+    "parking:right": "no",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "4",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1279898539,
+  "nodes": [
+    1739524471,
+    68714445,
+    68714446,
+    11881232918
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "parking:left": "no",
+    "parking:right": "street_side",
+    "parking:right:orientation": "diagonal",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "way",
+  "id": 1279898581,
+  "nodes": [
+    11881232918,
+    178391450,
+    68714449
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "destination:backward": "Stuttgart-Vaihingen",
+    "destination:forward": "Stuttgart-Zentrum;Stuttgart-Heslach",
+    "highway": "unclassified",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "40",
+    "name": "Leonberger Straße",
+    "parking:both": "no",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "sign",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:rural"
+  }
+},
+{
+  "type": "node",
+  "id": 48775501,
+  "lat": 48.7585933,
+  "lon": 9.1214382
+},
+{
+  "type": "node",
+  "id": 48775503,
+  "lat": 48.7587102,
+  "lon": 9.1204941
+},
+{
+  "type": "node",
+  "id": 48785255,
+  "lat": 48.7584646,
+  "lon": 9.1182012
+},
+{
+  "type": "node",
+  "id": 48785256,
+  "lat": 48.7585585,
+  "lon": 9.1188286
+},
+{
+  "type": "node",
+  "id": 48785257,
+  "lat": 48.7585934,
+  "lon": 9.1208010
+},
+{
+  "type": "node",
+  "id": 48785258,
+  "lat": 48.7584853,
+  "lon": 9.1215796
+},
+{
+  "type": "node",
+  "id": 178393541,
+  "lat": 48.7584276,
+  "lon": 9.1220276
+},
+{
+  "type": "node",
+  "id": 178393547,
+  "lat": 48.7583346,
+  "lon": 9.1224629
+},
+{
+  "type": "node",
+  "id": 401868869,
+  "lat": 48.7586539,
+  "lon": 9.1198540
+},
+{
+  "type": "node",
+  "id": 401868874,
+  "lat": 48.7586301,
+  "lon": 9.1204303
+},
+{
+  "type": "node",
+  "id": 476324346,
+  "lat": 48.7585196,
+  "lon": 9.1220094
+},
+{
+  "type": "node",
+  "id": 476324395,
+  "lat": 48.7582356,
+  "lon": 9.1226091
+},
+{
+  "type": "node",
+  "id": 592041642,
+  "lat": 48.7586384,
+  "lon": 9.1195289
+},
+{
+  "type": "node",
+  "id": 1194784065,
+  "lat": 48.7584016,
+  "lon": 9.1225495
+},
+{
+  "type": "node",
+  "id": 1721161142,
+  "lat": 48.7586682,
+  "lon": 9.1209059
+},
+{
+  "type": "node",
+  "id": 1739495810,
+  "lat": 48.7582938,
+  "lon": 9.1225450
+},
+{
+  "type": "node",
+  "id": 2793761077,
+  "lat": 48.7584826,
+  "lon": 9.1226021
+},
+{
+  "type": "node",
+  "id": 2793761086,
+  "lat": 48.7586492,
+  "lon": 9.1201418
+},
+{
+  "type": "node",
+  "id": 2793761089,
+  "lat": 48.7586074,
+  "lon": 9.1191978
+},
+{
+  "type": "node",
+  "id": 11449025645,
+  "lat": 48.7583159,
+  "lon": 9.1225071
+},
+{
+  "type": "node",
+  "id": 13399452671,
+  "lat": 48.7586418,
+  "lon": 9.1203019
+},
+{
+  "type": "node",
+  "id": 13399452672,
+  "lat": 48.7582680,
+  "lon": 9.1225747
+},
+{
+  "type": "node",
+  "id": 13399452673,
+  "lat": 48.7583823,
+  "lon": 9.1222659
+},
+{
+  "type": "node",
+  "id": 34579867,
+  "lat": 48.7585034,
+  "lon": 9.1242722
+},
+{
+  "type": "node",
+  "id": 34579868,
+  "lat": 48.7586833,
+  "lon": 9.1252397
+},
+{
+  "type": "node",
+  "id": 34579869,
+  "lat": 48.7586469,
+  "lon": 9.1270355
+},
+{
+  "type": "node",
+  "id": 34579870,
+  "lat": 48.7584673,
+  "lon": 9.1275792
+},
+{
+  "type": "node",
+  "id": 34579883,
+  "lat": 48.7586875,
+  "lon": 9.1276303
+},
+{
+  "type": "node",
+  "id": 34579884,
+  "lat": 48.7589233,
+  "lon": 9.1268770
+},
+{
+  "type": "node",
+  "id": 34579885,
+  "lat": 48.7589312,
+  "lon": 9.1253205
+},
+{
+  "type": "node",
+  "id": 34579886,
+  "lat": 48.7586574,
+  "lon": 9.1242066
+},
+{
+  "type": "node",
+  "id": 34580030,
+  "lat": 48.7576897,
+  "lon": 9.1290078
+},
+{
+  "type": "node",
+  "id": 48775497,
+  "lat": 48.7585270,
+  "lon": 9.1235330
+},
+{
+  "type": "node",
+  "id": 48775499,
+  "lat": 48.7584873,
+  "lon": 9.1229490
+},
+{
+  "type": "node",
+  "id": 48785259,
+  "lat": 48.7584218,
+  "lon": 9.1235807
+},
+{
+  "type": "node",
+  "id": 68712983,
+  "lat": 48.7578943,
+  "lon": 9.1290817
+},
+{
+  "type": "node",
+  "id": 68714437,
+  "lat": 48.7589277,
+  "lon": 9.1287568
+},
+{
+  "type": "node",
+  "id": 68714438,
+  "lat": 48.7588792,
+  "lon": 9.1284926
+},
+{
+  "type": "node",
+  "id": 68714439,
+  "lat": 48.7587963,
+  "lon": 9.1283171
+},
+{
+  "type": "node",
+  "id": 68714443,
+  "lat": 48.7575483,
+  "lon": 9.1276307
+},
+{
+  "type": "node",
+  "id": 68714444,
+  "lat": 48.7573857,
+  "lon": 9.1273449
+},
+{
+  "type": "node",
+  "id": 68714445,
+  "lat": 48.7573749,
+  "lon": 9.1267630
+},
+{
+  "type": "node",
+  "id": 68714446,
+  "lat": 48.7574709,
+  "lon": 9.1262938
+},
+{
+  "type": "node",
+  "id": 68714449,
+  "lat": 48.7577687,
+  "lon": 9.1249756
+},
+{
+  "type": "node",
+  "id": 68714451,
+  "lat": 48.7579663,
+  "lon": 9.1243967
+},
+{
+  "type": "node",
+  "id": 68714452,
+  "lat": 48.7581762,
+  "lon": 9.1238300
+},
+{
+  "type": "node",
+  "id": 68714453,
+  "lat": 48.7581955,
+  "lon": 9.1236865
+},
+{
+  "type": "node",
+  "id": 68714454,
+  "lat": 48.7581637,
+  "lon": 9.1232244
+},
+{
+  "type": "node",
+  "id": 68714455,
+  "lat": 48.7580125,
+  "lon": 9.1228841
+},
+{
+  "type": "node",
+  "id": 178391450,
+  "lat": 48.7576681,
+  "lon": 9.1253880
+},
+{
+  "type": "node",
+  "id": 178393546,
+  "lat": 48.7581719,
+  "lon": 9.1226730
+},
+{
+  "type": "node",
+  "id": 178393629,
+  "lat": 48.7583994,
+  "lon": 9.1231863
+},
+{
+  "type": "node",
+  "id": 254410626,
+  "lat": 48.7582499,
+  "lon": 9.1280122
+},
+{
+  "type": "node",
+  "id": 254410627,
+  "lat": 48.7584344,
+  "lon": 9.1280944
+},
+{
+  "type": "node",
+  "id": 269563208,
+  "lat": 48.7586896,
+  "lon": 9.1281948
+},
+{
+  "type": "node",
+  "id": 277691740,
+  "lat": 48.7589237,
+  "lon": 9.1289385
+},
+{
+  "type": "node",
+  "id": 476324340,
+  "lat": 48.7584345,
+  "lon": 9.1237678
+},
+{
+  "type": "node",
+  "id": 476324342,
+  "lat": 48.7587545,
+  "lon": 9.1257371
+},
+{
+  "type": "node",
+  "id": 476324344,
+  "lat": 48.7590123,
+  "lon": 9.1261214
+},
+{
+  "type": "node",
+  "id": 476324353,
+  "lat": 48.7585892,
+  "lon": 9.1239115
+},
+{
+  "type": "node",
+  "id": 476324355,
+  "lat": 48.7582368,
+  "lon": 9.1226896
+},
+{
+  "type": "node",
+  "id": 476324357,
+  "lat": 48.7581004,
+  "lon": 9.1227394
+},
+{
+  "type": "node",
+  "id": 476324363,
+  "lat": 48.7579642,
+  "lon": 9.1288613
+},
+{
+  "type": "node",
+  "id": 476324368,
+  "lat": 48.7581990,
+  "lon": 9.1234304
+},
+{
+  "type": "node",
+  "id": 476324369,
+  "lat": 48.7580196,
+  "lon": 9.1229450
+},
+{
+  "type": "node",
+  "id": 476324396,
+  "lat": 48.7583458,
+  "lon": 9.1228139
+},
+{
+  "type": "node",
+  "id": 476324397,
+  "lat": 48.7573564,
+  "lon": 9.1272019
+},
+{
+  "type": "node",
+  "id": 476324398,
+  "lat": 48.7574522,
+  "lon": 9.1275008
+},
+{
+  "type": "node",
+  "id": 885533648,
+  "lat": 48.7581608,
+  "lon": 9.1285474
+},
+{
+  "type": "node",
+  "id": 1739495792,
+  "lat": 48.7581099,
+  "lon": 9.1231020
+},
+{
+  "type": "node",
+  "id": 1739495794,
+  "lat": 48.7581917,
+  "lon": 9.1233320
+},
+{
+  "type": "node",
+  "id": 1739495812,
+  "lat": 48.7582989,
+  "lon": 9.1227272
+},
+{
+  "type": "node",
+  "id": 1739524471,
+  "lat": 48.7573504,
+  "lon": 9.1269058
+},
+{
+  "type": "node",
+  "id": 1739524472,
+  "lat": 48.7576486,
+  "lon": 9.1276939
+},
+{
+  "type": "node",
+  "id": 1739524473,
+  "lat": 48.7585074,
+  "lon": 9.1280703
+},
+{
+  "type": "node",
+  "id": 1739524474,
+  "lat": 48.7588543,
+  "lon": 9.1284226
+},
+{
+  "type": "node",
+  "id": 1739524475,
+  "lat": 48.7588998,
+  "lon": 9.1290891
+},
+{
+  "type": "node",
+  "id": 1739524476,
+  "lat": 48.7589108,
+  "lon": 9.1286203
+},
+{
+  "type": "node",
+  "id": 2793761079,
+  "lat": 48.7587184,
+  "lon": 9.1244737
+},
+{
+  "type": "node",
+  "id": 2793761081,
+  "lat": 48.7584951,
+  "lon": 9.1232247
+},
+{
+  "type": "node",
+  "id": 2793761103,
+  "lat": 48.7578619,
+  "lon": 9.1286818
+},
+{
+  "type": "node",
+  "id": 2793761104,
+  "lat": 48.7585545,
+  "lon": 9.1246301
+},
+{
+  "type": "node",
+  "id": 2968409999,
+  "lat": 48.7578594,
+  "lon": 9.1291605
+},
+{
+  "type": "node",
+  "id": 3101413430,
+  "lat": 48.7582030,
+  "lon": 9.1235509
+},
+{
+  "type": "node",
+  "id": 3102040246,
+  "lat": 48.7580217,
+  "lon": 9.1228453
+},
+{
+  "type": "node",
+  "id": 3102040247,
+  "lat": 48.7580408,
+  "lon": 9.1228089
+},
+{
+  "type": "node",
+  "id": 3102040248,
+  "lat": 48.7580576,
+  "lon": 9.1230098
+},
+{
+  "type": "node",
+  "id": 3439993126,
+  "lat": 48.7583630,
+  "lon": 9.1232845
+},
+{
+  "type": "node",
+  "id": 3909993451,
+  "lat": 48.7587427,
+  "lon": 9.1265316
+},
+{
+  "type": "node",
+  "id": 3909993452,
+  "lat": 48.7587797,
+  "lon": 9.1260687
+},
+{
+  "type": "node",
+  "id": 3909993454,
+  "lat": 48.7588521,
+  "lon": 9.1249575
+},
+{
+  "type": "node",
+  "id": 3909993455,
+  "lat": 48.7588552,
+  "lon": 9.1271551
+},
+{
+  "type": "node",
+  "id": 3909993558,
+  "lat": 48.7589838,
+  "lon": 9.1265044
+},
+{
+  "type": "node",
+  "id": 3909993559,
+  "lat": 48.7589886,
+  "lon": 9.1256994
+},
+{
+  "type": "node",
+  "id": 7447208041,
+  "lat": 48.7573434,
+  "lon": 9.1270185
+},
+{
+  "type": "node",
+  "id": 7578364278,
+  "lat": 48.7578014,
+  "lon": 9.1291438
+},
+{
+  "type": "node",
+  "id": 7578364280,
+  "lat": 48.7577522,
+  "lon": 9.1288778
+},
+{
+  "type": "node",
+  "id": 7578364281,
+  "lat": 48.7583160,
+  "lon": 9.1282989
+},
+{
+  "type": "node",
+  "id": 11449025646,
+  "lat": 48.7582736,
+  "lon": 9.1227084
+},
+{
+  "type": "node",
+  "id": 11449025647,
+  "lat": 48.7583240,
+  "lon": 9.1227580
+},
+{
+  "type": "node",
+  "id": 11449025648,
+  "lat": 48.7583727,
+  "lon": 9.1234262
+},
+{
+  "type": "node",
+  "id": 11449025649,
+  "lat": 48.7581369,
+  "lon": 9.1226997
+},
+{
+  "type": "node",
+  "id": 11449025650,
+  "lat": 48.7580705,
+  "lon": 9.1227754
+},
+{
+  "type": "node",
+  "id": 11449078370,
+  "lat": 48.7589292,
+  "lon": 9.1288467
+},
+{
+  "type": "node",
+  "id": 11449078371,
+  "lat": 48.7589145,
+  "lon": 9.1290149
+},
+{
+  "type": "node",
+  "id": 11449078372,
+  "lat": 48.7588833,
+  "lon": 9.1291533
+},
+{
+  "type": "node",
+  "id": 11449078375,
+  "lat": 48.7589207,
+  "lon": 9.1286863
+},
+{
+  "type": "node",
+  "id": 11449078376,
+  "lat": 48.7588965,
+  "lon": 9.1285568
+},
+{
+  "type": "node",
+  "id": 11449078377,
+  "lat": 48.7588293,
+  "lon": 9.1283694
+},
+{
+  "type": "node",
+  "id": 11449078378,
+  "lat": 48.7587455,
+  "lon": 9.1282512
+},
+{
+  "type": "node",
+  "id": 11449078379,
+  "lat": 48.7586077,
+  "lon": 9.1281331
+},
+{
+  "type": "node",
+  "id": 11449078380,
+  "lat": 48.7586595,
+  "lon": 9.1281690
+},
+{
+  "type": "node",
+  "id": 11449078383,
+  "lat": 48.7575965,
+  "lon": 9.1276702
+},
+{
+  "type": "node",
+  "id": 11449078388,
+  "lat": 48.7573438,
+  "lon": 9.1271042
+},
+{
+  "type": "node",
+  "id": 11449078389,
+  "lat": 48.7573696,
+  "lon": 9.1272735
+},
+{
+  "type": "node",
+  "id": 11449078390,
+  "lat": 48.7574145,
+  "lon": 9.1274228
+},
+{
+  "type": "node",
+  "id": 11449078391,
+  "lat": 48.7574977,
+  "lon": 9.1275728
+},
+{
+  "type": "node",
+  "id": 11799626444,
+  "lat": 48.7578731,
+  "lon": 9.1246492
+},
+{
+  "type": "node",
+  "id": 11881232918,
+  "lat": 48.7575657,
+  "lon": 9.1258583
+},
+{
+  "type": "node",
+  "id": 12949963367,
+  "lat": 48.7578942,
+  "lon": 9.1289805
+},
+{
+  "type": "node",
+  "id": 12949963368,
+  "lat": 48.7579392,
+  "lon": 9.1290012
+},
+{
+  "type": "node",
+  "id": 13399452674,
+  "lat": 48.7583947,
+  "lon": 9.1228648
+},
+{
+  "type": "node",
+  "id": 13399452704,
+  "lat": 48.7583363,
+  "lon": 9.1227843
+},
+{
+  "type": "node",
+  "id": 34580016,
+  "lat": 48.7570450,
+  "lon": 9.1347650
+},
+{
+  "type": "node",
+  "id": 34580017,
+  "lat": 48.7571886,
+  "lon": 9.1341548
+},
+{
+  "type": "node",
+  "id": 34580018,
+  "lat": 48.7572855,
+  "lon": 9.1326662
+},
+{
+  "type": "node",
+  "id": 34580019,
+  "lat": 48.7573160,
+  "lon": 9.1310688
+},
+{
+  "type": "node",
+  "id": 34580020,
+  "lat": 48.7574571,
+  "lon": 9.1300812
+},
+{
+  "type": "node",
+  "id": 34580021,
+  "lat": 48.7575310,
+  "lon": 9.1298131
+},
+{
+  "type": "node",
+  "id": 34580031,
+  "lat": 48.7573914,
+  "lon": 9.1298146
+},
+{
+  "type": "node",
+  "id": 34580032,
+  "lat": 48.7572716,
+  "lon": 9.1304397
+},
+{
+  "type": "node",
+  "id": 34580033,
+  "lat": 48.7572181,
+  "lon": 9.1316734
+},
+{
+  "type": "node",
+  "id": 34580034,
+  "lat": 48.7571612,
+  "lon": 9.1337157
+},
+{
+  "type": "node",
+  "id": 34580035,
+  "lat": 48.7571029,
+  "lon": 9.1341224
+},
+{
+  "type": "node",
+  "id": 34580036,
+  "lat": 48.7569513,
+  "lon": 9.1347445
+},
+{
+  "type": "node",
+  "id": 68711944,
+  "lat": 48.7577284,
+  "lon": 9.1294877
+},
+{
+  "type": "node",
+  "id": 68711945,
+  "lat": 48.7579857,
+  "lon": 9.1294879
+},
+{
+  "type": "node",
+  "id": 68712981,
+  "lat": 48.7578642,
+  "lon": 9.1293662
+},
+{
+  "type": "node",
+  "id": 68714434,
+  "lat": 48.7583775,
+  "lon": 9.1295840
+},
+{
+  "type": "node",
+  "id": 68714436,
+  "lat": 48.7588631,
+  "lon": 9.1292103
+},
+{
+  "type": "node",
+  "id": 277691739,
+  "lat": 48.7586436,
+  "lon": 9.1295275
+},
+{
+  "type": "node",
+  "id": 476324322,
+  "lat": 48.7567964,
+  "lon": 9.1354071
+},
+{
+  "type": "node",
+  "id": 476324325,
+  "lat": 48.7567230,
+  "lon": 9.1353367
+},
+{
+  "type": "node",
+  "id": 476324330,
+  "lat": 48.7572432,
+  "lon": 9.1337369
+},
+{
+  "type": "node",
+  "id": 476324331,
+  "lat": 48.7573459,
+  "lon": 9.1306979
+},
+{
+  "type": "node",
+  "id": 476324336,
+  "lat": 48.7572405,
+  "lon": 9.1307805
+},
+{
+  "type": "node",
+  "id": 476324338,
+  "lat": 48.7575136,
+  "lon": 9.1294220
+},
+{
+  "type": "node",
+  "id": 476324364,
+  "lat": 48.7577010,
+  "lon": 9.1293535
+},
+{
+  "type": "node",
+  "id": 476324365,
+  "lat": 48.7585228,
+  "lon": 9.1295724
+},
+{
+  "type": "node",
+  "id": 476324399,
+  "lat": 48.7587792,
+  "lon": 9.1293750
+},
+{
+  "type": "node",
+  "id": 476324400,
+  "lat": 48.7581807,
+  "lon": 9.1295466
+},
+{
+  "type": "node",
+  "id": 1194784063,
+  "lat": 48.7571235,
+  "lon": 9.1344826
+},
+{
+  "type": "node",
+  "id": 1194784078,
+  "lat": 48.7570397,
+  "lon": 9.1344447
+},
+{
+  "type": "node",
+  "id": 1194784079,
+  "lat": 48.7572758,
+  "lon": 9.1332080
+},
+{
+  "type": "node",
+  "id": 1194784083,
+  "lat": 48.7571944,
+  "lon": 9.1331661
+},
+{
+  "type": "node",
+  "id": 2793761073,
+  "lat": 48.7573897,
+  "lon": 9.1303908
+},
+{
+  "type": "node",
+  "id": 2793761075,
+  "lat": 48.7565839,
+  "lon": 9.1356182
+},
+{
+  "type": "node",
+  "id": 2793761085,
+  "lat": 48.7569345,
+  "lon": 9.1350597
+},
+{
+  "type": "node",
+  "id": 2793761088,
+  "lat": 48.7573001,
+  "lon": 9.1315177
+},
+{
+  "type": "node",
+  "id": 2793761092,
+  "lat": 48.7572239,
+  "lon": 9.1311689
+},
+{
+  "type": "node",
+  "id": 2793761093,
+  "lat": 48.7566882,
+  "lon": 9.1356279
+},
+{
+  "type": "node",
+  "id": 2793761098,
+  "lat": 48.7573185,
+  "lon": 9.1301435
+},
+{
+  "type": "node",
+  "id": 2793761099,
+  "lat": 48.7568101,
+  "lon": 9.1351349
+},
+{
+  "type": "node",
+  "id": 2968409991,
+  "lat": 48.7576657,
+  "lon": 9.1295620
+},
+{
+  "type": "node",
+  "id": 2968409994,
+  "lat": 48.7577766,
+  "lon": 9.1294624
+},
+{
+  "type": "node",
+  "id": 2968409995,
+  "lat": 48.7578289,
+  "lon": 9.1294624
+},
+{
+  "type": "node",
+  "id": 2968409997,
+  "lat": 48.7578456,
+  "lon": 9.1292332
+},
+{
+  "type": "node",
+  "id": 2968409998,
+  "lat": 48.7578486,
+  "lon": 9.1293070
+},
+{
+  "type": "node",
+  "id": 2968410001,
+  "lat": 48.7578920,
+  "lon": 9.1294154
+},
+{
+  "type": "node",
+  "id": 2968410002,
+  "lat": 48.7578892,
+  "lon": 9.1294791
+},
+{
+  "type": "node",
+  "id": 7578364277,
+  "lat": 48.7576272,
+  "lon": 9.1295367
+},
+{
+  "type": "node",
+  "id": 7578364279,
+  "lat": 48.7575907,
+  "lon": 9.1292270
+},
+{
+  "type": "node",
+  "id": 11449026667,
+  "lat": 48.7582859,
+  "lon": 9.1295696
+},
+{
+  "type": "node",
+  "id": 11449026668,
+  "lat": 48.7584599,
+  "lon": 9.1295842
+},
+{
+  "type": "node",
+  "id": 11449078369,
+  "lat": 48.7585918,
+  "lon": 9.1295499
+},
+{
+  "type": "node",
+  "id": 11449078373,
+  "lat": 48.7588165,
+  "lon": 9.1293152
+},
+{
+  "type": "node",
+  "id": 11449078374,
+  "lat": 48.7587279,
+  "lon": 9.1294437
+},
+{
+  "type": "node",
+  "id": 11449078433,
+  "lat": 48.7586803,
+  "lon": 9.1294951
+},
+{
+  "type": "node",
+  "id": 12949963362,
+  "lat": 48.7568562,
+  "lon": 9.1352662
+},
+{
+  "type": "node",
+  "id": 12949963363,
+  "lat": 48.7569024,
+  "lon": 9.1348985
+},
+{
+  "type": "node",
+  "id": 12949963365,
+  "lat": 48.7572601,
+  "lon": 9.1335243
+},
+{
+  "type": "node",
+  "id": 12949963366,
+  "lat": 48.7571811,
+  "lon": 9.1334784
+},
+{
+  "type": "node",
+  "id": 12949963369,
+  "lat": 48.7575885,
+  "lon": 9.1296423
+},
+{
+  "type": "node",
+  "id": 12949963370,
+  "lat": 48.7576219,
+  "lon": 9.1296376
+},
+{
+  "type": "node",
+  "id": 12949963374,
+  "lat": 48.7588401,
+  "lon": 9.1292651
+},
+{
+  "type": "node",
+  "id": 34579493,
+  "lat": 48.7555856,
+  "lon": 9.1374290
+},
+{
+  "type": "node",
+  "id": 34579523,
+  "lat": 48.7555810,
+  "lon": 9.1372172
+},
+{
+  "type": "node",
+  "id": 34580015,
+  "lat": 48.7565038,
+  "lon": 9.1359801
+},
+{
+  "type": "node",
+  "id": 34580037,
+  "lat": 48.7563880,
+  "lon": 9.1359936
+},
+{
+  "type": "node",
+  "id": 131215097,
+  "lat": 48.7560005,
+  "lon": 9.1368179
+},
+{
+  "type": "node",
+  "id": 476324327,
+  "lat": 48.7559322,
+  "lon": 9.1367315
+},
+{
+  "type": "node",
+  "id": 2793761100,
+  "lat": 48.7561766,
+  "lon": 9.1363563
+},
+{
+  "type": "node",
+  "id": 2793761101,
+  "lat": 48.7562164,
+  "lon": 9.1364733
+},
+{
+  "type": "node",
+  "id": 12949963364,
+  "lat": 48.7563656,
+  "lon": 9.1362240
+}
+
+  ]
+}
