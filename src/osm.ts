@@ -5,7 +5,7 @@
  */
 import { localProjection, type Vec } from './geometry';
 import { defaultJunction, makeStrip, normStructure, reverseProfile, uid, type ArmRole, type Crossing, type JunctionSettings, type LngLat, type Road, type Strip, type Structure, type Turn } from './model';
-import { mergeDualCarriageways } from './osmdual';
+import { mergeDualCarriageways, planDualCarriageways, type DualPiece } from './osmdual';
 
 /** west, süd, ost, nord */
 export type BBox = [number, number, number, number];
@@ -126,6 +126,11 @@ function sidewalkOn(t: Tags, s: Side, hw: string): boolean {
   // nicht erfasst: innerorts üblich, außer an Schnellstraßen, Rampen und verkehrsberuhigten Bereichen
   const base = baseClass(hw);
   if (hw.endsWith('_link') || base === 'motorway' || base === 'trunk' || base === 'living_street') return false;
+  // Kraftfahrstraße, Fußverbot, außerorts: kein Gehweg
+  if (t.motorroad === 'yes' || t.foot === 'no') return false;
+  if (/rural/.test(t['zone:traffic'] ?? '') || /rural/.test(t['source:maxspeed'] ?? '') || (num(t.maxspeed) ?? 0) >= 70) return false;
+  // Brücke einer Richtungsfahrbahn: kein Gehweg
+  if (isOneway(t, hw) && RANK[base] >= 3 && t.bridge && t.bridge !== 'no') return false;
   // getrennte Richtungsfahrbahn: nur außen (in Fahrtrichtung rechts)
   if (isOneway(t, hw) && RANK[base] >= 2) return s === (t.oneway === '-1' ? 'left' : 'right');
   return true;
@@ -640,8 +645,29 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   }
 
   // ---- Richtungsfahrbahnen (zwei parallele Einbahnstraßen) zu einer Straße mit Mittelstreifen ----
-  // vor dem Angleichen und Verbinden, damit auch die zusammengeführten Straßen davon profitieren
-  pieces = mergeDualCarriageways(pieces, at, origin) as Piece[];
+  // vor dem Angleichen und Verbinden, damit auch die zusammengeführten Straßen davon profitieren.
+  // Paare aus den ganzen Wegen — unabhängig vom Zuschnitt
+  {
+    const whole: DualPiece[] = [];
+    for (const w of roadWays) {
+      if (ringOf.has(w.nodes[0]) && w.nodes.every((n) => ringOf.has(n))) continue;
+      const ids: Id[] = w.nodes.map((id) => ringOf.get(id) ?? id).filter((id, i, a) => i === 0 || id !== a[i - 1]);
+      if (ids.length < 2) continue;
+      const profile = profileFromTags(w.tags!);
+      const make = (l: Id[]): DualPiece => ({ tags: w.tags!, ids: l, pts: l.map((id) => at.get(id)!), profile, ways: [w.id] });
+      if (ids[0] === ids[ids.length - 1] && ids.length > 3) {
+        const m = Math.floor(ids.length / 2);
+        whole.push(make(ids.slice(0, m + 1)), make(ids.slice(m)));
+      } else whole.push(make(ids));
+    }
+    const plan = planDualCarriageways(whole, origin);
+    for (const p of pieces)
+      for (const w of p.ways) {
+        const b = plan.dep.get(w);
+        if (b) p.dep = unite(p.dep, b);
+      }
+    pieces = mergeDualCarriageways(pieces, at, origin, plan) as Piece[];
+  }
 
   // ---- kurze Stücke derselben Straße an die Nachbarn angleichen ----
   // OSM-Wege derselben Straße sind oft stückweise unterschiedlich erfasst (Gehweg hier ja, dort

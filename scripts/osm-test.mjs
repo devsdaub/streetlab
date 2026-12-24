@@ -4,7 +4,7 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/osm.ts src/render.ts src/network.ts src/sim.ts src/core/legacy.ts src/core/net.ts src/core/tidy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/osm.ts src/osmtiles.ts src/render.ts src/network.ts src/sim.ts src/core/legacy.ts src/core/net.ts src/core/tidy.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
 const N = await import('./.build/core/net.js');
 const { tidyImport } = await import('./.build/core/tidy.js');
 const { osmToRoads, profileFromTags } = await import('./.build/osm.js');
@@ -59,4 +59,67 @@ for (const e of errs) {
 }
 console.log(`Regelverstöße: ${errs.length}`);
 for (const [k, v] of [...tally].sort((a, b) => b[1] - a[1])) console.log(`  ${v}× ${k}`);
+
+// ---- Richtungsfahrbahnen: erfundene Fälle ----
+{
+  const B = await import('./osm-b14.mjs');
+  const run = (c) => {
+    const res = osmToRoads(c.data, c.bbox);
+    const net = N.fromProject({ roads: res.roads, junctions: res.junctions });
+    tidyImport(net, Object.keys(net.corridors));
+    return B.synthResult(net);
+  };
+  const cases = [
+    ['Rampe zwischen weit getrennten Fahrbahnen: getrennt, Rampe angeschlossen', { sep: 25, attach: 'secondary_link' }, { merged: false, connected: true }],
+    ['Seitenstraße bei schmalem Mittelstreifen: zusammengelegt, Seitenstraße angeschlossen', { sep: 10, attach: 'residential' }, { merged: true, connected: true }],
+    ['ohne Anschluss: zusammengelegt', { sep: 12 }, { merged: true, connected: true }],
+    ['Tunnelröhren mit getrennter Zufahrt: getrennt', { sep: 12, tunnel: true }, { merged: false, connected: true }],
+  ];
+  for (const [label, opt, want] of cases) {
+    const got = run(B.synthDual(opt));
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (!ok) bad++;
+    console.log(`${ok ? 'ok    ' : 'FEHLER'} ${label}${ok ? '' : ` (erhalten ${JSON.stringify(got)})`}`);
+  }
+}
+
+// ---- B 14 Schattenring bis Gäubahntunnel: Gehwege, Rampen, Portal, Zuschnitt ----
+{
+  const B = await import('./osm-b14.mjs');
+  const { gridAt, tileBox, TILE_MARGIN } = await import('./.build/osm.js');
+  const { tilesFor, mergeTile, tidyTiles, newSession, TileAssembler } = await import('./.build/osmtiles.js');
+  const { indexData, overpass } = await import('./overpass-emu.mjs');
+  const data = B.b14Data();
+  const idx = indexData(data);
+  const fail = (what, list) => {
+    if (!list.length) return console.log(`ok     B 14: ${what}`);
+    bad++;
+    console.log(`FEHLER B 14: ${what}: ${list.slice(0, 4).join(' · ')}`);
+  };
+  /** wie in der App: Kacheln, Schlussdurchgang, Nacharbeit; Lasso um (dx, dy) m versetzt */
+  const viaTiles = ([w, s, e, n], dx = 0, dy = 0) => {
+    const ox = dx / (111320 * Math.cos((s * Math.PI) / 180)), oy = dy / 111320;
+    const ring = [[w + ox, s + oy], [e + ox, s + oy], [e + ox, n + oy], [w + ox, n + oy]];
+    const grid = gridAt((s + n) / 2);
+    const tiles = tilesFor(ring, grid);
+    const asm = new TileAssembler(ring, grid, tiles), session = newSession(), net = N.emptyNet();
+    for (const t of tiles) mergeTile(net, asm.add(t, overpass(idx, tileBox(grid, t, TILE_MARGIN))), session);
+    mergeTile(net, asm.finish(), session);
+    tidyTiles(net, session);
+    return net;
+  };
+  const box = B.B14_BOX;
+  const net = viaTiles(box);
+  fail('Netz in Ordnung', N.checkNet(net));
+  fail('keine Gehwege auf Schnellstraßen, Rampen und Kraftfahrstraßen', B.sidewalksWhereNone(net, B.noWalkWays(data)));
+  fail('keine losen Enden neben einer Fahrbahn', B.looseEnds(net, box));
+  fail('Tunnelportale ohne Gabel', B.portalFaults(net, box));
+  const proj = { ...N.toRoads(net) };
+  const rr = checkRender(proj);
+  fail('Darstellung ohne Knoten- und Flächenfehler', [...rr.errs, ...checkQuality(proj, rr.built, true)]);
+  // gleiche Stelle mit versetztem Lasso (anderes Kachelgitter im Verhältnis): gleiche Topologie
+  const inner = [box[0] + 0.0015, box[1] + 0.0009, box[2] - 0.0015, box[3] - 0.0009];
+  const ref = B.topology(net, data, inner);
+  for (const [dx, dy] of [[40, 25], [-35, -30], [23, -17]]) fail(`Topologie bei Lasso-Versatz ${dx}/${dy} m gleich`, B.topologyDiff(ref, B.topology(viaTiles(box, dx, dy), data, inner)));
+}
 process.exit(bad ? 1 : 0);

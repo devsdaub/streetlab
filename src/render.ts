@@ -1970,6 +1970,34 @@ export class RoadRenderer {
       const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
       const lv = lvs.size === 1 ? [...lvs][0] : 0;
       if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
+      // Haltlinien und Pfeile: Ebene ihres Arms an ihrer Stelle (z. B. Brücke kurz vor dem Knoten)
+      if (armsOf.some(({ c }) => c.parts.some((x) => x.seg.level))) {
+        for (const f of res.markings) {
+          if (f.properties!.kind !== 'stopline' && f.properties!.kind !== 'arrow') continue;
+          const ring = f.geometry.coordinates[0];
+          const m: LngLat = [ring.reduce((a, q) => a + q[0], 0) / ring.length, ring.reduce((a, q) => a + q[1], 0) / ring.length];
+          let best: { c: Chain; d: number; s: number } | null = null;
+          for (const { c, atStart } of armsOf) {
+            const p = c.proj.fwd(m);
+            let acc = 0;
+            for (let k = 1; k < c.center.length; k++, acc += Math.hypot(c.center[k - 1][0] - c.center[k - 2][0], c.center[k - 1][1] - c.center[k - 2][1])) {
+              const [a, b] = [c.center[k - 1], c.center[k]];
+              const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-9;
+              const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (l * l)));
+              const d = Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+              const s = acc + t * l;
+              // nur der Anfang des Arms am Knoten zählt
+              if ((atStart ? s : c.length - s) < 80 && (!best || d < best.d)) best = { c, d, s };
+            }
+          }
+          if (!best) continue;
+          let k = 0;
+          while (k < best.c.parts.length - 1 && best.c.bounds[k + 1] < best.s) k++;
+          const at = best.c.parts[k].seg.level;
+          if (at) f.properties!.lv = at;
+          else delete f.properties!.lv;
+        }
+      }
       this.junctionRes.set(key, { sig, res });
       if (shown) this.setItem(jkey, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
       else this.placeJ(key, res, members, center);
