@@ -327,9 +327,11 @@ const fmt = (r) => `Warten an Zufahrten ${r.backlog[10]}/${r.backlog[20]}/${r.ba
   const net0 = N.fromProject(legacy);
   tidyImport(net0, Object.keys(net0.corridors));
   // Zählstelle (Testwert) auf der B 27: Wert kommt am Straßenzug an
-  // am liebsten ein Straßenzug mit offenem Ende (dann zeigt die Zufahrt den gemessenen Wert)
+  // am liebsten ein Straßenzug mit offenem Ende, an dem Verkehr einfährt (Zufahrt zeigt den Wert)
   const b27s = Object.values(net0.corridors).filter((c) => Z.refsOf(c.ref).includes('B27'));
-  const open = (c) => N.corridorsAt(net0, c.a).length === 1 || N.corridorsAt(net0, c.b).length === 1;
+  const entersAt = (c, end) =>
+    N.corridorsAt(net0, c[end]).length === 1 && c.cross[end === 'a' ? 0 : c.cross.length - 1].profile.some((x) => x.type === 'drive' && x.dir === (end === 'a' ? 1 : -1));
+  const open = (c) => entersAt(c, 'a') || entersAt(c, 'b');
   const b27 = b27s.find(open) ?? b27s[0];
   const mid = (q) => {
     const k = Math.floor((q.length - 1) / 2);

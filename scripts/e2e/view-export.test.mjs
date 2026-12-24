@@ -739,14 +739,14 @@ test('Export · PNG mit 3D-Gebäuden: Draufsicht ohne Extrusion und Vektorkachel
 test('Darstellung · Folds Darstellung/Simulation/Export/Projekte/Tastenkürzel: Zustand bleibt nach Neuladen, 16 Tastenkürzel', async ({ page, app, expect }) => {
   const ids = ['look', 'sim', 'export', 'file', 'keys'];
   const titles = await app.ev(() => [...document.querySelectorAll('#panel details[data-fold] > summary h3')].map((e) => e.textContent));
-  expect(titles, 'Folds in Reihenfolge').toEqual(['Darstellung', 'Simulation', 'Export', 'Projekte', 'Tastenkürzel']);
-  expect(await foldStates(app), 'Standard').toEqual({ look: true, sim: true, export: false, file: false, keys: false });
+  expect(titles, 'Folds in Reihenfolge').toEqual(['Darstellung', 'Simulation', 'Varianten vergleichen', 'Export', 'Projekte', 'Tastenkürzel']);
+  expect(await foldStates(app), 'Standard').toEqual({ look: true, sim: true, variants: true, export: false, file: false, keys: false });
   // gespeichert ist höchstens der Standard (details meldet „toggle“ schon beim Öffnen)
   const stored0 = await app.ev(() => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith('streetlab.fold.')).map((k) => [k.slice(15), localStorage.getItem(k)])));
-  expect(Object.entries(stored0).every(([k, v]) => v === ({ look: '1', sim: '1' }[k] ?? '0')), `gespeichert = Standard (${JSON.stringify(stored0)})`).toBe(true);
+  expect(Object.entries(stored0).every(([k, v]) => v === ({ look: '1', sim: '1', variants: '1' }[k] ?? '0')), `gespeichert = Standard (${JSON.stringify(stored0)})`).toBe(true);
   for (const id of ids) await page.click(`#panel details[data-fold="${id}"] > summary`);
   await app.settled();
-  const flipped = { look: false, sim: false, export: true, file: true, keys: true };
+  const flipped = { look: false, sim: false, variants: true, export: true, file: true, keys: true };
   expect(await foldStates(app), 'umgeschaltet').toEqual(flipped);
   expect(await app.ev((ids) => ids.map((id) => localStorage.getItem(`streetlab.fold.${id}`)), ids), 'gespeichert').toEqual(['0', '0', '1', '1', '1']);
 
@@ -768,7 +768,7 @@ test('Darstellung · Folds Darstellung/Simulation/Export/Projekte/Tastenkürzel:
   for (const id of ['look', 'keys']) await page.click(`#panel details[data-fold="${id}"] > summary`);
   await app.settled();
   await app.reload();
-  expect(await foldStates(app), 'zweites Neuladen').toEqual({ look: true, sim: false, export: true, file: true, keys: false });
+  expect(await foldStates(app), 'zweites Neuladen').toEqual({ look: true, sim: false, variants: true, export: true, file: true, keys: false });
 });
 
 test('Darstellung · Erweiterungen: kein Plugin-System, Ansichts-Extras bleiben nach jedem Neuaufbau der Seitenleiste', { project: ONE() }, async ({ page, app, expect }) => {
