@@ -312,7 +312,7 @@ test('Start auf der Mittellinie teilt die Straße: T-Knoten', async ({ app, expe
   expect(n.corridors.some((c) => c.id === orig), 'erster Teil behält die ID').toBeTruthy();
   const [c] = newCorridors(n, before).filter((x) => x.name !== 'Straße 1');
   expect(c?.a, 'neue Straße beginnt am T-Knoten').toBe(t[0].id);
-  // Name zählt nach dem Teilen: Straße 3
+  expect(c?.name, 'Name ohne Lücke trotz Teilen').toBe('Straße 2');
   app.record('name', c?.name);
   await app.expectHealthy();
   await roundTrip(app, expect, before);
@@ -433,10 +433,15 @@ test('Schleife: Start und Ende am selben Knoten', async ({ app, expect }) => {
   expect(s.draftM[3], 'Ende am selben Punkt').toEqual(end.pb);
   await app.key('Enter');
   const n = await netM(app);
-  const c = n.corridors.find((x) => x.name === 'Straße 2');
-  expect(!!c, 'Schleife angelegt').toBeTruthy();
+  const loop = n.corridors.filter((x) => x.name === 'Straße 2');
+  // geschlossene Schleife: zwei Hälften über einen Zwischenknoten
+  expect(loop, 'Schleife in zwei Hälften').toHaveLength(2);
+  const [c, d] = loop[0].a === end.b ? loop : [loop[1], loop[0]];
   expect(c.a, 'Start am Knoten').toBe(end.b);
-  expect(c.b !== end.b, 'Ende wird freier Punkt').toBeTruthy();
+  expect(c.b !== end.b && d.a === c.b, 'Hälften treffen sich am Zwischenknoten').toBeTruthy();
+  expect(d.b, 'Ende zurück am Startknoten').toBe(end.b);
+  expect(n.node(end.b).arms, 'Startknoten: Straße 1 + beide Hälften').toBe(3);
+  expect(n.node(c.b).arms, 'Zwischenknoten mit zwei Armen').toBe(2);
   await app.expectHealthy();
   await roundTrip(app, expect, before);
 });
@@ -449,7 +454,11 @@ test('Ring schließen am eigenen ersten Entwurfspunkt', async ({ app, expect }) 
   expect(s.hover, 'Cursor rastet am ersten Entwurfspunkt ein').toEqual(s.draft[0]);
   await app.click(-39, -19);
   await app.key('Enter');
-  expect((await app.counts()).corridors, 'Ring angelegt').toBe(1);
+  // geschlossener Ring wie beim Import: zwei Hälften, keine Schleife a = b
+  const n = await netM(app);
+  expect(n.corridors.length, 'Ring angelegt (zwei Hälften)').toBe(2);
+  expect(n.nodes.map((k) => k.arms), 'Ring geschlossen: jeder Knoten mit zwei Armen').toEqual([2, 2]);
+  expect(n.corridors.map((c) => c.name), 'beide Hälften heißen gleich').toEqual(['Straße 1', 'Straße 1']);
   await app.expectHealthy();
 });
 
@@ -793,7 +802,7 @@ test('Brücke und Tunnel aus dem Hinweis: Bauwerk über die ganze Länge, Kreuze
   await app.expectHealthy('Gelände: ');
 });
 
-test('Namen Straße N zählen nach Straßenzügen; nach Teilen und Löschen doppelt', async ({ app, expect }) => {
+test('Namen Straße N: nächste freie Nummer, auch nach Teilen und Löschen', async ({ app, expect }) => {
   const names = async () => (await netM(app)).corridors.map((c) => c.name).sort();
   await app.draw([[-60, 0], [60, 0]]);
   expect(await names(), 'erste Straße').toEqual(['Straße 1']);
@@ -801,8 +810,8 @@ test('Namen Straße N zählen nach Straßenzügen; nach Teilen und Löschen dopp
   // gekreuzt: beide geteilt, Teile behalten den Namen
   expect(await names(), 'nach dem Kreuzen').toEqual(['Straße 1', 'Straße 1', 'Straße 2', 'Straße 2']);
   await app.draw([[-70, -55], [-40, -55]]);
-  // Zähler = Straßenzüge + 1: Nummern 3 und 4 entfallen
-  expect(await names(), 'dritte Straße heißt Straße 5').toEqual(['Straße 1', 'Straße 1', 'Straße 2', 'Straße 2', 'Straße 5']);
+  // Teilen zählt nicht mit: keine Lücke
+  expect(await names(), 'dritte Straße heißt Straße 3').toEqual(['Straße 1', 'Straße 1', 'Straße 2', 'Straße 2', 'Straße 3']);
   // einen Teil von Straße 1 löschen: 4 Straßenzüge
   await app.key('Escape');
   await app.click(-25, 0);
@@ -810,11 +819,15 @@ test('Namen Straße N zählen nach Straßenzügen; nach Teilen und Löschen dopp
   const sel = await selectedId(app);
   expect((await netM(app)).corridors.find((c) => c.id === sel)?.name, 'Teil von Straße 1 gewählt').toBe('Straße 1');
   await app.key('Delete');
-  expect(await names(), 'nach dem Löschen').toEqual(['Straße 1', 'Straße 2', 'Straße 2', 'Straße 5']);
+  expect(await names(), 'nach dem Löschen').toEqual(['Straße 1', 'Straße 2', 'Straße 2', 'Straße 3']);
   await app.draw([[40, 40], [70, 40]]);
   const list = await names();
-  // Randfall: Zähler = Straßenzüge + 1 → „Straße 5“ gibt es danach zweimal
-  expect(list, 'Namen nach Löschen').toEqual(['Straße 1', 'Straße 2', 'Straße 2', 'Straße 5', 'Straße 5']);
+  // kein Name doppelt
+  expect(list, 'Namen nach Löschen').toEqual(['Straße 1', 'Straße 2', 'Straße 2', 'Straße 3', 'Straße 4']);
+  // Anfang teilt eine Straße: trotzdem nächste Nummer
+  await app.draw([[-60, -55], [-60, -20]]);
+  await app.draw([[-60, -40], [-90, -40]]);
+  expect((await names()).filter((x) => x === 'Straße 5' || x === 'Straße 6').sort(), 'Start auf Straße 5 → Straße 6').toEqual(['Straße 5', 'Straße 5', 'Straße 6']);
   app.record('namen', list);
   await app.expectHealthy();
 });

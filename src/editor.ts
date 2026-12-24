@@ -11,6 +11,7 @@ import { areaOf, setClusterJunction } from './core/cluster';
 import {
   addBoundary,
   addCorridor,
+  addNode,
   anchorAt,
   armsAt,
   connectCrossings,
@@ -46,6 +47,12 @@ const SNAP_PX = 12;
 /** Querversatz der Kante rechts von Streifen k (k = −1: linke Außenkante), + = links */
 const edgeOffset = (profile: Strip[], k: number) => leftEdge(profile) - profile.slice(0, k + 1).reduce((s, x) => s + x.width, 0);
 const DRAFT_ID = '__draft';
+/** Nächste freie Nummer für „Straße N“ */
+function nextRoadName(net: Net): string {
+  let max = 0;
+  for (const c of Object.values(net.corridors)) max = Math.max(max, +(/^Straße (\d+)$/.exec(c.name)?.[1] ?? 0));
+  return `Straße ${max + 1}`;
+}
 
 type Member = { road: Road; index: number };
 /** was gerade gezogen wird: ein Knoten (mit allen Straßenenden) oder ein Stützpunkt einer Straße */
@@ -265,14 +272,25 @@ export class Editor {
    * Straßen werden als Knoten angelegt.
    */
   private addRoad(net: Net, first: LngLat, inner: LngLat[], last: LngLat): string {
+    const name = nextRoadName(net);
     const a = resolveAnchor(net, anchorAt(net, first));
     // das Ende erst jetzt suchen — der Anfang kann eine Straße geteilt haben
     const end: Anchor = anchorAt(net, last);
-    const id = addCorridor(net, { node: a }, inner, 'node' in end && end.node === a ? { pos: last } : end, this.drawProfile, `Straße ${Object.keys(net.corridors).length + 1}`);
+    const ids: string[] = [];
+    if ('node' in end && end.node === a && inner.length) {
+      // geschlossener Ring: in der Mitte teilen
+      const m = Math.floor((inner.length - 1) / 2);
+      let mid = resolveAnchor(net, anchorAt(net, inner[m]));
+      if (mid === a) mid = addNode(net, inner[m]);
+      ids.push(
+        addCorridor(net, { node: a }, inner.slice(0, m), { node: mid }, this.drawProfile, name),
+        addCorridor(net, { node: mid }, inner.slice(m + 1), { node: a }, this.drawProfile, name),
+      );
+    } else ids.push(addCorridor(net, { node: a }, inner, 'node' in end && end.node === a ? { pos: last } : end, this.drawProfile, name));
     // Brücke/Tunnel: ganze Länge; Enden schließen ans Gelände an, Kreuzungen dazwischen nicht
-    if (this.drawStructure) setStructure(net, id, 0, 1, this.drawStructure);
-    connectCrossings(net, id);
-    return id;
+    for (const id of ids) if (this.drawStructure) setStructure(net, id, 0, 1, this.drawStructure);
+    for (const id of ids) if (net.corridors[id]) connectCrossings(net, id);
+    return ids[0];
   }
 
   /** Esc: erst Werkzeug beenden, dann Spurbearbeitung, dann Auswahl aufheben */
