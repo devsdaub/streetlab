@@ -147,3 +147,161 @@ Ziele:
 - **Zahl der Kartenquellen** (16 Pakete × 3 Arten plus Ebenen): MapLibre rechnet je Bild für
   jede Quelle die Kacheln; mit dem Culling wären weniger Pakete möglich, ändert aber die
   Zeichenreihenfolge überlappender Flächen und ist daher nicht angefasst.
+
+# Runde 2: Simulation mit Zeitraffer, Schrägansicht, 3D-Gebäude
+
+Anlass: „Die Performance ist mega krass schlecht. Manchmal stürzt sogar fast mein PC ab.“ Typisch:
+mehrere importierte Stuttgarter Stadtteile, Simulation im Zeitraffer, geneigte Karte mit
+3D-Gebäuden und 3D-Fahrzeugen, Luftbild.
+
+## Messen
+
+```sh
+PORT=5460 node scripts/perf.mjs --scenario sim3d --nets osm3k,osm10k     # Ansichten × Zeitraffer
+PORT=5460 node scripts/perf.mjs --scenario sim3d --nets osm10k --views tilt-b --speeds 10 --soak 600
+node scripts/sim-start-bench.mjs s3k,osm10k,s10k                          # Start ohne Browser
+```
+
+Szenario `sim3d`: OSM-Ausschnitt Stuttgart-Mitte vervielfacht (`osm3k` ≈ 3.000, `osm10k` ≈ 10.000
+Straßenzüge), Luftbild und 3D-Gebäude mit echten Kacheln (beim ersten Lauf geladen, dann aus
+`scripts/.build/tilecache`, damit jeder Lauf dieselben Daten zeichnet), 3.000 Fahrzeuge verteilt,
+Zufluss 120 Kfz/h je Fahrstreifen (die Zahl steigt im Lauf auf rund 4.000). Je Ansicht — flach
+(`flat`), geneigt 60° (`tilt`), geneigt mit Gebäuden (`tilt-b`), Zoom 16,5 — und Zeitraffer 1×, 10×,
+60× je 8 s:
+
+| Wert | Wie |
+| --- | --- |
+| Bild p50 / p95 / max | Abstände von `requestAnimationFrame` |
+| lange Tasks | PerformanceObserver `longtask` (> 50 ms) im Hauptthread |
+| erreicht | simulierte Sekunden je Sekunde (Uhr der Simulation), daneben die Anzeige in der App |
+| Aufrufe/Bild | WebGL-Zeichenaufrufe je gezeichnetem Bild (umwickelte `drawArrays`/`drawElements`, inkl. instanziert) |
+| Puffer, Texturen | lebende WebGL-Puffer (Bytes aus `bufferData`) und Texturen |
+| Worker | Nachrichten des Simulations-Workers je Sekunde, davon Bilder, übertragene KB/s; Rechenzeit je Schritt |
+| Heap | `usedJSHeapSize` des Hauptthreads; nach Speicherbereinigung über CDP |
+
+Dauerlauf (`--soak`): 10× geneigt mit Gebäuden, je ~20 s Bildzeiten, danach Speicherbereinigung und
+Heap. Der Heap des Simulations-Workers ist so nicht messbar (`performance.memory` fehlt im Worker).
+
+Rechner wie oben (Intel Arc, Bildwiederholrate 165 Hz: ein Bild = 6,1 ms, zwei = 12 ms); Dev-Server;
+parallel liefen andere Prozesse, Einzelwerte schwanken. „Vorher“ = Stand 1cff788 (Code wie 135866f)
+aus einer eigenen Kopie gemessen, „nachher“ = Ende dieser Runde, gleiches Messskript.
+
+## Befund (vorher)
+
+- **Keine Spirale des Todes, kein Speicherleck**: Die Simulation rechnet schon im Worker mit
+  festem Schritt (0,1 s) und Rechenbudget je Auftrag (28 ms); der Zeitraffer drosselte sich also
+  bereits selbst. Heap des Hauptthreads nach Speicherbereinigung im 10-Minuten-Lauf flach
+  (osm10k: 351–362 MB), WebGL-Puffer und Texturen konstant.
+- **Hauptthread-Blockaden im Takt der Kennzahlen** (alle 0,4 s, osm10k: 47–51 lange Tasks je 20 s,
+  bis 190 ms): Jede Kennzahl-Nachricht baute die Verkehrslage als GeoJSON aller Kanten neu
+  (`setData` mit ~10.000 Linien → MapLibre zerlegt neu in Kacheln, lädt die Puffer neu hoch) und
+  suchte für jede Zufahrt Name und Netzmitte über alle Knoten und Straßen (O(Zufahrten × Knoten)).
+  CPU-Profil 10× geneigt mit Gebäuden: `named` 11 %, `setData`/Kachel-Rückgabe 24 % der
+  Hauptthread-Zeit. Folge: Bild p95 115–180 ms, und weil die Bilder des Workers erst nach diesen
+  Blockaden abgeholt werden, schaffte die Simulation geneigt nicht einmal 1×.
+- **Tausende Zeichenaufrufe je Bild in MapLibre**: Die Kachelmasken (Stencil) werden bei jedem
+  Wechsel der Quelle zwischen zwei Ebenen für alle Kacheln dieser Quelle gezeichnet — bei den
+  16 Paketen wechselt die Quelle mit jeder Ebene, und auch im Durchgang für deckende Flächen, in
+  dem unsere Flächen gar nicht zeichnen. osm3k: 2.880 Aufrufe je Bild flach, 6.300 geneigt; davon
+  waren nur rund 300 echte Zeichnungen. Allein dafür ~9 ms Hauptthread je Bild auf diesem Rechner.
+- **Fahrzeuge**: geneigt alle als 3D-Körper (bis ~300 Dreiecke), auch weit hinten am Horizont
+  und außerhalb der Ansicht; jede der drei Ebenen lud je Bild den ganzen Instanzpuffer neu hoch.
+- **3D-Gebäude** ab Zoom 14 und in der Schrägansicht aus allen Kacheln bis zum Horizont.
+- **Simulationsstart** großer Netze: Kreuzungsdaten und Spurnetz in einem Zug im Hauptthread
+  (osm10k ~2,4 s Sperre), im Worker die Konfliktpunkte aller Fahrwegpaare Punkt für Punkt
+  (s10k 5,2 s).
+- **Rechenleistung der Simulation** (nicht behoben, siehe Grenzen): ein Schritt mit 3.000–4.000
+  Fahrzeugen im 10k-Netz kostet 22–27 ms (ein Kern); mehr als etwa 4× ist damit nicht möglich.
+
+## Umgesetzt (Runde 2)
+
+| Technik | Wo | Wirkung |
+| --- | --- | --- |
+| Kachelmasken bei Bedarf | `src/map.ts` (`lazyClipMasks`) | Masken einer Quelle erst, wenn eine Ebene wirklich in eine Kachel zeichnet; dieselben Masken, gleiches Bild (Bildvergleich pixelgleich, Bedientest). Zeichenaufrufe osm3k 2.880 → 1.130 flach, 6.300 → 1.540 geneigt |
+| Verkehrslage als Feature-Zustand | `src/simview.ts` (`updateLevels`) | Linien einmal je Netz; je Kennzahl nur `setFeatureState` für Kanten in der Ansicht (mit Rand), deren gezeigte Stufe sich ändert; Verschieben holt den Rest nach |
+| Zufahrtsnamen, Rückstau-Namen | `src/simview.ts` (`named`, `queues`) | Netzmitte und Name einmal je Netz, Straße über `store.road` statt Suche in der Liste |
+| Verlauf als Zuwachs | `src/simworker.ts`, `src/simview.ts` | Kennzahlen-Verlauf nur neue Einträge statt bis 1.440 je 0,4 s |
+| Aufträge an den Worker | `src/simview.ts` (`kick`) | nur wenn ein ganzer Schritt fällig ist (vorher ~120 „idle“-Antworten/s), der nächste gleich bei Ankunft des Bilds statt im nächsten Bild |
+| Sichtbarkeits-Culling, Detailstufen | `src/simgl.ts` (`sortLod`) | je Ebene: außerhalb der Ansicht (mit Rand für den Weg bis zum nächsten Bild) weg; nach Länge auf dem Schirm (Maßstab aus der Tiefe) Körper ab 14 px, Symbol ab 5 px, sonst Kasten — alle Kästen in einem instanzierten Aufruf. Höchstens 15 Aufrufe je Stufe und Ebene |
+| Instanzpuffer | `src/simgl.ts` | einmal angelegt (wächst bei Bedarf), dann `bufferSubData`; neu sortiert nur bei neuem Bild oder anderer Kamera; Farbtafel direkt indiziert statt Schleife im Shader |
+| 3D-Gebäude | `src/buildings.ts`, `src/viewopts.ts` | erst ab Zoom 15 (Höhe wächst bis 16), Filter auf Kachelstufe ≥ 15 (in der Schrägansicht nicht bis zum Horizont); Modus „Immer“ / „Automatisch“ (Standard) unter dem Schalter |
+| Adaptive Qualität | `src/quality.ts` | während der Simulation: Bild p95 > 33 ms zwei Sekunden in Folge → eine Stufe ab: Dekor (Bäume, parkende Autos, Ausstattung), Schatten (auch der Fahrzeuge), Kantenglättung samt Pixeldichte 1 auf hochauflösenden Schirmen, 3D-Gebäude (nur „Automatisch“), Fahrzeugkörper; p95 < 20 ms zehn Sekunden → eine Stufe zurück. Hinweis in „Darstellung“ |
+| Hintergrund-Tab | `src/simview.ts` | `visibilitychange`: Simulation pausiert und läuft beim Zurückkehren weiter |
+| Start großer Netze | `src/simview.ts` (`ensureLaunched`) | ab 1.500 Straßenzügen Kreuzungsdaten Knoten für Knoten in Häppchen (~8 ms je Bild), danach das Spurnetz; Nachrichten bis dahin gepuffert |
+| Konfliktpunkte | `src/sim.ts` (`findConflicts`) | statt aller Punktpaare zweier Fahrwege nur Nachbarzellen eines 4-m-Rasters plus Hüllkörper-Vorprüfung; Ergebnis identisch (verglichen an s3k, osm3k, s10k, osm10k). s10k 5,2 → 3,4 s, osm10k 2,2 → 0,9 s |
+
+Simulationsergebnis unverändert: `sim-test`, `capacity-test`, `demand-test` und
+`invariants 20` liefern dieselbe Ausgabe wie 135866f (bis auf Laufzeiten; dieselben bekannten
+Abweichungen: capacity 1, invariants 18/20).
+
+## Vorher / nachher (Runde 2)
+
+Gleiches Skript, feste Qualitätsstufe (adaptive Qualität in der Messung aus), Werte je 8 s.
+Bildzeiten in ms (6,1 = ein Bild bei 165 Hz). Fahrzeuge: am Ende der Messung im Netz (vorher /
+nachher; die Zahl wächst im Lauf, nachher wegen höherer Rate stärker).
+
+| Netz | Ansicht | Zeitraffer | Bild p50 / p95 | lange Tasks (max ms) | erreicht | Aufrufe/Bild | Fahrzeuge |
+|---|---|---|---|---|---|---|---|
+| osm3k | flach | 1× | 6,1 / 12 → **6,1 / 12** | 0 → **0** | 1× → **1×** | 2.879 → **1.128** | 2.591 / 2.593 |
+| osm3k | flach | 10× | 6,1 / 12 → **6,1 / 12** | 0 → **0** | 8,1× → **9,5×** | 2.881 → **1.129** | 1.722 / 1.721 |
+| osm3k | flach | 60× | 6,1 / 12 → **6,1 / 12** | 0 → **0** | 8,9× → **12×** | – → **1.129** | 1.658 / 1.576 |
+| osm3k | geneigt | 1× | 12 / 24 → **12 / 30** | 0 → **0** | 1× → **1×** | 6.288 → **3.071** | 1.686 / 1.674 |
+| osm3k | geneigt | 10× | 18 / 36 → **12 / 18** | 0 → **0** | 6,6× → **10×** | – → **3.072** | 1.678 / 1.710 |
+| osm3k | geneigt + Gebäude | 10× | 18 / 36 → **12 / 24** | 0 → **0** | 7,7× → **8,6×** | – → **3.088** | 1.618 / 1.704 |
+| osm3k | geneigt + Gebäude | 60× | 18 / 36 → **12 / 24** | 0 → **0** | 8,1× → **9,5×** | 6.306 → **3.088** | 1.632 / 1.709 |
+| osm10k | flach | 1× | 6,1 / 18 → **6,1 / 6,2** | 21 (134) → **0** | 1× → **1×** | 1.981 → **806** | 2.766 / 2.798 |
+| osm10k | flach | 10× | 6,1 / 12 → **6,1 / 6,2** | 19 (130) → **0** | 2,7× → **3,9×** | 1.982 → **809** | 2.721 / 2.898 |
+| osm10k | geneigt | 1× | 42 / 182 → **12 / 30** | 21 (161) → **0** | 0,8× → **1×** | 6.062 → **2.985** | 3.382 / 3.848 |
+| osm10k | geneigt | 10× | 18 / 121 → **12 / 24** | 19 (129) → **0** | 1,7× → **2,6×** | 6.064 → **2.987** | 3.550 / 4.116 |
+| osm10k | geneigt + Gebäude | 1× | 18 / 115 → **12 / 24** | 20 (134) → **0** | 1× → **1×** | 6.058 → **3.000** | 3.882 / 4.383 |
+| osm10k | geneigt + Gebäude | 10× | 18 / 127 → **12 / 24** | 21 (163) → **0** | 1,2× → **2,5×** | 6.059 → **3.009** | 3.978 / 4.492 |
+| osm10k | geneigt + Gebäude | 60× | 18 / 121 → **12 / 24** | 19 (140) → **0** | 1,3× → **2,4×** | 6.059 → **3.003** | 4.164 / 4.620 |
+
+(„–“: Zähler in der Vorher-Messung durch einen Fehler im Messskript verloren, inzwischen behoben.)
+Weitere Werte nachher (osm10k geneigt mit Gebäuden, 10×): Worker 12 Bilder/s, ~4,3 MB/s als
+übertragene Float32Array (keine Objekte je Fahrzeug), 78 % ausgelastet, 32 ms je Schritt bei
+4.500 Fahrzeugen; 20 statt bis zu 127 Nachrichten/s; gezeichnet 336 der 4.492 Fahrzeuge
+(Rest außerhalb der Ansicht); WebGL-Puffer 3.950 → 2.840, Texturen 2.040 → 1.530.
+
+Dauerlauf 10 Minuten, osm10k geneigt mit Gebäuden, 10× (Fahrzeuge steigen auf ~5.000–5.300):
+
+| | Heap nach GC (MB) | Bild p95 (ms) | lange Tasks in 10 min | längster Task | Puffer / Texturen |
+|---|---|---|---|---|---|
+| vorher | 360 → 353 (351–362) | Median 66, bis 133 | 1.435 | 193 ms | 3.977 / 2.064, konstant |
+| nachher | 351 → 353 (351–354) | Median 24, bis 30 | 30 | 80 ms | 3.982 / 2.064, konstant |
+
+Simulationsstart (Klick bis erstes Bild):
+
+| Netz | vorher | nachher |
+|---|---|---|
+| osm3k | 1,2 s, Hauptthread ~0,6 s am Stück | 1,2 s, längster Task 0,2 s |
+| osm10k | 4,8 s, Hauptthread 2,4 s am Stück | 3,8 s, längster Task 0,7 s |
+| s10k (Raster, 20.000 Kanten) | 11,9 s, Hauptthread 6,0 s am Stück | 9,7 s, längster Task 2,8 s (Spurnetz) |
+
+## Ziele (Runde 2)
+
+| Ziel | Ergebnis |
+| --- | --- |
+| 10k + 3.000 Fahrzeuge, 10×, geneigt mit Gebäuden: Bild p95 ≤ 33 ms | erreicht: 24 ms (osm10k, 4.500 Fahrzeuge; vorher 127 ms); im 10-Minuten-Lauf höchstens 30 ms |
+| kein Heap-Wachstum über 10 min (± 10 %) | erreicht: 351 → 353 MB (war auch vorher flach) |
+| keine Tasks > 200 ms während der Simulation | erreicht: längster 80 ms (vorher 190 ms, 1.435 lange Tasks) |
+| Simulationsstart 10k < 10 s | osm10k 3,8 s, s10k 9,7 s — knapp; beim s10k blockiert das Spurnetz den Hauptthread noch 2,8 s am Stück |
+| 10× Zeitraffer | **nicht erreicht** im 10k-Netz: 2,5× (vorher 1,2×). osm3k schafft 10× (8,6–10×) |
+
+## Grenzen und offene Punkte (Runde 2)
+
+- **Rechenleistung der Simulation**: Ein Schritt mit 4.000–4.500 Fahrzeugen im 10k-Netz kostet
+  ~30 ms auf einem Kern; der Worker ist zu ~80 % ausgelastet, mehr als ~3× geht so nicht. Der
+  Zeitraffer drosselt sich und zeigt die erreichte Rate („erreicht 2×“). Schneller nur mit
+  Arbeit am Simulationskern (Profil verteilt, kein einzelner Engpass: `accel` 19 %, Sortieren und
+  Schleifen in `step` 10 %, `pose` 7 %, `record` 6 %) oder Aufteilung auf mehrere Worker.
+- **MapLibre-Grundlast**: Auch ohne Masken bleiben geneigt ~3.000 Zeichenaufrufe je Bild — 17
+  Quellen (16 Pakete + aktiv) × 6 Ebenen × Kacheln. Weniger Pakete würden die Reihenfolge
+  überlappender Flächen ändern (siehe oben) und sind nicht angefasst.
+- **Spurnetz großer Netze** (`buildNetwork`) läuft weiter am Stück im Hauptthread (s10k 2,8 s,
+  osm10k 0,7 s), ebenso der Neuaufbau nach einer Bearbeitung bei laufender Simulation.
+- **Adaptive Qualität** greift nur während der Simulation und nicht beim Bewegen der Karte oder
+  solange Kacheln laden; Dekor wird als Ganzes ausgeblendet (Bäume und parkende Autos tragen keine
+  eigene Kennung in den Flächen). In den Messungen oben war sie aus; auf dem Messrechner bleibt sie
+  bei fester Ansicht auf Stufe 0.
+- Heap des Simulations-Workers nicht gemessen (`performance.memory` fehlt im Worker).
