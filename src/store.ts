@@ -100,6 +100,7 @@ export class Store {
   private redoStack: UndoEntry[] = [];
   private listeners = new Set<Listener>();
   private saveListeners = new Set<(s: SaveState) => void>();
+  private libListeners = new Set<() => void>();
   private roadById = new Map<string, Road>();
   /** je Objekt: seine Einträge in project.stripLinks */
   private linkKeys = new Map<string, string[]>();
@@ -201,7 +202,7 @@ export class Store {
         }
       }
     }
-    const store = new Store(doc ?? emptyDoc());
+    const store = new Store(doc ?? emptyDoc((lib?.current && lib.meta(lib.current)?.name) || undefined));
     store.lib = lib;
     store.loadNotes = notes;
     if (problem) {
@@ -582,6 +583,16 @@ export class Store {
     return () => this.saveListeners.delete(fn);
   }
 
+  /** Projektliste oder Datei-Verknüpfung geändert */
+  onLibrary(fn: () => void) {
+    this.libListeners.add(fn);
+    return () => this.libListeners.delete(fn);
+  }
+
+  private libraryChanged() {
+    for (const fn of this.libListeners) fn();
+  }
+
   private setSaveState(s: SaveState) {
     if (this.readonly) s = 'readonly';
     if (s === this.saveState) return;
@@ -694,7 +705,10 @@ export class Store {
 
   async renameProject(id: string, name: string) {
     if (!this.lib || !name.trim()) return;
-    if (id === this.projectId) return this.setField('name', name.trim());
+    if (id === this.projectId) {
+      await this.lib.rename(id, name.trim());
+      return this.setField('name', name.trim());
+    }
     try {
       const m = migrate(await this.lib.readDoc(id));
       m.doc.name = name.trim();
@@ -702,6 +716,7 @@ export class Store {
     } catch {
       await this.lib.rename(id, name.trim());
     }
+    this.libraryChanged();
   }
 
   /** Projekt endgültig aus dem Browser löschen; beim aktuellen wird ein anderes geöffnet */
@@ -715,7 +730,7 @@ export class Store {
       this.projectId = null;
     }
     await this.lib.remove(id);
-    if (!current) return;
+    if (!current) return this.libraryChanged();
     const next = this.lib.list()[0];
     if (next) await this.openProject(next.id);
     else await this.newProject('Mein Stadtteil');
@@ -724,7 +739,7 @@ export class Store {
   /** Datei (beliebige Streetlab-Version) als neues Projekt übernehmen */
   async importDoc(raw: unknown, fallbackName = 'Importiertes Projekt') {
     const m = migrate(raw);
-    if (!m.doc.name) m.doc.name = fallbackName;
+    if (m.unnamed || !m.doc.name) m.doc.name = fallbackName;
     if (!this.lib) {
       this.replace(m.doc);
       return;
@@ -752,8 +767,10 @@ export class Store {
   }
 
   private setFile(f: FileLink | null) {
+    const before = this.file;
     this.file = f;
     for (const fn of this.saveListeners) fn(this.saveState);
+    if (before?.name !== f?.name || (before?.state === 'permission') !== (f?.state === 'permission')) this.libraryChanged();
   }
 
   private async restoreFileLink() {

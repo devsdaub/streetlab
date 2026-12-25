@@ -140,8 +140,8 @@ export function updateSource(map: maplibregl.Map, source: string, add: Feature[]
   const before = m.size;
   for (const id of remove) m.delete(id);
   for (const f of add) m.set(f.id!, f);
-  // große Änderung (z. B. erster Aufbau): ganz übergeben ist schneller als die Differenz
-  if (add.length + remove.length > Math.max(2000, before / 2)) src.setData({ type: 'FeatureCollection', features: [...m.values()] });
+  // erster Aufbau oder große Änderung: ganz übergeben ist schneller als die Differenz
+  if (!before || add.length + remove.length > Math.max(2000, before / 2)) src.setData({ type: 'FeatureCollection', features: [...m.values()] });
   else src.updateData({ add, remove });
 }
 

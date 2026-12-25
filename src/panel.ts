@@ -46,12 +46,16 @@ import { toast } from './toast';
 import { button, chip, field, fmtM, foldGroup, group, h, icon, segmented, select, slider, toggle, val } from './ui';
 
 const totalWidth = (r: Road) => r.profile.reduce((s, x) => s + x.width, 0);
+/** Straßenliste: so viele Einträge ohne Aufklappen */
+const ROAD_LIST_MAX = 200;
 
 export class Panel {
   private basemap: Basemap;
   private exportScale = 2;
   private updateExportInfo = () => {};
   private opacity = 1;
+  /** Straßenliste ungekürzt zeigen */
+  private allRoads = false;
   /** Hintergründe, deren Server keine Kacheln liefert (gesetzt von main) */
   basemapFailed = new Set<string>();
   /** Feld, das zuletzt einen Undo-Punkt gesetzt hat — Tippen in dasselbe Feld = ein Schritt */
@@ -81,9 +85,10 @@ export class Panel {
       if (source === this) return;
       this.lastEditKey = '';
       this.editSession++;
-      if (source === 'project') this.basemap = (store.project.basemap as Basemap) ?? 'sat';
+      if (source === 'project') (this.basemap = (store.project.basemap as Basemap) ?? 'sat'), (this.allRoads = false);
       if (reason !== 'geometry') this.render();
     });
+    store.onLibrary(() => this.render());
     editor.onChange = () => {
       this.lastEditKey = '';
       this.editSession++;
@@ -132,7 +137,7 @@ export class Panel {
           ? h(
               'ul',
               { class: 'list' },
-              ...p.roads.map((r) =>
+              ...(this.allRoads ? p.roads : p.roads.slice(0, ROAD_LIST_MAX)).map((r) =>
                 h(
                   'li',
                   {
@@ -147,6 +152,9 @@ export class Panel {
               ),
             )
           : h('p', { class: 'muted small' }, 'Noch keine Straßen. Im Dock unten zeichnen (D) oder Bestand übernehmen (B).'),
+        !this.allRoads && p.roads.length > ROAD_LIST_MAX
+          ? button(`Alle ${p.roads.length.toLocaleString('de-DE')} Straßen anzeigen`, () => ((this.allRoads = true), this.render()), { kind: 'ghost', action: 'roads-all' })
+          : null,
       ),
       foldGroup(
         'look',
