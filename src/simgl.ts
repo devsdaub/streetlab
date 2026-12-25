@@ -116,12 +116,7 @@ void main() {
   vec2 ahead = a_inst.zw * a_inst2.z * u_dt;
   gl_Position = u_matrix * vec4(a_inst.xy + (r + ahead) * u_scale, 0.0, 1.0);
   vec4 c = a_color;
-  if (a_mode > 0.5 && a_mode < 1.5) {
-    int k = int(a_inst2.x + 0.5);
-    vec4 pc = u_palette[0];
-    for (int i = 0; i < 16; i++) if (i == k) pc = u_palette[i];
-    c = pc;
-  }
+  if (a_mode > 0.5 && a_mode < 1.5) c = u_palette[int(clamp(a_inst2.x, 0.0, 15.0) + 0.5)];
   // nachts: Rücklicht schwach an, Scheinwerfer an, Karosserie dunkler
   if (a_mode > 1.5 && a_mode < 2.5) c.a *= max(a_inst2.y, 0.55 * u_night);
   if (a_mode > 2.5) c.a *= u_night;
@@ -158,12 +153,7 @@ void main() {
   vec2 ahead = h * a_inst2.z * u_dt;
   gl_Position = u_matrix * vec4(a_inst.xy + (r + ahead) * u_scale, p.z * u_height * abs(u_scale.x), 1.0);
   vec4 c = a_color;
-  if (a_mode > 0.5 && a_mode < 1.5) {
-    int k = int(a_inst2.x + 0.5);
-    vec4 pc = u_palette[0];
-    for (int i = 0; i < 16; i++) if (i == k) pc = u_palette[i];
-    c = pc;
-  }
+  if (a_mode > 0.5 && a_mode < 1.5) c = u_palette[int(clamp(a_inst2.x, 0.0, 15.0) + 0.5)];
   // Seiten dunkler als Dach
   vec2 n = vec2(a_norm.x * h.x - a_norm.y * h.y, a_norm.x * h.y + a_norm.y * h.x);
   float side = 0.66 + 0.22 * dot(n, vec2(-0.6, 0.8));
@@ -177,6 +167,13 @@ void main() {
 
 /** ab dieser Neigung (Grad) Körper statt Symbole */
 export const SOLID_PITCH = 3;
+/** Detailstufen nach Länge eines Pkw auf dem Schirm (CSS-Pixel): Körper, Symbol, sonst Kasten */
+export const LOD_SOLID_PX = 14;
+export const LOD_FLAT_PX = 5;
+/** Kasten für ferne Fahrzeuge: Einheitslänge, Breite im Verhältnis eines Pkw */
+const BOX = new Float32Array([-0.5, -0.2, 1, 1, 1, 1, 1, 0.5, -0.2, 1, 1, 1, 1, 1, 0.5, 0.2, 1, 1, 1, 1, 1, -0.5, -0.2, 1, 1, 1, 1, 1, 0.5, 0.2, 1, 1, 1, 1, 1, -0.5, 0.2, 1, 1, 1, 1, 1]);
+/** Länge je Form (m) für Kasten und Detailstufe */
+const LENGTH: Record<MeshName, number> = { car: 4.5, van: 5.5, truck: 10.2, bus: 12, bike: 1.8, tram: 10.1, signal: 1.6 };
 
 interface Inst {
   divisor(loc: number, d: number): void;
@@ -244,17 +241,31 @@ export class VehicleLayer implements CustomLayerInterface {
   private inst: Inst | null = null;
   private meshes: { shadow: WebGLBuffer; nShadow: number; body: WebGLBuffer; nBody: number }[] = [];
   private solids: { flat: WebGLBuffer; nFlat: number; body: WebGLBuffer; nBody: number }[] = [];
+  private boxBuf: WebGLBuffer | null = null;
   private instBuf: WebGLBuffer | null = null;
+  /** Größe des Instanzpuffers auf der Grafikkarte (Floats) */
+  private instCap = 0;
   private frame: Frame | null = null;
-  private dirty = false;
   private palette = new Float32Array(PALETTE.flatMap((c) => rgba(c)));
+  /** Instanzen nach Detailstufe sortiert (wiederverwendet) */
+  private lodBuf = new Float32Array(0);
+  /** Anfang und Anzahl je Stufe und Form: [Körper…, Symbol…, Kasten] */
+  private lodAt: number[] = [];
+  private lodN: number[] = [];
+  /** Kennung des zuletzt sortierten Stands (Bild, Matrix, Stufen) */
+  private lodKey = '';
   /** Anzahl gezeichneter Instanzen (für Tests) */
   drawn = 0;
   /** zuletzt gezeichnet (für Tests) */
   mode: 'off' | 'flat' | 'solid' = 'off';
+  /** Zeichenaufrufe im letzten Bild und Instanzen je Stufe (für Tests) */
+  stats = { draws: 0, solid: 0, flat: 0, box: 0, culled: 0 };
   visible = true;
   /** Dunkelheit 0…1 (Tageszeit) */
   night = 0;
+  /** Qualität: Körper erlaubt, Schatten und Lichtkegel zeichnen */
+  bodies = true;
+  shadows = true;
 
   constructor(
     readonly id = 'sim-vehicles',
@@ -275,12 +286,13 @@ export class VehicleLayer implements CustomLayerInterface {
   /** Ankunft des Bilds und Zeitraffer, um zwischen den Schritten weiterzurücken */
   private frameAt = 0;
   rate = 0;
+  private frameNo = 0;
 
-  /** neues Bild übernehmen (wird beim nächsten Zeichnen hochgeladen) */
+  /** neues Bild übernehmen (wird beim nächsten Zeichnen sortiert und hochgeladen) */
   setFrame(f: Frame | null) {
     this.frame = f;
     this.frameAt = performance.now();
-    this.dirty = true;
+    this.frameNo++;
     this.map?.triggerRepaint();
   }
 
@@ -292,6 +304,7 @@ export class VehicleLayer implements CustomLayerInterface {
       const { shadow, body } = meshOf(shapesOf(m));
       return { shadow: upload(gl, shadow), nShadow: shadow.length / 7, body: upload(gl, body), nBody: body.length / 7 };
     });
+    this.boxBuf = upload(gl, BOX);
     if (this.solid) {
       this.solidProg = program(gl, VS_SOLID, ['a_pos', 'a_norm', 'a_color', 'a_mode', 'a_inst', 'a_inst2']);
       this.solids = MESHES.map((m) => {
@@ -300,78 +313,178 @@ export class VehicleLayer implements CustomLayerInterface {
       });
     }
     this.instBuf = gl.createBuffer();
-    this.dirty = true;
+    this.instCap = 0;
+    this.lodKey = '';
   }
 
   onRemove(_map: MapLibre, gl: GL) {
     for (const m of this.meshes) gl.deleteBuffer(m.shadow), gl.deleteBuffer(m.body);
     for (const m of this.solids) gl.deleteBuffer(m.flat), gl.deleteBuffer(m.body);
     if (this.instBuf) gl.deleteBuffer(this.instBuf);
+    if (this.boxBuf) gl.deleteBuffer(this.boxBuf);
     for (const p of [this.flat, this.solidProg]) if (p) gl.deleteProgram(p.prog);
     this.meshes = [];
     this.solids = [];
     this.flat = this.solidProg = null;
+    this.instBuf = this.boxBuf = null;
     this.map = null;
+  }
+
+  /**
+   * Instanzen der eigenen Gruppe nach Sichtbarkeit und Detailstufe ordnen: außerhalb der Ansicht
+   * weg, nah Körper (gekippt), mittel Symbol, fern Kasten. `m` = Matrix samt Bezugspunkt.
+   */
+  private sortLod(gl: GL, f: Frame, m: number[], solid: boolean, grow: number, ppm0: number, w0: number) {
+    const M = MESHES.length;
+    const mine = groupSlice(f, this.group);
+    const n = mine.counts.reduce((a, b) => a + b, 0);
+    if (this.lodBuf.length < n * STRIDE) this.lodBuf = new Float32Array(Math.ceil(n * 1.3 + 64) * STRIDE);
+    const out = this.lodBuf, src = f.buf;
+    const tr = (this.map as unknown as { transform?: { width: number; height: number } }).transform;
+    const W = tr?.width || 1000, H = tr?.height || 1000;
+    // erst zählen, dann schreiben
+    const lod = new Uint8Array(n);
+    const nSolid = new Array<number>(M).fill(0), nFlat = new Array<number>(M).fill(0);
+    let nBox = 0, culled = 0, k = 0;
+    for (let i = 0; i < M; i++) {
+      const len = LENGTH[MESHES[i]] * grow;
+      for (let j = 0; j < mine.counts[i]; j++, k++) {
+        const o = (mine.at[i] + j) * STRIDE;
+        const x = src[o], y = src[o + 1];
+        const cw = m[3] * x + m[7] * y + m[15];
+        if (cw <= 1e-9) {
+          lod[k] = 3;
+          culled++;
+          continue;
+        }
+        const ppm = (ppm0 * w0) / cw;
+        // Rand: Fahrzeuglänge plus Weg bis zum nächsten Bild
+        const mx = ((len + 25) * ppm * 2) / W, my = ((len + 25) * ppm * 2) / H;
+        const nx = (m[0] * x + m[4] * y + m[12]) / cw, ny = (m[1] * x + m[5] * y + m[13]) / cw;
+        if (nx < -1 - mx || nx > 1 + mx || ny < -1 - my || ny > 1 + my) {
+          lod[k] = 3;
+          culled++;
+          continue;
+        }
+        const px = len * ppm;
+        if (solid && px >= LOD_SOLID_PX) (lod[k] = 0), nSolid[i]++;
+        else if (px >= LOD_FLAT_PX || MESHES[i] === 'signal') (lod[k] = 1), nFlat[i]++;
+        else (lod[k] = 2), nBox++;
+      }
+    }
+    // Anfang je Stufe und Form
+    const at: number[] = [], cnt: number[] = [];
+    let base = 0;
+    for (let i = 0; i < M; i++) (at[i] = base), (cnt[i] = nSolid[i]), (base += nSolid[i]);
+    for (let i = 0; i < M; i++) (at[M + i] = base), (cnt[M + i] = nFlat[i]), (base += nFlat[i]);
+    at[2 * M] = base;
+    cnt[2 * M] = nBox;
+    const put = at.slice();
+    k = 0;
+    for (let i = 0; i < M; i++) {
+      const len = LENGTH[MESHES[i]];
+      for (let j = 0; j < mine.counts[i]; j++, k++) {
+        const l = lod[k];
+        if (l === 3) continue;
+        const o = (mine.at[i] + j) * STRIDE;
+        const d = put[l === 2 ? 2 * M : l * M + i]++ * STRIDE;
+        for (let q = 0; q < STRIDE; q++) out[d + q] = src[o + q];
+        // Kasten: Richtung trägt die Länge, Tempo entsprechend kleiner
+        if (l === 2) {
+          out[d + 2] *= len;
+          out[d + 3] *= len;
+          out[d + 6] /= len;
+        }
+      }
+    }
+    this.lodAt = at;
+    this.lodN = cnt;
+    this.stats.solid = nSolid.reduce((a, b) => a + b, 0);
+    this.stats.flat = nFlat.reduce((a, b) => a + b, 0);
+    this.stats.box = nBox;
+    this.stats.culled = culled;
+    // hochladen ohne den Puffer jedes Mal neu anzulegen
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
+    const need = base * STRIDE;
+    if (need > this.instCap) {
+      this.instCap = Math.ceil(need * 1.5 + 64 * STRIDE);
+      gl.bufferData(gl.ARRAY_BUFFER, this.instCap * 4, gl.DYNAMIC_DRAW);
+    }
+    if (need) gl.bufferSubData(gl.ARRAY_BUFFER, 0, out.subarray(0, need));
   }
 
   render(gl: GL, matrix: ArrayLike<number>) {
     const f = this.frame;
     this.drawn = 0;
     this.mode = 'off';
+    this.stats.draws = 0;
     if (!f || !this.flat || !this.inst || !this.map || !this.visible) return;
-    const total = f.counts.reduce((a, b) => a + b, 0);
     const mine = groupSlice(f, this.group);
-    if (!total || !mine.counts.some((n) => n)) return;
+    if (!mine.counts.some((n) => n)) return;
     const solid = this.tilted() && !!this.solidProg;
-    const P = solid ? this.solidProg! : this.flat;
-    this.inst.unbindVao();
-    gl.useProgram(P.prog);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
-    if (this.dirty) {
-      gl.bufferData(gl.ARRAY_BUFFER, f.buf.subarray(0, total * STRIDE), gl.DYNAMIC_DRAW);
-      this.dirty = false;
-    }
+    const bodies = solid && this.bodies;
     // Matrix × Verschiebung zum Bezugspunkt, in doppelter Genauigkeit
     const [rx, ry] = f.ref;
     const m = Array.from(matrix);
     for (let r = 0; r < 4; r++) m[12 + r] = matrix[r] * rx + matrix[4 + r] * ry + matrix[12 + r];
-    const U = P.uni;
-    gl.uniformMatrix4fv(U.u_matrix, false, new Float32Array(m));
     // Meter → Mercator am Bezugspunkt
     const lat = 360 * Math.atan(Math.exp(((180 - ry * 360) * Math.PI) / 180)) / Math.PI - 90;
     const lng = rx * 360 - 180;
     const e = mercator(lng + 1 / (111320 * Math.cos((lat * Math.PI) / 180)), lat);
-    const n = mercator(lng, lat + 1 / 111320);
-    gl.uniform2f(U.u_scale, e[0] - rx, n[1] - ry);
+    const nn = mercator(lng, lat + 1 / 111320);
     // weit herausgezoomt: Fahrzeuge vergrößern, damit sie sichtbar bleiben
-    const mpp = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** this.map.getZoom());
-    gl.uniform1f(U.u_grow, Math.min(4, Math.max(1, (mpp * 5) / 4.5)));
-    gl.uniform1f(U.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
-    gl.uniform4fv(U.u_palette, this.palette);
-    gl.uniform1f(U.u_alpha, this.alpha);
-    gl.uniform1f(U.u_night, this.night);
-    // beim Kippen wachsen die Körper
-    const k = Math.min(1, Math.max(0, (this.map.getPitch() - SOLID_PITCH) / 15));
-    gl.uniform1f(U.u_height, 0.3 + 0.7 * k * k * (3 - 2 * k));
+    const zoom = this.map.getZoom();
+    const mpp = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
+    const grow = Math.min(4, Math.max(1, (mpp * 5) / 4.5));
+    // Pixel je Meter in der Kartenmitte und deren Tiefe (Maßstab anderswo ∝ 1 / Tiefe)
+    const c = this.map.getCenter();
+    const [cx, cy] = mercator(c.lng, c.lat);
+    const w0 = m[3] * (cx - rx) + m[7] * (cy - ry) + m[15];
+    const mppC = (40075016.686 * Math.cos((c.lat * Math.PI) / 180)) / (512 * 2 ** zoom);
+    const key = `${this.frameNo}|${m.join(',')}|${bodies ? 1 : 0}|${grow}`;
+    if (key !== this.lodKey) {
+      this.lodKey = key;
+      this.sortLod(gl, f, m, bodies, grow, 1 / mppC, w0 > 0 ? w0 : 1);
+    }
+    const at = this.lodAt, cnt = this.lodN;
+    const M = MESHES.length;
+    const total = cnt.reduce((a, b) => a + b, 0);
+    if (!total) return;
+    this.inst.unbindVao();
+    const inst = this.inst;
+    const setup = (P: Program) => {
+      gl.useProgram(P.prog);
+      const U = P.uni;
+      gl.uniformMatrix4fv(U.u_matrix, false, new Float32Array(m));
+      gl.uniform2f(U.u_scale, e[0] - rx, nn[1] - ry);
+      gl.uniform1f(U.u_grow, grow);
+      gl.uniform1f(U.u_dt, Math.min(0.12, Math.max(0, ((performance.now() - this.frameAt) / 1000) * this.rate)));
+      gl.uniform4fv(U.u_palette, this.palette);
+      gl.uniform1f(U.u_alpha, this.alpha);
+      gl.uniform1f(U.u_night, this.night);
+      // beim Kippen wachsen die Körper
+      const k = Math.min(1, Math.max(0, (this.map!.getPitch() - SOLID_PITCH) / 15));
+      gl.uniform1f(U.u_height, 0.3 + 0.7 * k * k * (3 - 2 * k));
+      gl.uniform1f(U.u_lit, 0);
+    };
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.STENCIL_TEST);
-    const L = P.loc;
-    const at = mine.at;
-    const inst = this.inst;
-    const enable = (loc: number, div: number) => {
-      gl.enableVertexAttribArray(loc);
-      inst.divisor(loc, div);
-    };
-    /** alle Instanzen einer Form zeichnen */
-    const draw = (i: number, buf: WebGLBuffer, nVert: number) => {
-      const nInst = mine.counts[i];
-      if (!nInst || !nVert) return;
+    const used = new Set<number>();
+    /** Instanzen [first, first+n) mit einem Netz zeichnen */
+    const draw = (P: Program, isSolid: boolean, buf: WebGLBuffer, nVert: number, first: number, n: number, lit: boolean) => {
+      if (!n || !nVert) return;
+      const L = P.loc, U = P.uni;
+      const enable = (loc: number, div: number) => {
+        gl.enableVertexAttribArray(loc);
+        inst.divisor(loc, div);
+        used.add(loc);
+      };
       // Ampeln leuchten auch nachts
-      gl.uniform1f(U.u_lit, MESHES[i] === 'signal' ? 1 : 0);
+      gl.uniform1f(U.u_lit, lit ? 1 : 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      if (solid) {
+      if (isSolid) {
         const S = SOLID_STRIDE * 4;
         enable(L.a_pos, 0);
         gl.vertexAttribPointer(L.a_pos, 3, gl.FLOAT, false, S, 0);
@@ -390,23 +503,41 @@ export class VehicleLayer implements CustomLayerInterface {
         gl.vertexAttribPointer(L.a_mode, 1, gl.FLOAT, false, 28, 24);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.instBuf);
-      const off = at[i] * STRIDE * 4;
+      const off = first * STRIDE * 4;
       enable(L.a_inst, 1);
       gl.vertexAttribPointer(L.a_inst, 4, gl.FLOAT, false, STRIDE * 4, off);
       enable(L.a_inst2, 1);
       gl.vertexAttribPointer(L.a_inst2, 3, gl.FLOAT, false, STRIDE * 4, off + 16);
-      inst.draw(nVert, nInst);
+      inst.draw(nVert, n);
+      this.stats.draws++;
     };
-    if (solid) {
+    const finish = (P: Program) => {
+      for (const l of [P.loc.a_inst, P.loc.a_inst2]) inst.divisor(l, 0);
+      for (const l of used) if (l >= 0) gl.disableVertexAttribArray(l);
+      used.clear();
+    };
+    // fern und mittel: flach, ohne Tiefe (Gebäude zeichnen danach darüber)
+    gl.disable(gl.DEPTH_TEST);
+    if (cnt.slice(M).some((x) => x)) {
+      const F = this.flat;
+      setup(F);
+      if (this.shadows) this.meshes.forEach((mesh, i) => draw(F, false, mesh.shadow, mesh.nShadow, at[M + i], cnt[M + i], MESHES[i] === 'signal'));
+      this.meshes.forEach((mesh, i) => draw(F, false, mesh.body, mesh.nBody, at[M + i], cnt[M + i], MESHES[i] === 'signal'));
+      draw(F, false, this.boxBuf!, BOX.length / 7, at[2 * M], cnt[2 * M], false);
+      finish(F);
+    }
+    // nah: Körper mit Tiefe
+    if (cnt.slice(0, M).some((x) => x)) {
+      const S = this.solidProg!;
+      setup(S);
       // Fahrbahn: Tiefe prüfen, nicht schreiben
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.depthMask(false);
-      this.solids.forEach((s, i) => draw(i, s.flat, s.nFlat));
-      // Körper mit Tiefe
+      if (this.shadows) this.solids.forEach((sd, i) => draw(S, true, sd.flat, sd.nFlat, at[i], cnt[i], MESHES[i] === 'signal'));
       gl.depthMask(true);
       // Brückenfahrzeuge folgen: Tiefe danach zurücksetzen
-      const reset = this.group < 2 && groupSlice(f, 2).counts.some((c) => c);
+      const reset = this.group < 2 && groupSlice(f, 2).counts.some((x) => x);
       if (reset) {
         gl.stencilMask(0xff);
         gl.clearStencil(0);
@@ -415,7 +546,7 @@ export class VehicleLayer implements CustomLayerInterface {
         gl.stencilFunc(gl.ALWAYS, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
       }
-      this.solids.forEach((s, i) => draw(i, s.body, s.nBody));
+      this.solids.forEach((sd, i) => draw(S, true, sd.body, sd.nBody, at[i], cnt[i], MESHES[i] === 'signal'));
       if (reset) {
         // nur sichtbare Körperpixel (Stencil) zurücksetzen
         gl.colorMask(false, false, false, false);
@@ -423,21 +554,16 @@ export class VehicleLayer implements CustomLayerInterface {
         gl.depthRange(1, 1);
         gl.stencilFunc(gl.EQUAL, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.ZERO);
-        this.solids.forEach((s, i) => draw(i, s.body, s.nBody));
+        this.solids.forEach((sd, i) => draw(S, true, sd.body, sd.nBody, at[i], cnt[i], MESHES[i] === 'signal'));
         gl.colorMask(true, true, true, true);
         gl.disable(gl.STENCIL_TEST);
         // Kachelmasken neu zeichnen lassen
         const painter = (this.map as unknown as { painter?: { currentStencilSource?: string } }).painter;
         if (painter) painter.currentStencilSource = undefined;
       }
-    } else {
-      gl.disable(gl.DEPTH_TEST);
-      for (const pass of ['shadow', 'body'] as const) this.meshes.forEach((mesh, i) => draw(i, pass === 'shadow' ? mesh.shadow : mesh.body, pass === 'shadow' ? mesh.nShadow : mesh.nBody));
+      finish(S);
     }
-    this.drawn = mine.counts.reduce((a, b) => a + b, 0);
+    this.drawn = total;
     this.mode = solid ? 'solid' : 'flat';
-    // Zustand für MapLibre zurücksetzen
-    for (const l of [L.a_inst, L.a_inst2]) inst.divisor(l, 0);
-    for (const l of Object.values(L)) if (l >= 0) gl.disableVertexAttribArray(l);
   }
 }
