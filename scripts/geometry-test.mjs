@@ -27,7 +27,7 @@ const AREAS = {
   b14: { data: b14Data, box: B14_BOX },
 };
 /** Grenzwerte */
-const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, areaPerArm: 260 };
+const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, idle: 40 };
 
 // ---------------------------------------------------------------- Geometrie (Meter)
 const cumOf = (q) => q.reduce((c, p, i) => (c.push(i ? c[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0), c), []);
@@ -237,23 +237,45 @@ export function measure(net, data) {
         if (crosses(A.t.pts, B.t.pts)) out.d.push(`Fahrwege kreuzen sich (${A.t.id} / ${B.t.id})`);
       }
 
-  // (e) Kreuzungsfläche je Arm
-  const areaOf = new Map();
+  // (e) Kreuzungsfläche ohne Blob: Asphalt, der weiter als 3,5 m von jedem Fahrweg entfernt ist
+  const areaOf = new Map(), polys = new Map();
   for (const f of built.surfaces.features) {
     if (!f.properties.node || (f.properties.kind ?? '') !== 'asphalt') continue;
-    areaOf.set(f.properties.node, (areaOf.get(f.properties.node) ?? 0) + ringArea(f.geometry.coordinates[0].map(L)));
+    const r = f.geometry.coordinates[0].map(L);
+    areaOf.set(f.properties.node, (areaOf.get(f.properties.node) ?? 0) + ringArea(r));
+    polys.set(f.properties.node, [...(polys.get(f.properties.node) ?? []), r]);
   }
+  const paths = sim.tracks.filter((t) => (t.lane ? t.lane.lane.cls === 'car' : sim.laneOfConn.get(t)?.[0]?.lane.lane.cls === 'car')).map((t) => t.pts);
+  const cell = new Map();
+  for (const q of paths)
+    for (let i = 1; i < q.length; i++)
+      for (let k = 0; k <= 4; k++) {
+        const p = [q[i - 1][0] + ((q[i][0] - q[i - 1][0]) * k) / 4, q[i - 1][1] + ((q[i][1] - q[i - 1][1]) * k) / 4];
+        const key = `${Math.floor(p[0] / 4)},${Math.floor(p[1] / 4)}`;
+        cell.set(key, [...(cell.get(key) ?? []), p]);
+      }
+  const used = (p) => {
+    const [cx, cy] = [Math.floor(p[0] / 4), Math.floor(p[1] / 4)];
+    for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) for (const q of cell.get(`${x},${y}`) ?? []) if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 3.5) return true;
+    return false;
+  };
   const seen = new Set();
   const perArm = [];
+  let unusedSum = 0;
   for (const [k, info] of built.junctions ?? []) {
     if (seen.has(info.key)) continue;
     seen.add(info.key);
     const area = areaOf.get(info.key) ?? 0;
-    const arms = Math.max(1, info.arms.length);
-    perArm.push(area / arms);
-    if (area / arms > LIMIT.areaPerArm) out.e.push(`Kreuzungsfläche ${Math.round(area)} m² bei ${arms} Armen (${info.nodes.length} Knoten, ${info.center.map((v) => v.toFixed(5))})`);
+    perArm.push(area / Math.max(1, info.arms.length));
+    let idle = 0;
+    for (const r of polys.get(info.key) ?? []) {
+      let bb = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of r) bb = [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)];
+      for (let x = bb[0] + 0.5; x < bb[2]; x += 1) for (let y = bb[1] + 0.5; y < bb[3]; y += 1) if (insideRing([x, y], r) && !used([x, y])) idle++;
+    }
+    unusedSum += idle;
+    if (idle > Math.max(LIMIT.idle, area * 0.25)) out.e.push(`Kreuzungsfläche mit ${idle} m² ohne Fahrweg (von ${Math.round(area)} m², ${info.arms.length} Arme, ${info.center.map((v) => v.toFixed(5))})`);
   }
-
   // (f) Ebenen: Verbindungsstücke eines Bereichs ohne Ebenenwechsel, keine Kreuzung zwischen Tunnel und Brücke
   const segOf = new Map(networkGraph(view.roads).segments.map((g) => [g.id, g]));
   const levelsAt = (id) => new Set(N.armsAt(net, id).map(({ c, end }) => levelAtNode(c, end)));
@@ -264,7 +286,7 @@ export function measure(net, data) {
     if ([...all].some((l) => l < 0) && [...all].some((l) => l > 0)) out.f.push(`Kreuzung verbindet Tunnel und Brücke (${at})`);
   }
   perArm.sort((a, b) => a - b);
-  return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0 } };
+  return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0, idle: unusedSum } };
 }
 
 /** zwei Kreuzungen 20 m auseinander, das Stück dazwischen mit Brücke: nie ein Bereich */
@@ -299,7 +321,7 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     for (const k in n) total[k] += n[k];
     const bad = Object.values(n).some((v) => v);
     if (bad) failed++;
-    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
+    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m², ungenutzt ${stats.idle} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
     for (const [k, v] of Object.entries(out)) for (const x of v.slice(0, list ? 400 : 3)) console.log(`   (${k}) ${x}`);
   }
   // erfundener Fall: Rampe zwischen zwei nahen Kreuzungen

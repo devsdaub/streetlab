@@ -238,3 +238,61 @@ export function checkSim(p, built, steps = 6000) {
   if (sim.stats().arrived < 5) errs.push(`kaum Verkehr angekommen (${sim.stats().arrived})`);
   return errs;
 }
+
+/** Abstand eines Punkts zu einer Polylinie (m) */
+const distTo = (p, q) => {
+  let b = Infinity;
+  for (let i = 1; i < q.length; i++) {
+    const [a, c] = [q[i - 1], q[i]];
+    const dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+    b = Math.min(b, Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]));
+  }
+  return q.length === 1 ? Math.hypot(p[0] - q[0][0], p[1] - q[0][1]) : b;
+};
+
+/**
+ * Fahrzeuge auf den Fahrwegen: Simulation über `steps` Schritte; Abweichung der Fahrzeugfront vom
+ * Fahrweg des Spurnetzes (Spur bzw. Weg durch den Knoten, ohne laufenden Spurwechsel) und
+ * Zusammenstöße. Gibt { maxDev, devs, crashes, arrived } zurück.
+ */
+export function checkTracks(p, built, steps = 3000, limit = 0.5) {
+  const net = buildNetwork(p, built.junctions);
+  const sim = new Simulation(net);
+  sim.flow = 500;
+  const laneShape = new Map(), connPts = new Map();
+  for (const e of net.edges) for (const l of e.lanes) laneShape.set(`${e.id}_${l.index}`, l.shape);
+  for (const c of net.conns) if (c.pts) connPts.set(`${c.from}>${c.to}:${c.fromLane}>${c.toLane}`, c.pts);
+  const devs = [], crashes = [];
+  const seen = new Set();
+  let maxDev = 0;
+  for (let i = 0; i < steps; i++) {
+    sim.step(0.1);
+    if (i % 10) continue;
+    const vs = sim.vehicles.filter((v) => v.kind !== 'bike');
+    for (const v of vs) {
+      if (v.lat) continue;
+      const drawn = laneShape.get(v.track.id) ?? connPts.get(v.track.id);
+      if (!drawn || drawn.length < 2) continue;
+      const f = sim.pointBehind(v, 0);
+      const d = distTo(f, drawn);
+      maxDev = Math.max(maxDev, d);
+      if (d > limit && !seen.has(`d${v.id}`)) seen.add(`d${v.id}`), devs.push(`${v.kind} ${d.toFixed(2)} m neben dem Fahrweg (${v.track.id}, t=${sim.time.toFixed(0)} s)`);
+    }
+    const body = vs.map((v) => {
+      const a = sim.pointBehind(v, 0.3), m = sim.pointBehind(v, v.len / 2), b = sim.pointBehind(v, v.len - 0.3);
+      const h = [a[0] - b[0], a[1] - b[1]], l = Math.hypot(...h) || 1;
+      return { v, pts: [a, m, b], h: [h[0] / l, h[1] / l] };
+    });
+    for (let x = 0; x < body.length; x++)
+      for (let y = x + 1; y < body.length; y++) {
+        const [A, B] = [body[x], body[y]];
+        if (A.h[0] * B.h[0] + A.h[1] * B.h[1] < 0.5) continue;
+        if (sim.levelOf && sim.levelOf(A.v) !== sim.levelOf(B.v) && roadOf(A.v) !== roadOf(B.v)) continue;
+        const dmin = Math.min(...A.pts.flatMap((q) => B.pts.map((r) => Math.hypot(q[0] - r[0], q[1] - r[1]))));
+        const k = `c${A.v.id}-${B.v.id}`;
+        if (dmin < 1.0 && !seen.has(k)) seen.add(k), crashes.push(`Zusammenstoß ${A.v.kind}/${B.v.kind} bei t=${sim.time.toFixed(0)} s (${A.v.track.id} / ${B.v.track.id})`);
+      }
+  }
+  return { maxDev, devs, crashes, arrived: sim.stats().arrived };
+}
