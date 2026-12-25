@@ -905,7 +905,11 @@ export function buildJunction(
         const m = moveOf(x, y);
         if (m && outLanes(y, bike).length) avail.add(m);
       }
+      // ohne turn:lanes: mehr Zufahrtsstreifen als geradeaus weiterführen → linker wird Linksabbieger
+      const S = ext.filter((y) => moveOf(x, y) === 'straight' && outLanes(y, bike).length);
+      const leftOnly = !bike && L.length >= 2 && avail.has('left') && !L.some((q) => q.turn) && !st.connections && S.length === 1 && outLanes(S[0]).length < L.length;
       const allowedHere = (q: ArmStrip, k: number, n: number) => {
+        if (leftOnly && k === 0) return new Set<Move>(['left']);
         const a = [...allowed(q, k, n)].filter((m) => avail.has(m));
         return new Set<Move>(a.length ? a : avail);
       };
