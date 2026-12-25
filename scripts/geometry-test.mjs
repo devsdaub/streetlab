@@ -384,6 +384,8 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     const net = importArea(AREAS.stuttgart.data(), AREAS.stuttgart.box);
     const view = N.toRoads(net);
     const built = new RoadRenderer().build(view.roads, view.junctions);
+    // Streifen mit Pfeilen aus turn:lanes
+    const tagged = new Set(view.roads.flatMap((r) => [r.profile, ...(r.sections ?? []).map((x) => x.profile)]).flat().filter((x) => x?.turn).map((x) => x.id));
     let only = 0;
     for (const info of new Map([...built.junctions.values()].map((i) => [i.key, i])).values()) {
       const by = new Map();
@@ -391,14 +393,15 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
       const arms = new Map();
       for (const l of info.lanes) if (l.kind === 'in' && !l.bike) arms.set(l.armId, [...(arms.get(l.armId) ?? []), l.id]);
       for (const ids of arms.values()) {
+        if (ids.some((id) => tagged.has(id))) continue;
         const mv = ids.map((id) => by.get(id) ?? []);
         if (mv.some((m) => m.length && m.every((x) => x === 'left')) && mv.some((m) => m.includes('straight'))) only++;
       }
     }
-    // 10 Zufahrten haben Pfeile aus turn:lanes, mindestens eine kommt aus der Regel dazu
-    const bad = only < 11;
+    // ohne die Regel 1 (nur ein Ziel nach links), mit ihr mindestens 2
+    const bad = only < 2;
     if (bad) failed++;
-    console.log(`${bad ? 'FEHLER' : 'ok    '} abbieger: Stuttgart-Mitte ${only} Zufahrten mit eigenem Linksabbieger (10 aus turn:lanes, Rest aus der Regel)`);
+    console.log(`${bad ? 'FEHLER' : 'ok    '} abbieger: Stuttgart-Mitte ${only} Zufahrten ohne turn:lanes mit eigenem Linksabbieger (mindestens 2)`);
   }
   console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f}`);
   process.exitCode = failed ? 1 : 0;
