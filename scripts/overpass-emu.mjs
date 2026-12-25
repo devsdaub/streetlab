@@ -1,12 +1,12 @@
 // Overpass nachbilden (für Tests ohne Netz): Wege, die das Rechteck berühren, vollständig samt
-// Knoten; getaggte Knoten (Bäume, Ampeln, Querungen, Mini-Kreisel) im Rechteck.
+// Knoten; getaggte Knoten (Bäume, Ampeln, Querungen, Mini-Kreisel, Vorfahrt/Stopp) im Rechteck.
 const HW = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian)(_link)?$/;
 
 export function indexData(data) {
   const nodes = new Map();
   for (const e of data.elements) if (e.type === 'node' && (e.tags || !nodes.has(e.id))) nodes.set(e.id, e);
-  const ways = data.elements.filter((e) => e.type === 'way' && (HW.test(e.tags?.highway ?? '') || e.tags?.natural === 'tree_row'));
-  const tagged = [...nodes.values()].filter((n) => n.tags?.natural === 'tree' || /^(traffic_signals|mini_roundabout|crossing)$/.test(n.tags?.highway ?? ''));
+  const ways = data.elements.filter((e) => e.type === 'way' && (HW.test(e.tags?.highway ?? '') || e.tags?.natural === 'tree_row' || e.tags?.['area:highway'] === 'traffic_island'));
+  const tagged = [...nodes.values()].filter((n) => n.tags?.natural === 'tree' || n.tags?.traffic_calming === 'island' || /^(traffic_signals|mini_roundabout|crossing|give_way|stop)$/.test(n.tags?.highway ?? ''));
   return { nodes, ways, tagged };
 }
 

@@ -67,6 +67,8 @@ interface ConnInfo {
   phases?: number[];
   /** Vorfahrt der Zufahrt (Vorfahrt per Schild, Allweg-Stopp) */
   role?: 'main' | 'yield' | 'stop';
+  /** Zufahrt ohne Ampel am Ampelknoten */
+  unsig?: boolean;
   /** Höchstgeschwindigkeit nach Kurvenradius (m/s) */
   vmax: number;
   /** Rang nach HBS (1 = Vorrang); Sicherheitszeit nach dem Räumen des Konfliktpunkts (s) */
@@ -551,7 +553,7 @@ export class Simulation {
       const pts = c.explicit ? [start, ...c.pts.slice(1, -1), pose(to, entryS).p] : [start, pose(to, entryS).p];
       const ct = track(`${c.from}>${c.to}:${c.fromLane}>${c.toLane}`, pts.length >= 2 ? pts : [pts[0], pts[0]]);
       const node = connNode(nodeById, eFrom, eTo);
-      ct.conn = { node, from: eFrom, fromEi: from.lane!.ei, to, entryS, turn: turnOf(heading(from.pts, true), heading(to.pts, false)), vmax: Infinity, rank: 1, margin: 0, ...(c.role ? { role: c.role } : {}) };
+      ct.conn = { node, from: eFrom, fromEi: from.lane!.ei, to, entryS, turn: turnOf(heading(from.pts, true), heading(to.pts, false)), vmax: Infinity, rank: 1, margin: 0, ...(c.role ? { role: c.role } : {}), ...(c.unsignalled ? { unsig: true } : {}) };
       if (ct.conn.turn !== 'straight' && !node.ring) ct.conn.vmax = Math.max(4, Math.min(12, Math.sqrt(LAT_ACC * minRadius(ct))));
       // Kreisverkehr: Winkel, an dem der Fahrweg auf die Kreisfahrbahn trifft
       if (node.ring && c.explicit && c.pts.length > 2) ct.conn.ringIn = Math.atan2(c.pts[1][1] - node.pos[1], c.pts[1][0] - node.pos[0]);
@@ -668,7 +670,7 @@ export class Simulation {
     }
     for (const t of this.tracks) {
       if (!t.conn) continue;
-      const prog = this.programs.get(t.conn.node.id);
+      const prog = t.conn.unsig ? undefined : this.programs.get(t.conn.node.id);
       t.conn.prog = prog;
       t.conn.phases = prog ? phasesOf(prog, t.conn.from.id, t.conn.turn) : undefined;
     }
@@ -687,7 +689,7 @@ export class Simulation {
       c.prio = undefined;
       if (c.node.ring || c.node.kind !== 'junction') (c.rank = 1), (c.margin = 0);
       else if (c.prog) (c.rank = c.turn === 'left' ? 2 : 1), (c.margin = MARGIN_SIGNAL_LEFT);
-      else if (c.node.control === 'priority' && c.role) {
+      else if (c.role && (c.node.control === 'priority' || c.node.control === 'signals')) {
         const main = c.role === 'main';
         c.rank = main ? (c.turn === 'left' ? 2 : 1) : c.turn === 'right' ? 2 : c.turn === 'straight' ? 3 : 4;
         c.margin = MARGIN_PRIORITY[c.rank - 1];

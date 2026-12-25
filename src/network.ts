@@ -5,7 +5,7 @@
  */
 import { localProjection, offsetPolyline, type Vec } from './geometry';
 import type { JunctionInfo } from './junction';
-import { controlOf, defaultJunction, leftEdge, type ArmRole, type Control, type EndRole, type JunctionKind, type LngLat, type Project, type RoadClass, type StripType } from './model';
+import { controlOf, defaultJunction, leftEdge, nodeControlOf, type SignRole, type Control, type EndRole, type JunctionKind, type LngLat, type Project, type RoadClass, type StripType } from './model';
 import { networkGraph } from './render';
 import { endRoleOf, estimateRoadClass, nearBoxEdge, type EndWhy } from './simdemand';
 
@@ -74,7 +74,9 @@ export interface ConnDef {
   /** Haltlinie auf der Zufahrtsspur (vor der Querung); fehlt = Beginn des Fahrwegs */
   stop?: Vec;
   /** Vorfahrt der Zufahrt (Vorfahrt per Schild, Allweg-Stopp) */
-  role?: ArmRole;
+  role?: SignRole;
+  /** Zufahrt ohne Ampel an einem Ampelknoten */
+  unsignalled?: boolean;
 }
 
 export interface Network {
@@ -230,6 +232,9 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     if (!info.links.length || key !== info.key) continue;
     handled.add(key);
     const nodeOf = new Map(info.arms.map((a) => [a.armId, a.node]));
+    // Regelung des Knotens aus den Armen (teilweise signalisiert)
+    const nd = nodes.get(key);
+    if (nd && nd.junctionKind === 'cross') nd.control = nodeControlOf({ ...defaultJunction(), ...project.junctions?.[key] }, info.arms.map((a) => a.rule ?? 'rbl'));
     for (const link of info.links) {
       const inL = info.lanes.find((l) => l.id === link.from && l.kind === 'in');
       const outL = info.lanes.find((l) => l.id === link.to && l.kind === 'out');
@@ -242,8 +247,10 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       const li = eIn?.lanes.find((l) => l.stripId === link.from);
       const lo = eOut?.lanes.find((l) => l.stripId === link.to);
       if (!eIn || !eOut || !li || !lo) continue;
-      const role = info.arms.find((a) => a.armId === inL.armId)?.role;
-      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}) });
+      const arm = info.arms.find((a) => a.armId === inL.armId);
+      const role = arm?.role;
+      const unsig = nd?.control === 'signals' && arm?.rule !== undefined && arm.rule !== 'signal';
+      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}), ...(unsig ? { unsignalled: true } : {}) });
     }
   }
 

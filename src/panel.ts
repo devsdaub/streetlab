@@ -16,6 +16,7 @@ import {
   STRUCTURE_LABELS,
   normStructure,
   structureOf,
+  armRuleOf,
   controlOf,
   defaultJunction,
   makeStrip,
@@ -631,6 +632,9 @@ export class Panel {
     const rb = st.kind !== 'cross';
     const control = controlOf(st);
     const outer = info ? new Set(info.arms.map((a) => a.armId)) : null;
+    // wirksame Regelung je Arm (aus der Darstellung)
+    const ruleAt = new Map(info?.arms.map((a) => [a.armId, a.rule ?? 'rbl']) ?? []);
+    const anySignal = control === 'signals' || [...ruleAt.values()].includes('signal');
     const arms = members.flatMap((m) => approachesAt(net0, m)).filter((a) => !outer || outer.has(a.armId));
     const laneEdit = this.editor.laneEdit;
     const crossingOptions = Object.entries(CROSSING_LABELS).map(([value, label]) => ({ value: value as Crossing, label }));
@@ -676,14 +680,19 @@ export class Panel {
         ? null
         : group(
             'Regelung',
-            select(
-              Object.entries(CONTROL_LABELS).map(([value, label]) => ({ value: value as Control, label })),
-              control,
-              (v) => set({ control: v, stopLines: v !== 'none' }),
-              'control',
+            field(
+              'Vorbelegung',
+              select(
+                Object.entries(CONTROL_LABELS).map(([value, label]) => ({ value: value as Control, label })),
+                control,
+                // Vorbelegung setzt die Arme zurück
+                (v) => set({ control: v, stopLines: v !== 'none', roles: undefined }),
+                'control',
+              ),
+              'Gilt für alle Zufahrten; einzelne Zufahrten unten abweichend.',
             ),
           ),
-      !rb && control === 'signals' && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, info?.key ?? key) : null,
+      !rb && anySignal && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, info?.key ?? key) : null,
       group(
         'Zufahrten',
         field('Querung (alle)', select(crossingOptions, st.crossing, (v) => set({ crossing: v }), 'crossing')),
@@ -698,9 +707,12 @@ export class Panel {
               h(
                 'div',
                 { class: 'arm-controls' },
-                !rb && control === 'priority'
+                !rb
                   ? select(
-                      [{ value: '', label: 'Vorfahrt: automatisch' }, ...Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }))],
+                      [
+                        { value: '', label: `Wie Knoten: ${ROLE_LABELS[ruleAt.get(x.armId) && !st.roles?.[x.armId] ? ruleAt.get(x.armId)! : armRuleOf({ ...st, roles: undefined }, x.armId, false)]}` },
+                        ...Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
+                      ],
                       st.roles?.[x.armId] ?? '',
                       (v) => {
                         const roles = { ...st.roles };

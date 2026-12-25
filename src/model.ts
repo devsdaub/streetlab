@@ -63,6 +63,8 @@ export interface Road {
   caps?: { a?: EndCap; b?: EndCap };
   /** Poller: Lage und gesperrter Abschnitt */
   filters?: { p: LngLat; section: number }[];
+  /** Querungs- bzw. Mittelinseln auf der Fahrbahnmitte (Spuren unverändert) */
+  islands?: { p: LngLat; section: number }[];
   /** Straßenart (OSM-Klasse); fehlt = aus dem Querschnitt geschätzt */
   cls?: RoadClass;
   /** durchschnittlicher täglicher Verkehr (Kfz/24 h, beide Richtungen; Richtungsfahrbahn: ihre) */
@@ -217,8 +219,10 @@ export type JunctionKind = 'cross' | 'roundabout' | 'mini';
 /** Verkehrsregelung am Knoten */
 export type Control = 'none' | 'stoplines' | 'priority' | 'signals' | 'allstop';
 
-/** Rolle einer Zufahrt bei „Vorfahrt geregelt“ */
-export type ArmRole = 'main' | 'yield' | 'stop';
+/** Regelung einer Zufahrt (Arm); überschreibt die Vorbelegung des Knotens */
+export type ArmRole = 'signal' | 'main' | 'yield' | 'stop' | 'rbl';
+/** Vorfahrt per Schild (für die Simulation) */
+export type SignRole = 'main' | 'yield' | 'stop';
 
 export interface JunctionSettings {
   kind: JunctionKind;
@@ -232,7 +236,7 @@ export interface JunctionSettings {
   /** veraltet: früher „Haltlinien an/aus“, wird zu control übersetzt */
   stopLines: boolean;
   control?: Control;
-  /** Rollen je Arm bei control = 'priority' */
+  /** Regelung je Arm (fehlt = Vorbelegung aus control) */
   roles?: Record<string, ArmRole>;
   /** Spurverbindungen: Zufahrtsstreifen-ID → Ausfahrtsstreifen-IDs (sonst automatisch) */
   connections?: Record<string, string[]>;
@@ -272,10 +276,36 @@ export const CONTROL_LABELS: Record<Control, string> = {
 };
 
 export const ROLE_LABELS: Record<ArmRole, string> = {
-  main: 'Vorfahrt',
+  signal: 'Ampel',
   yield: 'Vorfahrt gewähren',
   stop: 'Stopp',
+  main: 'Vorfahrt',
+  rbl: 'Rechts vor links',
 };
+
+/**
+ * Regelung eines Arms: eigene Angabe, sonst aus der Vorbelegung des Knotens.
+ * `main` = Arm gehört zur Hauptrichtung (nur für „Vorfahrt per Schild“).
+ */
+export function armRuleOf(st: JunctionSettings, armId: string, main: boolean): ArmRole {
+  const own = st.roles?.[armId];
+  if (own) return own;
+  const c = controlOf(st);
+  if (c === 'signals') return 'signal';
+  if (c === 'allstop') return 'stop';
+  if (c === 'priority') return main ? 'main' : 'yield';
+  return 'rbl';
+}
+
+/** Regelung des Knotens aus den Armen: Ampel, sobald ein Arm eine hat */
+export function nodeControlOf(st: JunctionSettings, rules: ArmRole[]): Control {
+  const c = controlOf(st);
+  if (rules.includes('signal')) return 'signals';
+  const signed = rules.some((r) => r === 'main' || r === 'yield' || r === 'stop');
+  if (c === 'allstop') return rules.every((r) => r === 'stop') ? c : 'priority';
+  if (c === 'signals') return signed ? 'priority' : 'none';
+  return signed ? 'priority' : c;
+}
 
 export const KIND_LABELS: Record<JunctionKind, string> = {
   cross: 'Kreuzung',

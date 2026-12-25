@@ -183,7 +183,7 @@ export class MapEditor {
         ? select(
             Object.entries(CONTROL_LABELS).map(([value, label]) => ({ value: value as Control, label })),
             controlOf(st),
-            (v) => set({ control: v, stopLines: v !== 'none' }),
+            (v) => set({ control: v, stopLines: v !== 'none', roles: undefined }),
           )
         : null,
       st.kind === 'cross'
