@@ -279,7 +279,207 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   trimKinks(edges, nodes, conns);
   rerootShortExits(edges, nodes, conns);
   rerootShortArms(edges, nodes, conns);
+  fitToLanes(edges, conns);
+  blendPasses(edges, nodes, conns);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
+}
+
+/** Punkt einer Polylinie bei Bogenlänge s, mit Richtung */
+function poseAt(pts: Vec[], s: number): { p: Vec; t: Vec } {
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < 1e-9) continue;
+    if (acc + l >= s || i === pts.length - 1) {
+      const u = Math.max(0, Math.min(1, (s - acc) / l));
+      return { p: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], t: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] };
+    }
+    acc += l;
+  }
+  const p = pts[pts.length - 1] ?? [0, 0];
+  return { p, t: [1, 0] };
+}
+
+/** Bogenlänge des nächsten Punkts auf der Polylinie */
+function sOn(pts: Vec[], q: Vec): number {
+  let best = 0, bd = Infinity, acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const l = Math.sqrt(l2);
+    if (l2 > 1e-12) {
+      const u = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2));
+      const d = Math.hypot(a[0] + dx * u - q[0], a[1] + dy * u - q[1]);
+      if (d < bd) [bd, best] = [d, acc + u * l];
+    }
+    acc += l;
+  }
+  return best;
+}
+
+/** Polylinie zwischen den Bogenlängen s0 und s1 */
+function cutLine(pts: Vec[], s0: number, s1: number): Vec[] {
+  const out: Vec[] = [poseAt(pts, s0).p];
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (acc > s0 + 1e-6 && acc < s1 - 1e-6) out.push(pts[i]);
+  }
+  out.push(poseAt(pts, s1).p);
+  return out;
+}
+
+/** kubische Bézier von A nach B mit Griffen h1 (in Richtung ta) und h2 (gegen tb) */
+function cubic(A: Vec, ta: Vec, h1: number, B: Vec, tb: Vec, h2: number, n: number): Vec[] {
+  const p1: Vec = [A[0] + ta[0] * h1, A[1] + ta[1] * h1], p2: Vec = [B[0] - tb[0] * h2, B[1] - tb[1] * h2];
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n, v = 1 - t;
+    return [v * v * v * A[0] + 3 * v * v * t * p1[0] + 3 * v * t * t * p2[0] + t * t * t * B[0], v * v * v * A[1] + 3 * v * v * t * p1[1] + 3 * v * t * t * p2[1] + t * t * t * B[1]] as Vec;
+  });
+}
+
+/** Zielradius beim Abbiegen (m): rechts eng am Bord, links weiter */
+const TURN_R = { right: 9, left: 14 };
+
+/**
+ * Glatte Kurve von A (Richtung ta) nach B (Richtung tb). Abbiegen: Gerade, Bogen, Gerade — der
+ * Bogen so eng wie üblich, damit der Weg nicht über die Ecke schneidet. Sonst kubische Bézier
+ * mit Griffen von einem Drittel des Abstands (Spurversatz, geradeaus).
+ */
+export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec): Vec[] {
+  const dist = Math.hypot(B[0] - A[0], B[1] - A[1]);
+  if (dist < 0.05) return [A, B];
+  const cos = Math.max(-1, Math.min(1, ta[0] * tb[0] + ta[1] * tb[1]));
+  const theta = Math.acos(cos);
+  const den = ta[0] * tb[1] - ta[1] * tb[0];
+  if (theta > 15 * (Math.PI / 180) && theta < 170 * (Math.PI / 180) && Math.abs(den) > 1e-6) {
+    // Schnitt der Fahrlinien: A + u·ta = B − w·tb
+    const dx = B[0] - A[0], dy = B[1] - A[1];
+    const u = (dx * tb[1] - dy * tb[0]) / den, w = (ta[0] * dy - ta[1] * dx) / den;
+    if (u > 0.5 && w > 0.5) {
+      const half = Math.tan(theta / 2);
+      const T = Math.min(u, w, (den < 0 ? TURN_R.right : TURN_R.left) * half);
+      const A1: Vec = [A[0] + ta[0] * (u - T), A[1] + ta[1] * (u - T)], B1: Vec = [B[0] - tb[0] * (w - T), B[1] - tb[1] * (w - T)];
+      const k = ((4 / 3) * Math.tan(theta / 4)) / half;
+      const line = (p: Vec, q: Vec) => {
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const m = Math.ceil(l);
+        return Array.from({ length: m }, (_, i) => [p[0] + ((q[0] - p[0]) * i) / m, p[1] + ((q[1] - p[1]) * i) / m] as Vec);
+      };
+      const arc = cubic(A1, ta, T * k, B1, tb, T * k, Math.max(8, Math.min(32, Math.ceil(T * theta * 2))));
+      // ohne doppelte Punkte (Gerade der Länge 0)
+      const out: Vec[] = [];
+      for (const p of [...line(A, A1), ...arc, ...line(B1, B).slice(1), B]) {
+        const q = out[out.length - 1];
+        if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.05) out.push(p);
+      }
+      out[out.length - 1] = B;
+      return out;
+    }
+  }
+  const h = dist / 3;
+  return cubic(A, ta, h, B, tb, h, Math.max(12, Math.min(40, Math.ceil(dist * 2))));
+}
+
+/**
+ * Fahrwege durch Kreuzungen beginnen auf der Zufahrtsspur und enden auf der Zielspur, jeweils in
+ * Spurrichtung; die Spuren enden bzw. beginnen dort (Spur und Fahrweg sind eine Linie).
+ */
+function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
+  const laneOf = new Map<string, LaneDef>();
+  for (const e of edges) for (const l of e.lanes) laneOf.set(`${e.id}|${l.index}`, l);
+  const fit: { c: ConnDef; li: LaneDef; lo: LaneDef; s0: number; s1: number }[] = [];
+  const autoOut = new Set<LaneDef>(), autoIn = new Set<LaneDef>();
+  for (const c of conns) {
+    const li = laneOf.get(`${c.from}|${c.fromLane}`), lo = laneOf.get(`${c.to}|${c.toLane}`);
+    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2) continue;
+    if (!c.explicit || !c.pts || c.pts.length < 2) {
+      autoOut.add(li);
+      autoIn.add(lo);
+      continue;
+    }
+    fit.push({ c, li, lo, s0: sOn(li.shape, c.pts[0]), s1: sOn(lo.shape, c.pts[c.pts.length - 1]) });
+  }
+  // Spuren kürzen: Ende am spätesten Abzweig, Anfang am frühesten Zulauf
+  const endAt = new Map<LaneDef, number>(), startAt = new Map<LaneDef, number>();
+  for (const f of fit) {
+    endAt.set(f.li, Math.max(endAt.get(f.li) ?? 0, f.s0));
+    startAt.set(f.lo, Math.min(startAt.get(f.lo) ?? Infinity, f.s1));
+  }
+  const cut = new Map<LaneDef, number>();
+  for (const l of new Set([...endAt.keys(), ...startAt.keys()])) {
+    const s0 = autoIn.has(l) ? 0 : startAt.get(l) ?? 0;
+    const s1 = autoOut.has(l) ? l.length : endAt.get(l) ?? l.length;
+    if (s1 - s0 < 1) continue;
+    if (s0 > 0.01 || s1 < l.length - 0.01) {
+      l.shape = cutLine(l.shape, s0, s1);
+      cut.set(l, s0);
+      l.length = length(l.shape);
+    }
+  }
+  for (const f of fit) {
+    const s0 = f.s0 - (cut.get(f.li) ?? 0), s1 = f.s1 - (cut.get(f.lo) ?? 0);
+    const A = poseAt(f.li.shape, Math.max(0, Math.min(f.li.length, s0))), B = poseAt(f.lo.shape, Math.max(0, Math.min(f.lo.length, s1)));
+    f.c.pts = laneCurve(A.p, A.t, B.p, B.t);
+    if (f.c.stop && sOn(f.li.shape, f.c.stop) > s0) f.c.stop = A.p;
+  }
+}
+
+/**
+ * Übergänge ohne Kreuzung (Querschnittswechsel, Bauwerksgrenze): seitlich versetzte Spuren laufen
+ * über eine Verziehung ineinander, statt am Knoten zu springen.
+ */
+function blendPasses(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const passIds = new Set([...nodes.values()].filter((n) => n.kind === 'pass').map((n) => n.id));
+  const laneOf = (e: string, i: number) => edgeById.get(e)?.lanes.find((l) => l.index === i);
+  const outs = new Map<LaneDef, number>(), ins = new Map<LaneDef, number>();
+  for (const c of conns) {
+    const li = laneOf(c.from, c.fromLane), lo = laneOf(c.to, c.toLane);
+    if (li) outs.set(li, (outs.get(li) ?? 0) + 1);
+    if (lo) ins.set(lo, (ins.get(lo) ?? 0) + 1);
+  }
+  /** Punkte im Abstand bis z vom Ende (end) bzw. Anfang um w(d)·g verschieben */
+  const shift = (l: LaneDef, atEnd: boolean, z: number, g: Vec, w: (d: number) => number) => {
+    const pts = atEnd ? l.shape.slice().reverse() : l.shape.slice();
+    const L = length(pts);
+    const zz = Math.min(z, L * 0.45);
+    if (zz < 0.5) return;
+    // Bereich fein abtasten
+    const fine: Vec[] = [];
+    for (let s = 0; s < zz; s += 1) fine.push(poseAt(pts, s).p);
+    const rest = cutLine(pts, zz, L);
+    const moved = fine.map((p, k) => {
+      const f = w(k / zz);
+      return [p[0] + g[0] * f, p[1] + g[1] * f] as Vec;
+    });
+    const out = [...moved, ...rest];
+    l.shape = atEnd ? out.reverse() : out;
+    l.length = length(l.shape);
+  };
+  const smooth = (t: number) => t * t * (3 - 2 * Math.min(1, Math.max(0, t)));
+  for (const c of conns) {
+    if (c.explicit) continue;
+    const ei = edgeById.get(c.from), eo = edgeById.get(c.to);
+    if (!ei || !eo || !passIds.has(ei.to)) continue;
+    const li = laneOf(c.from, c.fromLane), lo = laneOf(c.to, c.toLane);
+    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2) continue;
+    const a = li.shape[li.shape.length - 1], b = lo.shape[0];
+    const g: Vec = [b[0] - a[0], b[1] - a[1]];
+    const gap = Math.hypot(g[0], g[1]);
+    if (gap < 0.05) continue;
+    const z = 20;
+    const one = outs.get(li) === 1, only = ins.get(lo) === 1;
+    if (one && only) {
+      // beide Seiten je zur Hälfte: treffen sich am Knoten
+      shift(li, true, z / 2, g, (d) => 0.5 * smooth(1 - d));
+      shift(lo, false, z / 2, [-g[0], -g[1]], (d) => 0.5 * smooth(1 - d));
+    } else if (one) shift(li, true, z, g, (d) => smooth(1 - d));
+    else if (only) shift(lo, false, z, [-g[0], -g[1]], (d) => smooth(1 - d));
+    else continue;
+    c.pts = [li.shape[li.shape.length - 1], lo.shape[0]];
+  }
 }
 
 /** Knick am Übergang: überlappende Spuren am Schnitt kürzen */
