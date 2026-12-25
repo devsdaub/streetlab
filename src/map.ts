@@ -68,6 +68,8 @@ const SOURCE_IDS = [...CHUNK_IDS, ...LEVEL_IDS];
 const DESIGN_LAYERS = [...SOURCE_IDS.filter((c) => c !== 't').flatMap((c) => [`surfaces-${c}`, `markings-${c}`, `decor-${c}`]), 'bshadow-b1', 'bshadow-b2'];
 const TUNNEL_LAYERS = ['surfaces-t', 'markings-t', 'decor-t'];
 const SHADOW_LAYERS = CHUNK_IDS.map((c) => `shadow-${c}`);
+/** Kantenglättung der Geländeflächen als Linie darunter */
+const AA_LAYERS = CHUNK_IDS.map((c) => `aa-${c}`);
 const SHADOW_OPACITY = 1;
 /** alle Ebenen des Entwurfs (Übersicht weit draußen: erst ab einem Zoom sichtbar) */
 const DETAIL_LAYERS = [...TUNNEL_LAYERS, ...SHADOW_LAYERS, ...DESIGN_LAYERS, ...SOURCE_IDS.map((c) => `strip-select-${c}`)];
@@ -132,7 +134,19 @@ function designLayers(): LayerSpecification[] {
     tunnel(fill('decor-t', true)),
     // weicher Schlagschatten unter dem Entwurf (nur die Außenkanten bleiben sichtbar)
     ...CHUNK_IDS.map((c) => ({ id: `shadow-${c}`, type: 'line', source: `surfaces-${c}`, paint: shadowPaint }) as LayerSpecification),
-    ...CHUNK_IDS.map((c) => fill(`surfaces-${c}`, true)),
+    // Kantenglättung unter allen Flächen: verdeckte Umrisse scheinen nicht durch
+    ...CHUNK_IDS.map(
+      (c) =>
+        ({
+          id: `aa-${c}`,
+          type: 'line',
+          source: `surfaces-${c}`,
+          filter: ['!', ['has', 'pass']],
+          layout: { 'line-sort-key': ['get', 'rank'] },
+          paint: { 'line-color': ['get', 'color'], 'line-width': 1 },
+        }) as LayerSpecification,
+    ),
+    ...CHUNK_IDS.map((c) => ({ ...fill(`surfaces-${c}`, true), paint: { 'fill-color': ['get', 'color'], 'fill-antialias': false } }) as LayerSpecification),
     ...CHUNK_IDS.map((c) => fill(`markings-${c}`, false)),
     ...CHUNK_IDS.map((c) => fill(`decor-${c}`, true)),
     // gewählter Streifen: Umriss in Akzentfarbe
@@ -162,8 +176,8 @@ export function updateSource(map: maplibregl.Map, source: string, add: Feature[]
   const before = m.size;
   for (const id of remove) m.delete(id);
   for (const f of add) m.set(f.id!, f);
-  // große Änderung (z. B. erster Aufbau): ganz übergeben ist schneller als die Differenz
-  if (add.length + remove.length > Math.max(2000, before / 2)) src.setData({ type: 'FeatureCollection', features: [...m.values()] });
+  // erster Aufbau oder große Änderung: ganz übergeben ist schneller als die Differenz
+  if (!before || add.length + remove.length > Math.max(2000, before / 2)) src.setData({ type: 'FeatureCollection', features: [...m.values()] });
   else src.updateData({ add, remove });
 }
 
@@ -444,6 +458,7 @@ export function setDesignOpacity(map: maplibregl.Map, opacity: number) {
   for (const id of DESIGN_LAYERS) map.setPaintProperty(id, 'fill-opacity', opacity);
   for (const id of TUNNEL_LAYERS) map.setPaintProperty(id, 'fill-opacity', opacity * TUNNEL_OPACITY);
   for (const id of SHADOW_LAYERS) map.setPaintProperty(id, 'line-opacity', opacity * SHADOW_OPACITY);
+  for (const id of AA_LAYERS) map.setPaintProperty(id, 'line-opacity', opacity);
 }
 
 /** Deckkraft des Entwurfs (Vorher/Nachher) */

@@ -66,6 +66,17 @@ function nearestOn(pts: Vec[], q: Vec) {
   return { ...best, at: acc ? best.s / acc : 0 };
 }
 
+/** Schleife schmaler als die eigene Straße (läuft auf sich zurück) */
+function foldsOnItself(net: Net, c: Corridor): boolean {
+  const pts = corridorPoints(net, c);
+  const proj = localProjection(pts[0]);
+  const q = pts.map(proj.fwd);
+  let a = 0;
+  for (let i = 1; i < q.length; i++) a += q[i - 1][0] * q[i][1] - q[i][0] * q[i - 1][1];
+  const width = c.cross.reduce((m, e) => Math.max(m, e.profile.reduce((w, x) => w + x.width, 0)), 0);
+  return (2 * Math.abs(a / 2)) / Math.max(1, corridorLength(net, c)) < width;
+}
+
 /** OSM-Wege eines entfallenden Straßenzugs weitergeben (erneuter Import erkennt sie) */
 function giveWays(net: Net, from: Corridor, toId: string | undefined) {
   const to = toId ? net.corridors[toId] : undefined;
@@ -224,6 +235,16 @@ export function tidyImport(net: Net, ids: Iterable<string>, keep?: (nodeId: stri
     mergeNodes(net, keep, drop);
     mine.delete(c.id);
     touched.delete(c.id);
+    // zweiter Weg zwischen beiden: Schleife, die sich selbst überdeckt, entfällt
+    for (const x of armsAt(net, keep)) {
+      const o = x.c;
+      if (!net.corridors[o.id] || o.a !== o.b || !mine.has(o.id) || !foldsOnItself(net, o)) continue;
+      const rest = armsAt(net, keep).filter((y) => y.c.id !== o.id);
+      giveWays(net, o, (rest.find((y) => y.c.name === o.name) ?? rest[0])?.c.id);
+      for (const id of removeCorridor(net, o.id)) touched.add(id);
+      mine.delete(o.id);
+      touched.delete(o.id);
+    }
   }
 
   // 3. Querschnitt, der nur kurz gilt (davor und danach ein anderer): übernimmt den längeren Nachbarn

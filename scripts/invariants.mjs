@@ -102,7 +102,24 @@ function scene(seed) {
   // ins Netz übernehmen; sich kreuzende Straßen verknüpfen wie beim Zeichnen im Editor
   const net = N.fromProject({ roads, junctions });
   for (const id of Object.keys(net.corridors)) if (net.corridors[id]) N.connectCrossings(net, id);
+  dropOverlaps(net);
   return { name: `Zufall ${seed}`, view: { center: ll(0, 0), zoom: 18.5 }, net, ...N.toRoads(net) };
+}
+
+/** Straßenende auf fremder Fahrbahn: Straße entfällt (ohne Zufall) */
+function dropOverlaps(net) {
+  const dist = (p, q) => Math.hypot((p[0] - q[0]) * 111320 * kx, (p[1] - q[1]) * 111320);
+  for (const n of Object.values(net.nodes)) {
+    const own = N.corridorsAt(net, n.id);
+    if (own.length !== 1) continue;
+    const hit = Object.values(net.corridors).some((c) => {
+      if (!c || c.id === own[0].id || c.a === n.id || c.b === n.id) return false;
+      const at = N.fractionNear(net, c.id, n.pos);
+      const half = c.cross[0].profile.reduce((s, x) => s + x.width, 0) / 2;
+      return dist(N.pointAtFraction(N.corridorPoints(net, c), at).p, n.pos) < half;
+    });
+    if (hit) N.removeCorridor(net, own[0].id);
+  }
 }
 
 let failed = 0;

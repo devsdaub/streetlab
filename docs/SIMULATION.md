@@ -67,19 +67,26 @@ Fahrzeugen bedienbar.
 - Abbiegen mit Kurvengeschwindigkeit aus dem kleinsten Radius des Fahrwegs (Querbeschleunigung
   4 m/s², 4–12 m/s).
 - Kreuzung nicht blockieren: Einfahrt nur, wenn direkt hinter dem Knoten kein langsames Fahrzeug steht
-  und hinter dem Knoten (auch über Übergänge) genug freie Länge für alle bleibt, die schon dorthin
-  unterwegs sind. Fahrende Kolonnen zählen nicht als belegt — sie fahren weiter. Wer lange auf Platz
-  wartet, bekommt ihn zuerst (Reißverschluss).
+  und bis zur nächsten Haltlinie (auch über Übergänge) genug freie Länge für alle bleibt, die schon
+  dorthin unterwegs sind. Fahrende Kolonnen zählen nicht als belegt — sie fahren weiter. Ist das leere
+  Stück kürzer als nötig, fährt man nur einzeln und nur, wenn der Folgeknoten nicht gesperrt ist (Rot,
+  Kreisel, voll). Wer lange auf Platz wartet, bekommt ihn zuerst (Reißverschluss, je Spur).
+- Linksabbieger an der Ampel lassen wartenden Gegenverkehr, der fahren darf, zuerst. Vorrang nach
+  langem Warten gilt an Ampeln je Fahrweg und nur unter Gleichrangigen (sonst regelt die Zeitlücke).
 - Haltlinie: Fahrzeuge halten 1 m davor.
 - Im Knoten wird eine Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert. Ein
   Fahrzeug im Knoten, das den Konfliktpunkt sicher räumt, bevor man selbst dort ist (zügig unterwegs,
   1,5 s Abstand), hält bevorrechtigte Fahrzeuge weiter weg nicht auf.
+- Kein Platz hinter dem Knoten und schon 15 s gewartet (Stau rund um einen Block): das Fahrzeug
+  nimmt eine freie andere Ausfahrt seiner Spur und plant ab dort neu. Wer bei Rot schon hinter der
+  Haltlinie steht, lässt kreuzende Fahrwege mit Grün zuerst.
 - Gegenseitige Blockade: steht der Knoten still und das kreuzende Fahrzeug wartet weit vor dem
   Konfliktpunkt, darf gefahren werden, wenn der eigene Weg frei ist.
 - Kreisverkehr: Einfahrt, wenn das nächste Fahrzeug auf dem Ring die Einfahrt erst erreicht, nachdem
   man selbst auf dem Ring ist (plus 0,5 s), mindestens 8 m entfernt ist und das vorige um eine
   Fahrzeuglänge vorbei ist. Vorausfahrende derselben Spur regelt die Folgefahrt. Ringgeschwindigkeit
-  aus dem Radius (Querbeschleunigung 4 m/s²).
+  aus dem Radius (Querbeschleunigung 4 m/s²). Einfahrende sind für den Ring schon an der Einfahrt
+  sichtbar. Ist der Ring zu 60 % belegt, fährt niemand mehr ein (kein Stillstand im Kreis).
 - Spurwechsel: freiwillig nicht in den letzten 40 m vor der Haltlinie und nicht in den ersten 30 m
   einer Spur; innerorts (bis 54 km/h) ohne Rechtsfahrgebot.
 

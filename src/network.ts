@@ -276,9 +276,48 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       }
     }
   }
+  trimKinks(edges, nodes, conns);
   rerootShortExits(edges, nodes, conns);
   rerootShortArms(edges, nodes, conns);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
+}
+
+/** Knick am Übergang: überlappende Spuren am Schnitt kürzen */
+function trimKinks(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const nodeById = new Map([...nodes.values()].map((n) => [n.id, n]));
+  const outN = new Map<string, number>(), inN = new Map<string, number>();
+  for (const c of conns) {
+    outN.set(`${c.from}|${c.fromLane}`, (outN.get(`${c.from}|${c.fromLane}`) ?? 0) + 1);
+    inN.set(`${c.to}|${c.toLane}`, (inN.get(`${c.to}|${c.toLane}`) ?? 0) + 1);
+  }
+  for (const c of conns) {
+    if (c.explicit || !c.pts) continue;
+    const ei = edgeById.get(c.from), eo = edgeById.get(c.to);
+    if (!ei || !eo || nodeById.get(ei.to)?.kind !== 'pass') continue;
+    if (outN.get(`${c.from}|${c.fromLane}`) !== 1 || inN.get(`${c.to}|${c.toLane}`) !== 1) continue;
+    const li = ei.lanes.find((l) => l.index === c.fromLane), lo = eo.lanes.find((l) => l.index === c.toLane);
+    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2) continue;
+    const n = li.shape.length;
+    const [a, b] = [li.shape[n - 2], li.shape[n - 1]], [p, q] = [lo.shape[0], lo.shape[1]];
+    const la = Math.hypot(b[0] - a[0], b[1] - a[1]), lp = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (la < 0.01 || lp < 0.01) continue;
+    const u: Vec = [(b[0] - a[0]) / la, (b[1] - a[1]) / la], w: Vec = [(q[0] - p[0]) / lp, (q[1] - p[1]) / lp];
+    // Spuranfang liegt hinter dem Spurende: Überlappung
+    if ((p[0] - b[0]) * u[0] + (p[1] - b[1]) * u[1] > -0.05) continue;
+    const den = u[0] * w[1] - u[1] * w[0];
+    if (Math.abs(den) < 1e-3) continue;
+    // Schnitt b + t·u = p + s·w
+    const dx = p[0] - b[0], dy = p[1] - b[1];
+    const t = (dx * w[1] - dy * w[0]) / den, sw = (dx * u[1] - dy * u[0]) / den;
+    if (t > 0 || sw < 0 || -t > la - 0.1 || sw > lp - 0.1) continue;
+    const x: Vec = [b[0] + t * u[0], b[1] + t * u[1]];
+    li.shape = [...li.shape.slice(0, -1), x];
+    li.length = length(li.shape);
+    lo.shape = [x, ...lo.shape.slice(1)];
+    lo.length = length(lo.shape);
+    c.pts = [x, x];
+  }
 }
 
 /**

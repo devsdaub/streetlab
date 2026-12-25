@@ -48,6 +48,34 @@ interface UndoEntry {
   merge?: string;
   /** ganzer Stand (Projekt ersetzt) */
   full?: string;
+  /** Schlüsselreihenfolge vorher (nur bei Anlegen/Löschen) */
+  order?: KeyOrder;
+}
+
+interface KeyOrder {
+  corridors: string[];
+  nodes: string[];
+}
+
+const keyOrder = (net: Net): KeyOrder => ({ corridors: Object.keys(net.corridors), nodes: Object.keys(net.nodes) });
+
+/** legt die Änderung Objekte an oder entfernt sie? */
+function structural(net: Net, ch: { corridors: Map<string, unknown>; nodes: Map<string, unknown> }) {
+  for (const [id, before] of ch.corridors) if (!before !== !net.corridors[id]) return true;
+  for (const [id, before] of ch.nodes) if (!before !== !net.nodes[id]) return true;
+  return false;
+}
+
+/** Schlüssel in alte Reihenfolge bringen (Neues ans Ende) */
+function reorder<T>(obj: Record<string, T>, order: string[]) {
+  const keys = Object.keys(obj);
+  const want = order.filter((k) => k in obj);
+  const known = new Set(want);
+  for (const k of keys) if (!known.has(k)) want.push(k);
+  if (want.every((k, i) => k === keys[i])) return;
+  const vals = { ...obj };
+  for (const k of keys) delete obj[k];
+  for (const k of want) obj[k] = vals[k];
 }
 
 /** verknüpfte Projektdatei (File System Access API) */
@@ -100,10 +128,13 @@ export class Store {
   private redoStack: UndoEntry[] = [];
   private listeners = new Set<Listener>();
   private saveListeners = new Set<(s: SaveState) => void>();
+  private libListeners = new Set<() => void>();
   private roadById = new Map<string, Road>();
   /** je Objekt: seine Einträge in project.stripLinks */
   private linkKeys = new Map<string, string[]>();
   private fieldsBefore: Map<Field, unknown> | null = null;
+  /** Schlüsselreihenfolge des Netzes (verworfen bei Anlegen/Löschen) */
+  private keys: KeyOrder | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private rev = 0;
   private savedRev = 0;
@@ -201,7 +232,7 @@ export class Store {
         }
       }
     }
-    const store = new Store(doc ?? emptyDoc());
+    const store = new Store(doc ?? emptyDoc((lib?.current && lib.meta(lib.current)?.name) || undefined));
     store.lib = lib;
     store.loadNotes = notes;
     if (problem) {
@@ -323,6 +354,7 @@ export class Store {
     const net = this.project.net;
     this.jsonOf.nodes.clear();
     this.jsonOf.corridors.clear();
+    this.keys = null;
     this.index.build(net);
     attachLookup(net, this.index);
     this.roadById.clear();
@@ -433,6 +465,8 @@ export class Store {
     const net = this.project.net;
     const outer = !this.fieldsBefore;
     if (outer) this.fieldsBefore = new Map();
+    // Reihenfolge vorher, für Rückgängig von Anlegen/Löschen
+    const order = outer ? (this.keys ??= keyOrder(net)) : undefined;
     const finish = () => {
       const change = endChange(net);
       const fields = outer ? this.fieldsBefore : null;
@@ -446,12 +480,14 @@ export class Store {
     } catch (e) {
       // halbe Änderung zurücknehmen — das Netz bleibt in sich stimmig
       const { change, fields } = finish();
-      if (change) this.rollback(change, fields ?? new Map());
+      if (change) this.rollback(change, fields ?? new Map(), order);
       throw e;
     }
     const { change, fields } = finish();
     if (!change || (!change.corridors.size && !change.nodes.size && !fields?.size)) return result;
-    if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge);
+    const moved = structural(net, change);
+    if (moved) this.keys = null;
+    if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge, moved ? order : undefined);
     this.refresh(change.corridors.keys(), change.nodes.keys());
     // erst nach dem Nachführen der Indizes prüfen (neue Straßenzüge sonst unsichtbar)
     if (DEV) {
@@ -463,8 +499,8 @@ export class Store {
     return result;
   }
 
-  private rollback(change: NetChange, fields: Map<Field, unknown>) {
-    this.apply({ corridors: change.corridors, nodes: change.nodes, fields });
+  private rollback(change: NetChange, fields: Map<Field, unknown>, order?: KeyOrder) {
+    this.apply({ corridors: change.corridors, nodes: change.nodes, fields, order });
   }
 
   /** Projektfeld ändern (Name, Markierungsstil, Verkehr) — rückgängig machbar */
@@ -501,7 +537,7 @@ export class Store {
     }, opts);
   }
 
-  private record(change: NetChange, fields: Map<Field, unknown>, merge?: string) {
+  private record(change: NetChange, fields: Map<Field, unknown>, merge?: string, order?: KeyOrder) {
     const top = this.undoStack[this.undoStack.length - 1];
     let entry: UndoEntry;
     if (merge && top && top.merge === merge && !top.full) entry = top;
@@ -513,6 +549,8 @@ export class Store {
     for (const [k, v] of change.corridors) if (!entry.corridors.has(k)) entry.corridors.set(k, v);
     for (const [k, v] of change.nodes) if (!entry.nodes.has(k)) entry.nodes.set(k, v);
     for (const [k, v] of fields) if (!entry.fields.has(k)) entry.fields.set(k, v);
+    // erste Anlage/Löschung im Schritt: Reihenfolge davor
+    if (order && !entry.order) entry.order = order;
     this.redoStack = [];
   }
 
@@ -530,6 +568,10 @@ export class Store {
     }
     const net = this.project.net;
     const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map() };
+    if (structural(net, entry)) {
+      back.order = this.keys ?? keyOrder(net);
+      this.keys = null;
+    }
     for (const [id, before] of entry.corridors) {
       back.corridors.set(id, net.corridors[id] && structuredClone(net.corridors[id]));
       if (before) net.corridors[id] = structuredClone(before);
@@ -544,6 +586,10 @@ export class Store {
       back.fields.set(k, this.project[k]);
       if (v === undefined) delete this.project[k];
       else (this.project as any)[k] = v;
+    }
+    if (entry.order) {
+      reorder(net.corridors, entry.order.corridors);
+      reorder(net.nodes, entry.order.nodes);
     }
     this.refresh(entry.corridors.keys(), entry.nodes.keys());
     if (DEV) {
@@ -620,6 +666,7 @@ export class Store {
         const c = this.project.net.corridors[id];
         if (c) nodes.add(c.a).add(c.b);
       }
+      this.keys = null;
       this.refresh(ids, nodes);
     } else this.rebuildAll();
     if (DEV) {
@@ -635,6 +682,16 @@ export class Store {
   onSaveState(fn: (s: SaveState) => void) {
     this.saveListeners.add(fn);
     return () => this.saveListeners.delete(fn);
+  }
+
+  /** Projektliste oder Datei-Verknüpfung geändert */
+  onLibrary(fn: () => void) {
+    this.libListeners.add(fn);
+    return () => this.libListeners.delete(fn);
+  }
+
+  private libraryChanged() {
+    for (const fn of this.libListeners) fn();
   }
 
   private setSaveState(s: SaveState) {
@@ -749,7 +806,10 @@ export class Store {
 
   async renameProject(id: string, name: string) {
     if (!this.lib || !name.trim()) return;
-    if (id === this.projectId) return this.setField('name', name.trim());
+    if (id === this.projectId) {
+      await this.lib.rename(id, name.trim());
+      return this.setField('name', name.trim());
+    }
     try {
       const m = migrate(await this.lib.readDoc(id));
       m.doc.name = name.trim();
@@ -757,6 +817,7 @@ export class Store {
     } catch {
       await this.lib.rename(id, name.trim());
     }
+    this.libraryChanged();
   }
 
   /** Projekt endgültig aus dem Browser löschen; beim aktuellen wird ein anderes geöffnet */
@@ -770,7 +831,7 @@ export class Store {
       this.projectId = null;
     }
     await this.lib.remove(id);
-    if (!current) return;
+    if (!current) return this.libraryChanged();
     const next = this.lib.list()[0];
     if (next) await this.openProject(next.id);
     else await this.newProject('Mein Stadtteil');
@@ -779,7 +840,7 @@ export class Store {
   /** Datei (beliebige Streetlab-Version) als neues Projekt übernehmen */
   async importDoc(raw: unknown, fallbackName = 'Importiertes Projekt') {
     const m = migrate(raw);
-    if (!m.doc.name) m.doc.name = fallbackName;
+    if (m.unnamed || !m.doc.name) m.doc.name = fallbackName;
     if (!this.lib) {
       this.replace(m.doc);
       return;
@@ -807,8 +868,10 @@ export class Store {
   }
 
   private setFile(f: FileLink | null) {
+    const before = this.file;
     this.file = f;
     for (const fn of this.saveListeners) fn(this.saveState);
+    if (before?.name !== f?.name || (before?.state === 'permission') !== (f?.state === 'permission')) this.libraryChanged();
   }
 
   private async restoreFileLink() {

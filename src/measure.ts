@@ -45,13 +45,15 @@ const de = (n: number, d: number) => n.toLocaleString('de-DE', { minimumFraction
 
 /** Länge lesbar: unter 1 km in Metern */
 export function fmtLength(m: number) {
-  if (m >= 1000) return `${de(m / 1000, 2)} km`;
-  return `${de(m, m < 100 ? 1 : 0)} m`;
+  // Grenzen am gerundeten Wert prüfen
+  if (Number(m.toFixed(1)) < 100) return `${de(m, 1)} m`;
+  if (Number(m.toFixed(0)) < 1000) return `${de(m, 0)} m`;
+  return `${de(m / 1000, 2)} km`;
 }
 
 /** Fläche lesbar: ab 1 ha in Hektar */
 export function fmtArea(m2: number) {
-  if (m2 >= 10000) return `${de(m2 / 10000, 2)} ha`;
+  if (Number(m2.toFixed(0)) >= 10000) return `${de(m2 / 10000, 2)} ha`;
   return `${de(m2, 0)} m²`;
 }
 

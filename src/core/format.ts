@@ -123,7 +123,7 @@ export function repairNet(net: Net): number {
  * Beliebigen gespeicherten Stand in das aktuelle Format bringen. Wirft FormatError, wenn die
  * Datei nicht lesbar ist oder aus einer neueren Version stammt.
  */
-export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings: string[] } {
+export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings: string[]; unnamed: boolean } {
   let data = raw;
   if (typeof data === 'string') {
     try {
@@ -133,6 +133,7 @@ export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings
     }
   }
   if (!isObj(data)) throw new FormatError('Keine Streetlab-Datei');
+  const unnamed = typeof data.name !== 'string' || !data.name.trim();
   const warnings: string[] = [];
   let doc: ProjectDoc;
   let from: string;
@@ -165,5 +166,5 @@ export function migrate(raw: unknown): { doc: ProjectDoc; from: string; warnings
   if (fixed) warnings.push(`${fixed} beschädigte Stellen im Netz behoben`);
   const errs = checkNet(doc.net);
   if (errs.length) warnings.push(...errs.slice(0, 5));
-  return { doc, from, warnings };
+  return { doc, from, warnings, unnamed };
 }

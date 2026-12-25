@@ -54,12 +54,16 @@ import { toast } from './toast';
 import { button, chip, field, fmtM, foldGroup, group, h, icon, segmented, select, slider, toggle, val } from './ui';
 
 const totalWidth = (r: Road) => r.profile.reduce((s, x) => s + x.width, 0);
+/** Straßenliste: so viele Einträge ohne Aufklappen */
+const ROAD_LIST_MAX = 200;
 
 export class Panel {
   private basemap: Basemap;
   private exportScale = 2;
   private updateExportInfo = () => {};
   private opacity = 1;
+  /** Straßenliste ungekürzt zeigen */
+  private allRoads = false;
   /** Hintergründe, deren Server keine Kacheln liefert (gesetzt von main) */
   basemapFailed = new Set<string>();
   /** Feld, das zuletzt einen Undo-Punkt gesetzt hat — Tippen in dasselbe Feld = ein Schritt */
@@ -68,12 +72,10 @@ export class Panel {
   private editSession = 0;
   /** Verkehrssimulation (gesetzt von main) */
   sim: SimView | null = null;
-  /** so viele Straßen zeigt die Liste (große Netze: weitere auf Wunsch) */
-  private listLimit = 200;
   /** Varianten vergleichen (gesetzt von main) */
   variants: VariantView | null = null;
   /** Andock-Bereich oben links (gesetzt von main) */
-  dock: { show: (el: HTMLElement) => void; close: () => void } = { show: () => {}, close: () => {} };
+  dock: { show: (el: HTMLElement) => void; close: () => void; refresh?: () => void } = { show: () => {}, close: () => {} };
   /** wird nach jedem Neuaufbau aufgerufen (z. B. für die Werkzeugleiste) */
   onRender = () => {};
   /** weitere Bedienelemente unter „Darstellung“ bzw. „Export“ (gesetzt von main) */
@@ -93,9 +95,10 @@ export class Panel {
       if (source === this) return;
       this.lastEditKey = '';
       this.editSession++;
-      if (source === 'project') this.basemap = (store.project.basemap as Basemap) ?? 'sat';
+      if (source === 'project') (this.basemap = (store.project.basemap as Basemap) ?? 'sat'), (this.allRoads = false);
       if (reason !== 'geometry') this.render();
     });
+    store.onLibrary(() => this.render());
     editor.onChange = () => {
       this.lastEditKey = '';
       this.editSession++;
@@ -144,7 +147,7 @@ export class Panel {
           ? h(
               'ul',
               { class: 'list' },
-              ...p.roads.slice(0, this.listLimit).map((r) =>
+              ...(this.allRoads ? p.roads : p.roads.slice(0, ROAD_LIST_MAX)).map((r) =>
                 h(
                   'li',
                   {
@@ -159,11 +162,8 @@ export class Panel {
               ),
             )
           : h('p', { class: 'muted small' }, 'Noch keine Straßen. Im Dock unten zeichnen (D) oder Bestand übernehmen (B).'),
-        p.roads.length > this.listLimit
-          ? button(`Weitere ${Math.min(200, p.roads.length - this.listLimit)} von ${p.roads.length - this.listLimit} zeigen`, () => {
-              this.listLimit += 200;
-              this.render();
-            })
+        !this.allRoads && p.roads.length > ROAD_LIST_MAX
+          ? button(`Alle ${p.roads.length.toLocaleString('de-DE')} Straßen anzeigen`, () => ((this.allRoads = true), this.render()), { kind: 'ghost', action: 'roads-all' })
           : null,
       ),
       foldGroup(
@@ -180,6 +180,8 @@ export class Panel {
               setBasemap(this.map, this.basemap);
               p.basemap = this.basemap;
               this.store.scheduleSave();
+              // Hinweis und Regler neu aufbauen
+              this.render();
             },
             'basemap',
           ),
@@ -756,6 +758,8 @@ export class Panel {
                   this.editor.selectedLane = null;
                   this.editor.refreshOverlays();
                   this.render();
+                  // Kartenfenster zeigt denselben Zustand
+                  this.dock.refresh?.();
                 },
                 { icon: 'lanes', kind: laneEdit ? 'primary' : undefined, action: 'lane-edit' },
               ),

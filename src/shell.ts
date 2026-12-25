@@ -14,6 +14,7 @@ import { Palette } from './palette';
 import { downloadProject, projectAction, saveStatusText, uploadProject } from './projects';
 import type { Panel } from './panel';
 import type { Built } from './render';
+import { SPEEDS } from './simpanel';
 import type { SimView } from './simview';
 import { setCorridorFilter } from './core/net';
 import { PERIODS } from './variants';
@@ -181,7 +182,7 @@ export function mountShell(ctx: ShellContext) {
       run: () => (sim.running ? sim.pause() : sim.start()),
     },
     { id: 'sim-stop', label: 'Simulation beenden', group: 'Simulation', icon: 'stop', when: () => !!sim.sim, run: () => sim.stop() },
-    ...[1, 4, 10, 30].map((v) => ({
+    ...SPEEDS.map((v) => ({
       id: `sim-speed-${v}`,
       label: `Zeitraffer ${v}×`,
       group: 'Simulation',

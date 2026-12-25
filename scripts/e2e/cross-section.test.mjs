@@ -385,9 +385,15 @@ test('Vorlage anwenden: alle 25 Vorlagen exakt, nur der gewählte Abschnitt, Ver
     expect(new Set(p.map((s) => s.id)).size, `eigene IDs (${i})`).toBe(p.length);
     expect(await prof(app, cid, 0), `Abschnitt 1 unverändert (${i})`).toEqual(first);
     const t = await transition(app, cid);
-    expect(t && { A: t.A, B: t.B }, `Verziehung an der Grenze (${i})`).toEqual({ A: first.map((s) => s.id), B: p.map((s) => s.id) });
-    expect(t.surfaces, `Verziehung in der Karte (${i})`).toBeGreaterThan(0);
-    app.record(`Verziehung ${i}`, +t.length.toFixed(2));
+    // gleicher Querschnitt (nur neue IDs): keine Verziehung
+    const noId = (q) => JSON.stringify(q.map(({ id, ...s }) => s));
+    if (noId(p) === noId(first)) {
+      expect(t, `gleicher Querschnitt: keine Verziehung (${i})`).toBe(null);
+    } else {
+      expect(t && { A: t.A, B: t.B }, `Verziehung an der Grenze (${i})`).toEqual({ A: first.map((s) => s.id), B: p.map((s) => s.id) });
+      expect(t.surfaces, `Verziehung in der Karte (${i})`).toBeGreaterThan(0);
+      app.record(`Verziehung ${i}`, +t.length.toFixed(2));
+    }
     // Inspektor zeigt den neuen Querschnitt
     expect(await page.locator(`${P} .xs-hit .cell`).count(), `Zellen (${i})`).toBe(p.length);
     if (i % 6 === 5) await healthy(app, `Vorlage ${i}`);

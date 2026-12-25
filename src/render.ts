@@ -18,7 +18,7 @@ import {
 import { stripColor, stripDecor } from './decor';
 import { speedSign } from './glyphs';
 import { capFeatures, capLength, capPlan, type CapPlan } from './endcap';
-import { buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
+import { armKey, buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import { clusterLead, clusterSettings } from './core/cluster';
 import {
   STRIP_TYPES,
@@ -324,11 +324,46 @@ function morphFeatures(
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return leftNormal([(b[0] - a[0]) / l, (b[1] - a[1]) / l]);
   });
-  const widths = tRaw.map((t) => morph.map((m) => m.wA + (m.wB - m.wA) * ease(m, t)));
+  // Außenkanten laufen glatt; Sprünge der Bord-Elemente nehmen die Fahrstreifen auf
+  const edge = (pick: (m: MorphStrip) => number) => {
+    const ws = morph.map(pick);
+    // Streifen ohne Breite zählen nicht (sonst verrutscht die Fahrbahnmitte)
+    const left = leftEdge(morph.map((m, k) => ({ type: m.type, width: ws[k] })).filter((x) => x.width > 1e-6));
+    return [left, left - ws.reduce((s, w) => s + w, 0)];
+  };
+  const [L0, R0] = edge((m) => m.wA), [L1, R1] = edge((m) => m.wB);
+  const tiers = [morph.map((m) => flowing(m.type) && Math.min(m.wA, m.wB) < 0.05), morph.map((m) => flowing(m.type))];
+  const lefts: number[] = [];
+  const widths = tRaw.map((t) => {
+    const w = morph.map((m) => m.wA + (m.wB - m.wA) * ease(m, t));
+    const k = smoothstep(t);
+    const L = L0 + (L1 - L0) * k, T = L - (R0 + (R1 - R0) * k);
+    let d = T - w.reduce((s, x) => s + x, 0);
+    for (const tier of tiers) {
+      if (Math.abs(d) < 1e-6) break;
+      const idx = morph.map((_, j) => j).filter((j) => tier[j]);
+      if (d > 0) {
+        // mehr Platz: an auslaufende bzw. beginnende Fahrstreifen
+        const wt = idx.map((j) => Math.max(morph[j].wA, morph[j].wB));
+        const sum = wt.reduce((s, x) => s + x, 0);
+        if (sum > 0) idx.forEach((j, n) => (w[j] += (d * wt[n]) / sum));
+        if (sum > 0) d = 0;
+      } else {
+        const sum = idx.reduce((s, j) => s + w[j], 0);
+        if (sum <= 0) continue;
+        const f = Math.min(1, -d / sum);
+        for (const j of idx) w[j] -= w[j] * f;
+        d += sum * f;
+      }
+    }
+    // Rest (keine Fahrstreifen): zu gleichen Teilen nach außen
+    lefts.push(L - d / 2);
+    return w;
+  });
   /** Versatz der linken Kante von Streifen j an Punkt i */
   const leftOf = (i: number, j: number) => {
     const w = widths[i];
-    let left = leftEdge(morph.map((m, k) => ({ type: m.type, width: w[k] })));
+    let left = lefts[i];
     for (let k = 0; k < j; k++) left -= w[k];
     return left;
   };
@@ -599,16 +634,22 @@ function chainGeometry(parts: Part[], start: string | undefined, end: string | u
 }
 
 /** Strecke ab dem Knoten, auf der der Querschnitt gleich bleibt (vor der ersten Verziehung) */
-function uniformLength(c: Chain, atStart: boolean) {
+function uniformLength(c: Chain, atStart: boolean, share = Infinity) {
   const keys = c.profiles.map((p) => p.map((x) => `${x.type}${x.width}${x.dir}`).join('|'));
+  let d: number;
   if (atStart) {
     const k = keys.findIndex((x) => x !== keys[0]);
-    return k < 0 ? Infinity : c.bounds[k] - TRANSITION / 2 - 2;
+    if (k < 0) return Infinity;
+    d = c.bounds[k];
+  } else {
+    const last = keys.length - 1;
+    let k = last;
+    while (k > 0 && keys[k - 1] === keys[last]) k--;
+    if (k === 0) return Infinity;
+    d = c.length - c.bounds[k];
   }
-  const last = keys.length - 1;
-  let k = last;
-  while (k > 0 && keys[k - 1] === keys[last]) k--;
-  return k === 0 ? Infinity : c.length - c.bounds[k] - TRANSITION / 2 - 2;
+  // der andere Knoten schiebt die Verziehung höchstens bis an unseren Anteil
+  return Math.min(d, share - TRANSITION / 2 - 2) - TRANSITION / 2 - 2;
 }
 
 /** Arm eines Zugs an seinem Anfang bzw. Ende; share = Länge, die dem Knoten dort zusteht */
@@ -629,7 +670,7 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     both: !!(c.start && c.end),
     length: c.length,
     // Abbiegepfeile nicht bis in den Bogen
-    uniform: Math.min(uniformLength(c, atStart), c.length - (capAt(c, !atStart)?.len ?? -Infinity) - 3),
+    uniform: Math.min(uniformLength(c, atStart, share), c.length - (capAt(c, !atStart)?.len ?? -Infinity) - 3),
     change: uniformLength(c, atStart) + TRANSITION / 2 + 2,
     sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
     ...(node ? { node } : {}),
@@ -642,6 +683,8 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
 const CLUSTER_MAX = 40;
 /** größter Abstand zweier Knoten eines Bereichs (m) */
 const CLUSTER_SPAN = 50;
+/** Verbindungsstücke liegen um so viel tiefer */
+const INNER_RANK = 10;
 /** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */
 const SHARE_RANGE = 70;
 
@@ -696,7 +739,8 @@ function chainFeatures(
   const caps = endCaps(c, trims);
   if (caps[0]) [t0, k0, m0] = [caps[0].len, 1, 2];
   if (caps[1]) [t1, k1, m1] = [caps[1].len, 1, 2];
-  const pks = c.profiles.map((p) => JSON.stringify(p));
+  // Querschnitt ohne Streifen-IDs vergleichen
+  const pks = c.profiles.map((p) => JSON.stringify(p.map(({ id: _id, ...s }) => s)));
   /** Grenze zwischen Teil k und k+1: Abschnittsgrenze (ev:…) oder Durchgangsknoten */
   const boundary = (k: number) => {
     const p = c.parts[k];
@@ -1299,6 +1343,15 @@ export class RoadRenderer {
   /** Verbindungsstück innerhalb eines Bereichs */
   private isInner(c: Chain, inside: Set<string>) {
     return !!c.start && !!c.end && c.start !== c.end && inside.has(c.start) && inside.has(c.end) && shorter(c, CLUSTER_MAX);
+  }
+
+  /** Paket des Bereichs, falls c darin Verbindungsstück ist */
+  private innerArea(c: Chain): number | undefined {
+    const key = c.start && this.clusterOf.get(c.start);
+    if (!key || !c.end || this.clusterOf.get(c.end) !== key) return undefined;
+    const members = this.members.get(key) ?? [];
+    if (members.length < 2 || !this.isInner(c, new Set(members))) return undefined;
+    return chunkAt(this.centerOf(members));
   }
 
   /** Platzbedarf eines Knotens entlang des Zugs c (m): halbe Fahrbahn der Querstraßen plus Eckradius */
@@ -2020,9 +2073,16 @@ export class RoadRenderer {
     } else {
       res = buildJunction(key, center, inputs, st, opts.style);
       // Kreuzung auf einer Brücke bzw. im Tunnel: alle Arme auf derselben Ebene
-      const lvs = new Set(armsOf.map(({ c, atStart }) => (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level));
+      const armLv = new Map(armsOf.map(({ c, atStart }) => [armKey({ segId: c.id, atStart }), (atStart ? c.parts[0] : c.parts[c.parts.length - 1]).seg.level]));
+      const lvs = new Set(armLv.values());
       const lv = lvs.size === 1 ? [...lvs][0] : 0;
-      if (lv) for (const list of [res.surfaces, res.markings, res.decor]) for (const f of list) f.properties!.lv = lv;
+      // gemischte Ebenen: Elemente einer Zufahrt auf deren Ebene
+      for (const list of [res.surfaces, res.markings, res.decor])
+        for (const f of list) {
+          const own = lv || (armLv.get(f.properties!.arm) ?? 0);
+          delete f.properties!.arm;
+          if (own) f.properties!.lv = own;
+        }
       // Haltlinien und Pfeile: Ebene ihres Arms an ihrer Stelle (z. B. Brücke kurz vor dem Knoten)
       if (armsOf.some(({ c }) => c.parts.some((x) => x.seg.level))) {
         for (const f of res.markings) {
@@ -2097,15 +2157,21 @@ export class RoadRenderer {
     const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
     const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
     const endLevels: [number | undefined, number | undefined] = [this.nodeLevel(c.start), this.nodeLevel(c.end)];
-    const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}`;
+    // Verbindungsstück: im Paket des Bereichs, unter dessen Fläche
+    const area = this.innerArea(c);
+    const key = `${c.geomKey}|${trims.join(',')}|${linkSig}|${overrides}|${endLevels.join(',')}|${area ?? ''}`;
     const old = this.chainFeat.get(c.id);
     if (old && old.key === key && this.items.has(`c:${c.id}`)) return 0;
     const { feats, transitions } = chainFeatures(c, trims, junctions, opts, endLevels);
+    if (area !== undefined) {
+      feats.markings = [];
+      for (const f of feats.surfaces) f.properties!.rank = (f.properties!.rank ?? 0) - INNER_RANK;
+    }
     for (const t of old?.transitions ?? []) if (this.transitionInfo.get(t.key) === t) this.transitionInfo.delete(t.key);
     for (const t of transitions) this.transitionInfo.set(t.key, t);
     this.chainFeat.set(c.id, { key, transitions });
     const roadsOf = [...new Set(c.parts.map((p) => p.seg.road.id))];
-    this.setItem(`c:${c.id}`, { feats, chunk: chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)), box: c.box });
+    this.setItem(`c:${c.id}`, { feats, chunk: area ?? chunkAt(c.parts[0].seg.raw[0]), roads: roadsOf, nodes: [c.start, c.end].filter((k): k is string => !!k && !isBoundary(k)), box: c.box });
     this.markSigns(c.parts[0].seg.road.id);
     this.markSigns(c.parts[c.parts.length - 1].seg.road.id);
     return 1;

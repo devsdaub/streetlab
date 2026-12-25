@@ -104,6 +104,8 @@ export interface Vehicle {
   stopped: boolean;
   /** wartet seit (s) an der Haltelinie */
   waitFrom: number | null;
+  /** wartet seit (s) auf Platz hinter dem Knoten */
+  roomFrom: number | null;
   /** zurückgelegter Weg der Front (älteste zuerst) — das Heck folgt genau dieser Spur */
   trail: Vec[];
   /** Ausfahrt, für die die Haltlinie mit Freigabe überfahren wurde */
@@ -270,6 +272,10 @@ export interface EntryInfo {
 
 const B = 2.5;
 const LOOK = 80;
+/** nach so langem Warten (s) ohne Platz hinter dem Knoten: freie andere Ausfahrt */
+const GIVE_UP = 15;
+/** so lange (s) ohne Platz: auch eine Ausfahrt, von der das Ziel nicht erreichbar ist */
+const GIVE_UP_DEST = 20;
 
 function track(id: string, pts: Vec[]): Track {
   const cum = [0];
@@ -341,6 +347,9 @@ const PARAMS: Record<VehicleKind, { len: number; a: number; T: number; s0: numbe
   tram: { len: 30, a: 1.0, T: 2.0, s0: 3, vmax: 14 },
 };
 
+/** freier Platz am Spuranfang, damit ein Fahrzeug einfahren kann */
+const entryNeed = (k: VehicleKind) => Math.max(10, PARAMS[k].len + 5.5);
+
 /** IDM-Beschleunigung für Lücke und Geschwindigkeitsdifferenz */
 function idm(v: Vehicle, gap: number, dv: number): number {
   const sStar = v.s0 + Math.max(0, v.v * v.T + (v.v * dv) / (2 * Math.sqrt(v.a * B)));
@@ -357,6 +366,8 @@ const MARGIN_SIGNAL_LEFT = 0;
 const MARGIN_PRIORITY = [0, 1, 1.5, 2];
 /** Kreisverkehr: Sicherheitszeit vor dem nächsten Fahrzeug auf dem Ring (s) */
 const RING_MARGIN = 0.5;
+/** Kreisverkehr: höchstens so viel Ring belegt (Anteil) */
+const RING_FULL = 0.6;
 /** Querbeschleunigung beim Abbiegen (m/s²) */
 const LAT_ACC = 4;
 /** Bevorrechtigte so nah am Konfliktpunkt (m): nicht davor einfahren */
@@ -421,7 +432,7 @@ export class Simulation {
   private onRing = new Map<string, { v: Vehicle; a: number; len: number }[]>();
   private ringNodes: Map<string, NodeDef> | null = null;
   private connsByNode = new Map<string, Track[]>();
-  /** Vorrang nach langer Wartezeit: Einfädelpunkt (m:Spur) bzw. Knoten (n:Knoten) */
+  /** Vorrang nach langer Wartezeit: Einfädeln (m:), Knoten (n:), Ampel-Fahrweg (g:), Platz (r:) */
   private holds = new Map<string, { by: string; until: number; since: number; rank: number }>();
   private programs = new Map<string, Program>();
   /** automatische Signalpläne: seit at bediente Fahrzeuge und Rückstau je Zufahrt */
@@ -925,7 +936,7 @@ export class Simulation {
       if (v.v < 0.3) v.stopped = true;
       if (v.lat) v.lat = Math.sign(v.lat) * Math.max(0, Math.abs(v.lat) - dt * Math.max(0.9, v.v * 0.25));
       // alte Spur frei, wenn Heck drüben
-      if (v.lcFrom && Math.abs(v.lat) < 0.4 && v.s - v.lcS >= v.len && this.rearLeft(v, v.lcFrom)) this.dropGhost(v);
+      if (v.lcFrom && Math.abs(v.lat) < 0.4 && (v.track.lane?.edge !== v.lcFrom.lane!.edge || v.s - v.lcS >= v.len) && this.rearLeft(v, v.lcFrom)) this.dropGhost(v);
     }
     if (this.cfg.laneChange) for (let i = 0; i < n; i++) {
       const v = this.vehicles[i];
@@ -1051,7 +1062,7 @@ export class Simulation {
     const v0 = Math.min(p.vmax, lane.lane!.edge.speed) * vf;
     return {
       id: this.nextId++, kind, len: p.len, track: lane, s, v: v0 * vFrac, exit: null, v0, a: p.a, T: p.T, s0: p.s0, born: this.time,
-      stopped: false, waitFrom: null, why: null, trail: [], cleared: null, look: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
+      stopped: false, waitFrom: null, roomFrom: null, why: null, trail: [], cleared: null, look: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
       lcAt: this.time + 2 + this.rnd() * 2, replanAt: this.time + 30, vf, edgeT: this.time, free: 0, acc: 0, color: Math.floor(this.rnd() * 9),
       tl: 0, rt: null, rs: 0, pt: null, ps: 0, cx: 0, cy: 0, hx: 1, hy: 0, lcFrom: null, lcS: 0, prev: null,
     };
@@ -1156,12 +1167,13 @@ export class Simulation {
         x.acc -= x.need;
         x.need = this.expo();
         const room = this.entryRoom(x.lane);
-        if (room < 10) continue; // Einfahrt belegt
         const kind: VehicleKind = x.cls === 'bike' ? 'bike' : x.cls === 'tram' ? 'tram' : 'bus';
+        if (room < entryNeed(kind)) continue; // Einfahrt belegt
         const v = this.newVehicle(kind, x.lane, 0, 0.7);
-        v.v = this.entrySpeed(v, room);
         this.assign(v, x.cls, x.lane.lane!.ei, src.id);
         v.exit = this.pickExit(x.lane, v, 0);
+        this.seat(v, x.lane);
+        v.v = this.entrySpeed(v, room - v.s);
         this.insert(v, x.lane);
       }
     }
@@ -1182,6 +1194,7 @@ export class Simulation {
       this.assign(v, 'car', ei, null);
       v.exit = this.pickExit(lane, v, 0);
       if (v.exit && v.exit.stop - s < 15) continue;
+      this.seat(v, lane);
       this.insert(v, lane);
     }
   }
@@ -1203,6 +1216,19 @@ export class Simulation {
     return room;
   }
 
+  /** Heck auf die Spur setzen, Weg vorbelegen */
+  private seat(v: Vehicle, lane: Track) {
+    v.s = Math.max(v.s, Math.min(v.len, (v.exit ? v.exit.stop : lane.length) - 1));
+    v.trail.length = 0;
+    // vor dem Spuranfang: in dessen Verlängerung
+    const h = pose(lane, 0).h, p0 = lane.pts[0];
+    for (let d = v.len + 1; d >= 0; d -= 0.5) {
+      const s = v.s - d;
+      v.trail.push(s >= 0 ? pose(lane, s).p : [p0[0] + h[0] * s, p0[1] + h[1] * s]);
+    }
+    v.tl = v.len + 1;
+  }
+
   /** Startgeschwindigkeit, mit der vor dem Hindernis noch gebremst werden kann */
   private entrySpeed(v: Vehicle, room: number): number {
     return Math.min(v.v0 * 0.7, Math.sqrt(2 * B * Math.max(0, room - v.s0 - 3)));
@@ -1219,7 +1245,7 @@ export class Simulation {
     let best: Track | null = null, bs = -Infinity, bestRoom = 0;
     for (const t of src.lanes) {
       const room = this.entryRoom(t);
-      if (room < 10) continue;
+      if (room < entryNeed(kind)) continue;
       const score = Math.min(room, 200) + (v.route && v.route.length > 1 && t.lane!.byNext.has(v.route[1]) ? 1000 : 0);
       if (score > bs) [best, bs, bestRoom] = [t, score, room];
     }
@@ -1228,8 +1254,9 @@ export class Simulation {
       return false;
     }
     v.v0 = Math.min(PARAMS[kind].vmax, best.lane!.edge.speed) * v.vf;
-    v.v = this.entrySpeed(v, bestRoom);
     v.exit = this.pickExit(best, v, 0);
+    this.seat(v, best);
+    v.v = this.entrySpeed(v, bestRoom - v.s);
     this.insert(v, best);
     src.backlog--;
     src.entered++;
@@ -1272,9 +1299,7 @@ export class Simulation {
       if (k === route.length - 1 && v.destS >= 0 && v.s > v.destS - 5) continue;
       if (!this.roomAt(lane, v.s, len + 6)) continue;
       v.exit = ex;
-      // Weg der Front nach hinten, damit das Heck auf der Spur liegt
-      for (let d = len + 1; d >= 0; d -= 0.5) v.trail.push(pose(lane, v.s - d).p);
-      v.tl = len + 1;
+      this.seat(v, lane);
       this.insert(v, lane);
       placed++;
     }
@@ -1320,9 +1345,8 @@ export class Simulation {
     // Fahrzeug, das gerade von meiner Spur weggewechselt ist, ragt noch herein
     if (t.ghosts?.length)
       for (const g of t.ghosts) {
-        if (g.track.lane?.edge !== t.lane?.edge) continue;
-        const gs = mapS(g.track, t, g.s);
-        const d = gs - g.len - v.s;
+        const gs = g.track.lane?.edge === t.lane?.edge ? mapS(g.track, t, g.s) : project(t, this.front(g).p);
+        const d = project(t, this.pointBehind(g, g.len)) - v.s;
         if (gs > v.s && d < gap) [gap, dv] = [d, v.v - g.v];
       }
     // im Knoten: Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert
@@ -1342,14 +1366,17 @@ export class Simulation {
     }
     // Haltlinie: gilt auch, wenn das Vorderfahrzeug schon darüber ist
     let blocked = false;
-    const ex = t.lane ? v.exit : null;
+    let ex = t.lane ? v.exit : null;
     if (ex && v.cleared !== ex && (!ahead || ahead.s - ahead.len > ex.stop)) {
       const restStop = ex.stop - v.s;
       // schon über der Linie (ein Schritt ist bei Tempo länger als die Freigabezone): entschieden
       if (restStop < 0) v.cleared = ex;
       else if (restStop < LOOK) {
         this.noteLook(v, ex.conn, restStop);
-        const why = this.blockedBy(v, ex.conn, restStop);
+        let why = this.blockedBy(v, ex.conn, restStop);
+        const full = (why === 'room' || why === 'merge') && restStop < 5;
+        v.roomFrom = full ? (v.roomFrom ?? this.time) : null;
+        if (full && this.detour(v, ex, restStop)) (why = null), (ex = v.exit!);
         if (why) {
           this.noteWait(v, ex.conn, why);
           blocked = true;
@@ -1516,7 +1543,8 @@ export class Simulation {
       const s2 = mapS(cur, T, v.s);
       if (s2 < v.len || s2 > T.length - 5) continue;
       const tEx = this.pickExitPeek(T, v);
-      if (tEx && tEx.stop - s2 < 6) continue;
+      // freiwillig nicht kurz vor der Kreuzung
+      if (tEx && tEx.stop - s2 < (want ? 6 : 20 + v.len)) continue;
       // Nachbarn auf der Zielspur
       const a = T.vehicles;
       let j = 0;
@@ -1531,6 +1559,8 @@ export class Simulation {
       if (gapF < minGap || gapB < minGap) continue;
       const aFoll = foll ? idm(foll, gapB, foll.v - v.v) : 0;
       if (aFoll < -(urgent ? 5 : want ? 3.5 : 2)) continue;
+      // selbst nicht scharf bremsen müssen
+      if (lead && idm(v, gapF, v.v - lead.v) < -(urgent ? 4 : 3)) continue;
       if (!want) {
         // Anreiz: eigener Vorteil plus Rücksicht auf die Folgefahrzeuge, Rechtsfahrgebot
         const myLead = cur.vehicles[v.i + 1];
@@ -1563,7 +1593,7 @@ export class Simulation {
   private ghostTail(t: Track): { pos: number; v: Vehicle } | null {
     let best: { pos: number; v: Vehicle } | null = null;
     for (const g of t.ghosts ?? []) {
-      const pos = mapS(g.track, t, g.s) - g.len;
+      const pos = project(t, this.pointBehind(g, g.len));
       if (!best || pos < best.pos) best = { pos, v: g };
     }
     return best;
@@ -1572,7 +1602,9 @@ export class Simulation {
   /** Heck weit genug von alter Spur */
   private rearLeft(v: Vehicle, old: Track): boolean {
     const r = this.pointBehind(v, v.len - 0.3);
-    const p = pose(old, project(old, r)).p;
+    const s = project(old, r);
+    if (s >= old.length - 0.05 && v.track !== old) return true;
+    const p = pose(old, s).p;
     return Math.hypot(r[0] - p[0], r[1] - p[1]) >= 2;
   }
 
@@ -1604,6 +1636,7 @@ export class Simulation {
     v.cleared = null;
     v.nextExit = null;
     v.waitFrom = null;
+    v.roomFrom = null;
     v.lcAt = this.time + 4;
     this.counters.laneChanges++;
   }
@@ -1635,18 +1668,58 @@ export class Simulation {
     return true;
   }
 
+  /**
+   * Hinter dem Knoten seit langem kein Platz (Stau im Kreis um einen Block): andere Ausfahrt
+   * derselben Spur nehmen, wenn dort frei ist, und ab dort neu planen
+   */
+  private detour(v: Vehicle, ex: Exit, rest: number): boolean {
+    if (v.waitFrom === null || this.time - v.waitFrom < GIVE_UP || v.kind === 'tram') return false;
+    const L = v.track.lane;
+    if (!L) return false;
+    // erst Ausfahrten, von denen das Ziel erreichbar bleibt; nach langem Warten auf Platz jede freie
+    const giveUp = v.roomFrom !== null && this.time - v.roomFrom >= GIVE_UP_DEST;
+    for (const pass of giveUp ? [0, 1] : [0])
+      for (const o of L.outs) {
+        if (o === ex || Math.abs(o.stop - ex.stop) > 1 || (v.kind !== 'bus' && o.conn.conn!.to.lane!.bus)) continue;
+        let route: Int32Array | null = null;
+        if (v.route && v.dest >= 0) {
+          const tr = this.tree(L.lane.cls, o.to);
+          const tail = tr && Number.isFinite(tr.dist[v.dest]) ? pathTo(tr.prev, o.to, v.dest) : null;
+          if (tail) {
+            route = new Int32Array(tail.length + 1);
+            route[0] = L.ei;
+            route.set(tail, 1);
+          } else if (!pass) continue;
+        }
+        // an der Linie schon geschaut: gilt für die ganze Zufahrt
+        const look = v.look;
+        if (look === ex.conn) v.look = o.conn;
+        if (this.blockedBy(v, o.conn, rest) !== null) {
+          v.look = look;
+          continue;
+        }
+        v.exit = o;
+        v.nextExit = null;
+        if (route) (v.route = route), (v.ri = 0);
+        return true;
+      }
+    return false;
+  }
+
   /** An der Haltelinie wartend: nach längerer Wartezeit Vorrang reservieren (gegen Verhungern) */
   private noteWait(v: Vehicle, conn: Track, why: string) {
     v.waitFrom ??= this.time;
     v.why = why;
     if (this.time - v.waitFrom < 8) return;
     const c = conn.conn!;
-    const key = why === 'merge' ? 'm:' + c.to.id : why === 'busy' ? 'n:' + c.node.id : why === 'room' ? 'r:' + c.to.id : null;
+    // an Ampeln je Fahrweg, sonst je Knoten
+    const key = why === 'merge' ? 'm:' + c.to.id : why === 'busy' ? (c.prog ? 'g:' + conn.id : 'n:' + c.node.id) : why === 'room' ? 'r:' + c.to.id : null;
     if (!key) return;
+    const by = why === 'merge' ? conn.id : this.laneOf(conn);
     const h = this.holds.get(key);
     // wer deutlich länger wartet, übernimmt den Vorrang
     if (h && this.time < h.until && !(v.waitFrom < h.since - 5)) return;
-    this.holds.set(key, { by: why === 'merge' ? conn.id : c.from.id, until: this.time + 6, since: v.waitFrom, rank: c.rank });
+    this.holds.set(key, { by, until: this.time + 6, since: v.waitFrom, rank: c.rank });
   }
 
   /** Stopp: an der Linie stehen geblieben; Vorfahrt achten: langsam an der Linie */
@@ -1691,14 +1764,14 @@ export class Simulation {
     return best;
   }
 
-  /** Platz auf der Zielspur hinter dem Knoten (inkl. Fahrzeugen, die schon dorthin unterwegs sind) */
+  /** Platz hinter dem Knoten bis zur nächsten Haltlinie */
   private roomAfter(v: Vehicle, conn: Track): boolean {
     const target = conn.conn!.to;
     const entry = conn.conn!.entryS;
     const need = v.len + 2.5;
     // schon im Knoten dorthin unterwegs
     let used = 0;
-    for (const f of target.feeders ?? []) for (const x of f.vehicles) used += x.len + 2.5;
+    for (const f of target.feeders ?? []) for (const x of f.vehicles) if (x !== v) used += x.len + 2.5;
     const ghost = this.ghostTail(target);
     if (ghost && ghost.pos >= entry - 1 && ghost.pos - entry < Math.min(need, target.length - entry - 1)) return false;
     // langsames Fahrzeug direkt hinter dem Knoten: kein Platz
@@ -1706,26 +1779,56 @@ export class Simulation {
     const tail = last ? null : this.tailBack(target);
     const near = last ? { pos: last.s - last.len, v: last.v } : tail ? { pos: tail.pos, v: tail.v.v } : null;
     if (near && near.v < 3 && near.pos - entry < Math.min(need, Math.max(1, target.length - entry - 1))) return false;
-    // freie Länge hinter dem Knoten (auch über Übergänge): Länge minus belegter Platz
-    let free = 0, cur: Track = target, from = entry, empty = !used;
-    for (let hop = 0; hop < 4; hop++) {
+    // freie Länge bis zur nächsten Haltlinie (auch über Übergänge): Länge minus belegter Platz
+    let free = 0, cur: Track = target, from = entry, empty = !used, k = this.routeIndex(v, target);
+    for (let hop = 0; ; hop++) {
+      const outs = cur.lane?.outs ?? [];
+      const o = outs[0];
+      const pass = !!o && o.conn.conn!.node.kind === 'pass' && hop < 3;
+      let end = cur.length;
+      if (!pass) for (const x of outs) end = Math.min(end, x.stop);
       let occ = 0;
       for (const x of cur.vehicles) if (x.s > from) occ += Math.min(x.len, x.s - from) + 2.5;
       const t = this.tailBack(cur);
       if (t) occ += cur.length - t.pos;
       if (occ) empty = false;
-      free += cur.length - from - occ;
+      free += Math.max(0, end - from) - occ;
       if (free >= used + need) return true;
       // Spur ohne Weiterfahrt: Fahrzeuge verlassen das Netz
-      if (cur.lane && !cur.lane.outs.length) return true;
-      const o = cur.lane?.outs[0];
-      if (!o || o.conn.conn!.node.kind !== 'pass' || o.conn.vehicles.length) break;
-      free += o.conn.length;
+      if (cur.lane && !outs.length) return true;
+      if (!pass || o.conn.vehicles.length) break;
+      free += cur.length - end + o.conn.length;
       from = o.conn.conn!.entryS;
       cur = o.conn.conn!.to;
+      if (k >= 0) k = v.route![k + 1] === cur.lane!.ei ? k + 1 : -1;
     }
-    // kurze leere Spur zwischen zwei Knoten
-    return empty && free > Math.min(need, 8);
+    if (!empty) return false;
+    if (free >= v.len + 1) return true;
+    // zu kurz zum Warten: Folgeknoten nicht gesperrt
+    if (this.roomDepth) return true;
+    const nx = this.exitPeek(cur, v, k);
+    if (!nx) return true;
+    this.roomDepth++;
+    const why = this.blockedBy(v, nx.conn, conn.length + free);
+    this.roomDepth--;
+    return why !== 'red' && why !== 'ring' && why !== 'room';
+  }
+
+  private roomDepth = 0;
+
+  /** Lage der Spur t in der Route ab der aktuellen Kante, -1 = nicht darauf */
+  private routeIndex(v: Vehicle, t: Track): number {
+    if (!v.route || !t.lane) return -1;
+    const ei = t.lane.ei;
+    for (let k = Math.max(0, v.ri); k < v.route.length && k <= v.ri + 2; k++) if (v.route[k] === ei) return k;
+    return -1;
+  }
+
+  /** Ausfahrt der Spur passend zur Route, ohne Zufall */
+  private exitPeek(t: Track, v: Vehicle, k: number): Exit | null {
+    const outs = t.lane?.outs ?? [];
+    const cands = v.route && k >= 0 && k + 1 < v.route.length ? (t.lane!.byNext.get(v.route[k + 1]) ?? outs) : outs;
+    return cands.find((x) => v.kind === 'bus' || !x.conn.conn!.to.lane!.bus) ?? cands[0] ?? null;
   }
 
   /** Fahrzeuge auf der Kreisfahrbahn mit ihrem Winkel erfassen */
@@ -1746,7 +1849,11 @@ export class Simulation {
       const p = pose(t, v.s).p;
       let a: number, len: number;
       if (t.conn && on(p)) (a = Math.atan2(p[1] - n.pos[1], p[0] - n.pos[0])), (len = v.len);
-      else {
+      else if (t.conn && t.conn.ringIn !== undefined && v.s < ringStub(t) + 0.5) {
+        // Einfahrender: schon an der Einfahrt sichtbar
+        a = t.conn.ringIn;
+        len = 0.5;
+      } else {
         const r = this.pointBehind(v, v.len - 0.3);
         if (!on(r)) continue;
         // Front draußen: nur Heck zählt
@@ -1765,10 +1872,13 @@ export class Simulation {
     const R = c.node.ring!;
     if (c.ringIn === undefined) return true;
     // Zeit, bis ich auf dem Ring bin
-    const stub = conn.pts.length > 1 ? Math.hypot(conn.pts[1][0] - conn.pts[0][0], conn.pts[1][1] - conn.pts[0][1]) : 0;
-    const tIn = travelTime(v.v, v.a, ringSpeed(R), Math.max(0, rest) + stub);
+    const tIn = travelTime(v.v, v.a, ringSpeed(R), Math.max(0, rest) + ringStub(conn));
     // nach langer Wartezeit genügt eine kürzere Lücke (ungeduldige Fahrer)
     const margin = v.waitFrom !== null && this.time - v.waitFrom > 30 ? RING_MARGIN / 2 : RING_MARGIN;
+    // Ring fast voll: nicht einfahren (sonst Stillstand im Kreis)
+    let occ = v.len + 2;
+    for (const o of this.onRing.get(c.node.id) ?? []) if (o.len > 0.5) occ += o.len + 2;
+    if (occ > RING_FULL * 2 * Math.PI * R) return false;
     // Fahrzeuge anderer Zufahrten, die gerade einfahren, aber noch nicht auf dem Ring sind
     // (nur Zufahrten kurz vor meiner, deren Fahrzeuge gleich vor mir auf dem Ring sind)
     for (const t of this.nodeConns(c.node.id)) {
@@ -1807,7 +1917,10 @@ export class Simulation {
     const c = conn.conn!;
     const node = c.node;
     // Kreisverkehr: nur einfahren, wenn hinter der Ausfahrt Platz ist (sonst staut der Ring)
-    if (node.ring && node.kind === 'junction') return !spaceOnly && !this.roomAfter(v, conn) ? 'room' : this.ringFree(v, conn, rest) ? null : 'ring';
+    if (node.ring && node.kind === 'junction') {
+      if (!spaceOnly && (this.roomHeld(conn) || !this.roomAfter(v, conn))) return 'room';
+      return this.ringFree(v, conn, rest) ? null : 'ring';
+    }
     // Rot zuerst, sonst blockiert Vorrang andere
     if (!spaceOnly && node.kind === 'junction' && this.signalOf(conn)?.state === 'red') return 'red';
     if (!this.mergeFree(v, conn, rest)) return 'merge';
@@ -1815,10 +1928,13 @@ export class Simulation {
     if (node.kind === 'junction' && !this.roomAfter(v, conn)) return 'room';
     if (node.kind !== 'junction') return null;
     // hinter der Haltlinie zählen nur noch Platz und kreuzender Verkehr (Ampel und Vorfahrt sind geklärt)
-    if (spaceOnly) return this.conflictBusy(conn, v, rest) ? 'busy' : null;
+    if (spaceOnly) {
+      if (this.conflictBusy(conn, v, rest)) return 'busy';
+      // Nachzügler bei Rot lassen kreuzende Fahrwege mit Grün zuerst
+      return this.signalOf(conn)?.state === 'red' && this.greenAgainst(conn) ? 'busy' : null;
+    }
     // Platz hinter dem Knoten bekommt zuerst, wer schon lange darauf wartet (Reißverschluss)
-    const hr = this.holds.get('r:' + c.to.id);
-    if (hr && hr.by !== c.from.id && this.time < hr.until) return 'room';
+    if (this.roomHeld(conn)) return 'room';
     const sig = this.signalOf(conn);
     if (sig) {
       const signal = sig.state;
@@ -1829,6 +1945,8 @@ export class Simulation {
       if (signal === 'amber' && rest > (v.v * v.v) / (2 * B) + 1) return 'amber';
       // Linksabbieger lassen den Gegenverkehr durch (im Knoten und gleich ankommend) — außer geschützt
       if (c.prio && !sig.prot && this.mustYield(v, conn, rest)) return 'oncoming';
+      if (c.turn === 'left' && !sig.prot && this.oncomingWaiting(conn)) return 'oncoming';
+      if (this.heldAgainst(conn)) return 'busy';
       return this.conflictBusy(conn, v, rest) ? 'busy' : null;
     }
     // Stopp: an der Linie anhalten; Vorfahrt achten: langsam heranfahren
@@ -1837,7 +1955,7 @@ export class Simulation {
     if (c.prio && this.mustYield(v, conn, rest)) return 'yield';
     // sonst: einfahren, wenn kein Fahrzeug auf einem kreuzenden Weg den Konfliktpunkt noch vor sich hat
     const hold = this.holds.get('n:' + node.id);
-    if (hold && hold.by !== c.from.id && this.time < hold.until && c.rank >= hold.rank) return 'busy';
+    if (hold && hold.by !== this.laneOf(conn) && this.time < hold.until && c.rank >= hold.rank) return 'busy';
     return this.conflictBusy(conn, v, rest) ? 'busy' : null;
   }
 
@@ -1919,7 +2037,7 @@ export class Simulation {
           if (X.conn!.to === Y.conn!.to) continue;
           const sx = samples.get(X)!, sy = samples.get(Y)!;
           // gleiche Startspur: erst dort, wo sich die Wege wieder treffen (nach dem Auseinanderlaufen)
-          const sameStart = Math.hypot(sx[0].p[0] - sy[0].p[0], sx[0].p[1] - sy[0].p[1]) < 0.5;
+          const sameStart = this.laneOfConn.get(X)?.[0] === this.laneOfConn.get(Y)?.[0] && Math.hypot(sx[0].p[0] - sy[0].p[0], sx[0].p[1] - sy[0].p[1]) < 0.5;
           let hit: [number, number] | null = null, apart = !sameStart;
           if (sameStart) {
             // gemeinsamer Anfang: bis dorthin, wo die Wege auseinander sind
@@ -1971,6 +2089,11 @@ export class Simulation {
       if (
         this.anyOnConn(cf.other, (u, s) => {
           if (s - u.len >= cf.theirs + 1) return false;
+          // noch weit weg, vorher geräumt: stört nicht
+          if (me) {
+            const far = cf.theirs - 2.5 - s;
+            if (far > 0 && travelTime(u.v, u.a, u.v0, far) > travelTime(me.v, me.a, Math.min(vmax, 8), Math.max(0, rest) + cf.mine + me.len + 4.5) + 2) return false;
+          }
           // steht weit vor dem Konfliktpunkt im Stau: wartet, kommt nicht in meinen Weg
           if (still && me && u.v < 0.1 && cf.theirs - s > 3 && this.pathClear(conn, cf.mine)) return false;
           if (!me || u.v < 2 || rest < 3) return true;
@@ -2001,6 +2124,54 @@ export class Simulation {
   private pathClear(conn: Track, s: number): boolean {
     for (const x of conn.vehicles) if (x.s - x.len < s + 2) return false;
     return true;
+  }
+
+  /** Linksabbieger: Gegenverkehr wartet vorn und darf fahren */
+  private oncomingWaiting(conn: Track): boolean {
+    for (const cf of conn.conflicts ?? []) {
+      if (cf.other.conn!.turn === 'left') continue;
+      for (const lane of this.lanesInto(cf.other)) {
+        const u = lane.vehicles[lane.vehicles.length - 1];
+        if (u && u.exit?.conn === cf.other && u.v <= 1 && u.exit.stop - u.s < 5 && this.blockedBy(u, cf.other, u.exit.stop - u.s) === null) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Kreuzender Fahrweg hat Grün und ein Fahrzeug steht davor oder kommt gleich */
+  private greenAgainst(conn: Track): boolean {
+    for (const cf of conn.conflicts ?? []) {
+      if (this.signalOf(cf.other)?.state !== 'green') continue;
+      for (const lane of this.lanesInto(cf.other)) {
+        const u = lane.vehicles[lane.vehicles.length - 1];
+        if (u && u.exit?.conn === cf.other && u.cleared !== u.exit && u.exit.stop - u.s < 25) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ampel: kreuzender Fahrweg wartet länger */
+  private heldAgainst(conn: Track): boolean {
+    const own = this.holds.get('g:' + conn.id);
+    const mine = own && this.time < own.until ? own.since : Infinity;
+    const rank = conn.conn!.rank;
+    for (const cf of conn.conflicts ?? []) {
+      const h = this.holds.get('g:' + cf.other.id);
+      // nur unter Gleichrangigen (sonst Zeitlücke)
+      if (h && this.time < h.until && h.since < mine && h.rank === rank) return true;
+    }
+    return false;
+  }
+
+  /** Platz hinter dem Knoten ist für eine andere Spur reserviert */
+  private roomHeld(conn: Track): boolean {
+    const h = this.holds.get('r:' + conn.conn!.to.id);
+    return !!h && h.by !== this.laneOf(conn) && this.time < h.until;
+  }
+
+  /** Spur, von der ein Fahrweg ausgeht */
+  private laneOf(conn: Track): string {
+    return this.laneOfConn.get(conn)?.[0]?.id ?? conn.conn!.from.id;
   }
 
   private laneOfConn = new Map<Track, Track[]>();
@@ -2061,7 +2232,6 @@ export class Simulation {
   }
 
   private move(v: Vehicle, to: Track, s: number) {
-    if (v.lcFrom) this.dropGhost(v);
     const from = v.track.vehicles;
     from.splice(v.i, 1);
     for (let i = v.i; i < from.length; i++) from[i].i = i;
@@ -2069,6 +2239,7 @@ export class Simulation {
     v.track = to;
     v.s = s;
     v.waitFrom = null;
+    v.roomFrom = null;
     // Freigabe für eine vorgezogene Haltlinie gilt über den Übergang hinweg
     if (!v.nextExit || v.cleared !== v.nextExit) {
       if (!(to.lane && v.cleared && to.lane.outs.includes(v.cleared))) v.cleared = null;
@@ -2076,12 +2247,13 @@ export class Simulation {
     // eingefahren: reservierter Vorrang ist eingelöst
     const c = to.conn;
     if (c) {
+      this.holds.delete('g:' + to.id);
       const a = c.prog && this.autoSig.get(c.node.id);
       if (a) a.served.set(c.from.id, (a.served.get(c.from.id) ?? 0) + 1);
       const hn = this.holds.get('n:' + c.node.id);
-      if (hn?.by === c.from.id) this.holds.delete('n:' + c.node.id);
+      if (hn?.by === this.laneOf(to)) this.holds.delete('n:' + c.node.id);
       const hr = this.holds.get('r:' + c.to.id);
-      if (hr?.by === c.from.id) this.holds.delete('r:' + c.to.id);
+      if (hr?.by === this.laneOf(to)) this.holds.delete('r:' + c.to.id);
       const hm = this.holds.get('m:' + c.to.id);
       if (hm?.by === to.id) this.holds.delete('m:' + c.to.id);
     }
@@ -2305,6 +2477,11 @@ function firstFrom(t: Track | undefined, s: number): Vehicle | undefined {
   const a = t.vehicles;
   for (let i = 0; i < a.length; i++) if (a[i].s >= s) return a[i];
   return undefined;
+}
+
+/** Länge der Einfahrt bis zur Kreisfahrbahn */
+function ringStub(t: Track): number {
+  return t.pts.length > 1 ? Math.hypot(t.pts[1][0] - t.pts[0][0], t.pts[1][1] - t.pts[0][1]) : 0;
 }
 
 /** Winkel von a bis b gegen den Uhrzeigersinn, 0 … 2π */
