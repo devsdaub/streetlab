@@ -262,6 +262,15 @@ function initPage([seed, base, project, storage]) {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   };
+  // Ladezähler im Seed: neue IDs nach Neuladen
+  let loads = 0;
+  try {
+    loads = +(sessionStorage.getItem('e2e.loads') ?? 0);
+    sessionStorage.setItem('e2e.loads', String(loads + 1));
+  } catch {
+    /* Rahmen ohne Speicher */
+  }
+  seed = (seed + Math.imul(loads, 0x9e3779b9)) >>> 0;
   // eigene Folge für App-Code, Bibliotheken ziehen zeitabhängig oft
   const appRnd = stream(seed);
   const libRnd = stream(seed ^ 0x9e3779b9);
@@ -504,7 +513,8 @@ function helpers(page, { name, out, errors, allowed, net }) {
     },
     /** Karte auf Meter-Punkt und Zoom setzen */
     async jump(x, y, zoom) {
-      await ev(([c, z]) => window.__streetlab.map.jumpTo({ center: c, zoom: z ?? window.__streetlab.map.getZoom() }), [ll(x, y), zoom]);
+      // jumpTo liefert die Karte: nicht zurückgeben
+      await ev(([c, z]) => void window.__streetlab.map.jumpTo({ center: c, zoom: z ?? window.__streetlab.map.getZoom() }), [ll(x, y), zoom]);
       await app.settled();
     },
     async undo() {
@@ -540,8 +550,8 @@ function helpers(page, { name, out, errors, allowed, net }) {
     async expectHealthy(note = '') {
       const n = await app.checkNet();
       if (n.length) throw new ExpectError(`${note}Netz ungültig: ${n.slice(0, 5).join(' · ')}`);
-      const r = await app.checkRender();
-      if (r.length) throw new ExpectError(`${note}Darstellung: ${r.slice(0, 5).join(' · ')}`);
+      const { errs } = await app.checkRender();
+      if (errs.length) throw new ExpectError(`${note}Darstellung: ${errs.slice(0, 5).join(' · ')}`);
       if (errors.length) throw new ExpectError(`${note}${errors.join(' · ')}`);
     },
     /** Screenshot in den Ausgabeordner */
