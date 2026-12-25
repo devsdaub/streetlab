@@ -355,9 +355,12 @@ test('Last in 3D: 3000 zusätzliche Fahrzeuge als Körper', { project: grid(), t
     const x = await layers(app);
     const n = await app.ev(() => window.__streetlab.sim.stats?.vehicles ?? 0);
     if (x[1].mode !== 'solid' || n < 2500) throw new Error(`${x[1].mode}, ${x[1].drawn} gezeichnet, ${n} im Netz`);
-    return { drawn: x[1].drawn, n };
+    const lod = await app.ev(() => ({ ...window.__streetlab.sim.layer.stats }));
+    return { ...lod, n };
   }, { timeout: 15000, message: 'viele Körper gezeichnet' });
-  expect(st.drawn, 'alle Fahrzeuge als Körper').toBeGreaterThan(st.n * 0.95);
+  // nah Körper, fern Symbole oder Kästen, außerhalb der Ansicht ausgelassen — keins geht verloren
+  expect(st.solid, 'Körper in der Nähe').toBeGreaterThan(0);
+  expect(st.solid + st.flat + st.box + st.culled, 'alle Fahrzeuge erfasst').toBeGreaterThan(st.n * 0.95);
   await page.click('[data-action=sim-toggle]');
   await app.expectHealthy();
 });

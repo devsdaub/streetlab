@@ -81,8 +81,8 @@ export class SimView {
   private markerAt = new Map<string, LngLat>();
   /** zuletzt an die Karte gegebener Zustand je Kante (Verkehrslage): Stufe·100, Belegt */
   private shownLevel = new Int16Array(0);
-  /** Name und Lage je Zufahrt (je Netz einmal) */
-  private nameOf = new Map<string, { name: string; lngLat: LngLat }>();
+  /** Himmelsrichtung und Lage je Zufahrt (je Netz einmal) */
+  private nameOf = new Map<string, { dir: string; lngLat: LngLat }>();
   private center: Vec | null = null;
   /** Rechnung bei verstecktem Tab angehalten */
   private hiddenPause = false;
@@ -415,22 +415,20 @@ export class SimView {
 
   /** Name einer Zufahrt: Straße und Himmelsrichtung vom Netz aus */
   private named(e: EntryInfo): Entry {
-    const k = `${e.id}|${e.roadId}|${e.key}`;
+    // Richtung und Lage je Zufahrt einmal je Netz, Straßenname immer aktuell
+    const k = `${e.id}|${e.key}`;
     let hit = this.nameOf.get(k);
     if (!hit) {
-      // Mitte des Netzes einmal je Netz
       if (!this.center) {
         let cx = 0, cy = 0, n = 0;
         for (const x of this.net?.nodes.values() ?? []) if (x.kind !== 'end') (cx += x.pos[0]), (cy += x.pos[1]), n++;
         this.center = [cx / Math.max(n, 1), cy / Math.max(n, 1)];
       }
-      const road = this.store.road(e.roadId);
       const a = Math.atan2(e.pos[1] - this.center[1], e.pos[0] - this.center[0]);
-      const dir = COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
-      hit = { name: `${road?.name || 'Straße'} · ${dir}`, lngLat: this.markerAt.get(e.key) ?? this.net!.toLngLat(e.pos) };
+      hit = { dir: COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8], lngLat: this.markerAt.get(e.key) ?? this.net!.toLngLat(e.pos) };
       this.nameOf.set(k, hit);
     }
-    return { ...e, ...hit };
+    return { ...e, name: `${this.store.road(e.roadId)?.name || 'Straße'} · ${hit.dir}`, lngLat: hit.lngLat };
   }
 
   // ---- Ebenen ------------------------------------------------------------------

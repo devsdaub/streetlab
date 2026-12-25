@@ -219,7 +219,7 @@ aus einer eigenen Kopie gemessen, „nachher“ = Ende dieser Runde, gleiches Me
 | --- | --- | --- |
 | Kachelmasken bei Bedarf | `src/map.ts` (`lazyClipMasks`) | Masken einer Quelle erst, wenn eine Ebene wirklich in eine Kachel zeichnet; dieselben Masken, gleiches Bild (Bildvergleich pixelgleich, Bedientest). Zeichenaufrufe osm3k 2.880 → 1.130 flach, 6.300 → 1.540 geneigt |
 | Verkehrslage als Feature-Zustand | `src/simview.ts` (`updateLevels`) | Linien einmal je Netz; je Kennzahl nur `setFeatureState` für Kanten in der Ansicht (mit Rand), deren gezeigte Stufe sich ändert; Verschieben holt den Rest nach |
-| Zufahrtsnamen, Rückstau-Namen | `src/simview.ts` (`named`, `queues`) | Netzmitte und Name einmal je Netz, Straße über `store.road` statt Suche in der Liste |
+| Zufahrtsnamen, Rückstau-Namen | `src/simview.ts` (`named`, `queues`) | Netzmitte und Himmelsrichtung einmal je Netz, Straßenname über `store.road` statt Suche in der Liste |
 | Verlauf als Zuwachs | `src/simworker.ts`, `src/simview.ts` | Kennzahlen-Verlauf nur neue Einträge statt bis 1.440 je 0,4 s |
 | Aufträge an den Worker | `src/simview.ts` (`kick`) | nur wenn ein ganzer Schritt fällig ist (vorher ~120 „idle“-Antworten/s), der nächste gleich bei Ankunft des Bilds statt im nächsten Bild |
 | Sichtbarkeits-Culling, Detailstufen | `src/simgl.ts` (`sortLod`) | je Ebene: außerhalb der Ansicht (mit Rand für den Weg bis zum nächsten Bild) weg; nach Länge auf dem Schirm (Maßstab aus der Tiefe) Körper ab 14 px, Symbol ab 5 px, sonst Kasten — alle Kästen in einem instanzierten Aufruf. Höchstens 15 Aufrufe je Stufe und Ebene |
