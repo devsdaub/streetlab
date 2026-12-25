@@ -253,7 +253,13 @@ export function planDualCarriageways(input: DualPiece[], origin: LngLat): DualPl
       const e = dirAt(q.pts.map(proj.fwd), !feed);
       return e[0] * d[0] + e[1] * d[1] > 0.6;
     });
-  const live = new Set(pairs);
+  /** Endknoten weit auseinander: Verschmelzen legte zwei Knoten zusammen */
+  const apart = (P: { S: Stretch; T: Stretch; sep: number }) => {
+    const [a0, a1] = endsOf(P.S), [b0, b1] = endsOf(P.T);
+    const lim = Math.max(P.sep * 1.6, P.sep + 12);
+    return Math.hypot(a0[0] - b1[0], a0[1] - b1[1]) > lim || Math.hypot(a1[0] - b0[0], a1[1] - b0[1]) > lim;
+  };
+  const live = new Set(pairs.filter((P) => !apart(P)));
   for (let again = true; again; ) {
     again = false;
     const taken = new Set([...live].flatMap((P) => [...P.S.pieces, ...P.T.pieces]));
