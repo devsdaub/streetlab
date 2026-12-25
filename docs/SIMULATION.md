@@ -50,6 +50,9 @@ Fahrzeugen bedienbar.
 - Kreuzung nicht blockieren: Einfahrt nur, wenn hinter dem Knoten Platz ist (auch für Fahrzeuge,
   die schon dorthin unterwegs sind). Wer lange auf Platz wartet, bekommt ihn zuerst (Reißverschluss).
 - Im Knoten wird eine Konfliktfläche nicht befahren, solange dort ein anderes Fahrzeug quert.
+- Kein Platz hinter dem Knoten und schon 15 s gewartet (Stau rund um einen Block): das Fahrzeug
+  nimmt eine freie andere Ausfahrt seiner Spur und plant ab dort neu. Wer bei Rot schon hinter der
+  Haltlinie steht, lässt kreuzende Fahrwege mit Grün zuerst.
 - Gegenseitige Blockade: steht der Knoten still und das kreuzende Fahrzeug wartet weit vor dem
   Konfliktpunkt, darf gefahren werden, wenn der eigene Weg frei ist (ersetzt das frühere pauschale
   Auflösen nach 10 s).

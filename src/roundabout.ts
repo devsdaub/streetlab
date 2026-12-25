@@ -55,8 +55,12 @@ export class RoundaboutTool {
       const arms = n ? armsAt(net, id).length : 0;
       if (arms < 3) continue;
       const info = this.editor.getInfo(id);
-      const q = this.map.project(info && info.nodes.length > 1 ? info.center : n.pos);
-      const d = Math.hypot(q.x - e.point.x, q.y - e.point.y);
+      // Bereich: Mitte oder eigener Knoten
+      const pts = info && info.nodes.length > 1 ? [info.center, n.pos] : [n.pos];
+      const d = Math.min(...pts.map((p) => {
+        const q = this.map.project(p);
+        return Math.hypot(q.x - e.point.x, q.y - e.point.y);
+      }));
       if (d < 30 && (!best || d < best.d)) best = { key: id, p: n.pos, arms, d };
     }
     if (!best) return;

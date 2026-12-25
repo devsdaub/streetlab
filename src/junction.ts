@@ -291,6 +291,37 @@ function circleFillet(arm: Arm, off: number, sigma: 1 | -1, R: number, rf: numbe
   return { s, pts: arcPoints(c, rf, a0, shortSweep(a0, angleOf(t2, c))), end: t2 };
 }
 
+/** Bogenlänge, ab der ein Linienzug den Kreis (Radius r um die Mitte) endgültig verlässt */
+function exitOf(pts: Vec[], r: number): number {
+  let acc = 0, out = 0;
+  for (let i = 1; i < pts.length && acc < ARM_LOOKAHEAD; i++) {
+    const [p, q] = [pts[i - 1], pts[i]];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const steps = Math.max(1, Math.ceil(l / 0.5));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      if (Math.hypot(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t) <= r) out = acc + l * t;
+    }
+    acc += l;
+  }
+  return out;
+}
+
+/** erster Schnitt zweier Linienzüge: Segment i von p, Segment j von q */
+function crossPolylines(p: Vec[], q: Vec[]): { i: number; j: number; p: Vec } | null {
+  for (let i = 0; i + 1 < p.length; i++)
+    for (let j = 0; j + 1 < q.length; j++) {
+      const d1: Vec = [p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]];
+      const d2: Vec = [q[j + 1][0] - q[j][0], q[j + 1][1] - q[j][1]];
+      const den = d1[0] * d2[1] - d1[1] * d2[0];
+      if (Math.abs(den) < 1e-12) continue;
+      const ex = q[j][0] - p[i][0], ey = q[j][1] - p[i][1];
+      const u = (ex * d2[1] - ey * d2[0]) / den, v = (ex * d1[1] - ey * d1[0]) / den;
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) return { i, j, p: [p[i][0] + u * d1[0], p[i][1] + u * d1[1]] };
+    }
+  return null;
+}
+
 /** Strecke entlang der Armgeraden (Querversatz off), bis sie den Kreis mit Radius r um die Mitte schneidet */
 function alongToRadius(arm: Arm, off: number, r: number): number | null {
   const q = add(arm.o, mul(arm.n, off));
@@ -368,6 +399,8 @@ export function buildJunction(
   // 1. Ecken: Ausrundungen je Kante, daraus die Rückschnitte der Arme. Reihenfolge je Knoten;
   // im Kreisverkehr aus mehreren Knoten um die Kreismitte (Verbindungsstücke liegen unter dem Ring)
   const groups: Arm[][] = [];
+  /** Punkte der Kreisfahrbahn: werden nie abgeschnitten */
+  const ringPts = new WeakSet<Vec>();
   if (roundabout) {
     if (cluster)
       for (const a of ext) {
@@ -401,21 +434,51 @@ export function buildJunction(
     }
     let mids: Vec[][] = offs.map(() => []);
     if (roundabout) {
-      mids = offs.map(({ offA, offB, dd }) => {
-        const r = Math.max(radius - dd, 0.75);
-        const [da, db] = [offA - a.cL, b.cR - offB];
-        const fa = circleFillet(a, offA, 1, R + da, r);
-        const fb = circleFillet(b, offB, -1, R + db, r);
-        if (!fa || !fb) return [];
-        const a0 = angleOf(fa.end);
-        let sweep = angleOf(fb.end) - a0;
-        while (sweep < 0) sweep += 2 * Math.PI;
-        // Ausrundungen überlappen (Arme zu dicht) → ohne Kreisstück verbinden
-        const ring = sweep < Math.min(gap + 0.5, 2 * Math.PI - 0.05) ? arcPoints([0, 0], R + da, a0, sweep, R + db) : [];
-        a.trim = Math.max(a.trim, fa.s + 0.5);
-        b.trim = Math.max(b.trim, fb.s + 0.5);
-        return [...fa.pts, ...ring, ...fb.pts.slice().reverse()];
-      });
+      // Ausrundung muss in den Anteil des Arms passen (Nachbarknoten), sonst kleiner oder ohne
+      const cap = (x: Arm) => Math.min(x.maxTrim ?? Infinity, x.len - 0.3, ARM_LOOKAHEAD - 1) - 0.5;
+      const [capA, capB] = [cap(a), cap(b)];
+      /** Ausrundung zum Kreis; 'none' = Kante trifft den Kreis nicht, null = passt nicht */
+      const side = (x: Arm, off: number, sigma: 1 | -1, Rr: number, r: number, limit: number, last: boolean) => {
+        const f = circleFillet(x, off, sigma, Rr, r);
+        if (!f) return 'none';
+        if (f.s <= limit) return f;
+        if (!last) return null;
+        // ohne Ausrundung: Kante bis zum Kreis, notfalls radial hinaus
+        const s = Math.max(0, Math.min(alongToRadius(x, off, Rr) ?? limit, limit));
+        const p = add(x.o, add(mul(x.d, s), mul(x.n, off)));
+        const end = mul(p, Rr / (Math.hypot(p[0], p[1]) || 1));
+        return { s, pts: [p, end], end };
+      };
+      for (let r0 = radius; ; r0 *= 0.7) {
+        const last = r0 * 0.7 < 0.4;
+        const fs = offs.map(({ offA, offB, dd }) => {
+          const r = Math.max(r0 - dd, Math.min(0.75, r0));
+          const [da, db] = [offA - a.cL, b.cR - offB];
+          const fa = side(a, offA, 1, R + da, r, capA, last);
+          const fb = side(b, offB, -1, R + db, r, capB, last);
+          return fa === null || fb === null ? null : fa === 'none' || fb === 'none' ? 'none' : { fa, fb, da, db };
+        });
+        if (fs.some((f) => f === null)) continue;
+        mids = fs.map((f) => {
+          if (!f || f === 'none') return [];
+          const { fa, fb, da, db } = f;
+          const a0 = angleOf(fa.end);
+          let sweep = angleOf(fb.end) - a0;
+          while (sweep < 0) sweep += 2 * Math.PI;
+          // Ausrundungen überlappen (Arme zu dicht) → ohne Kreisstück, am Schnittpunkt verbinden
+          const ring = sweep < Math.min(gap + 0.5, 2 * Math.PI - 0.05) ? arcPoints([0, 0], R + da, a0, sweep, R + db) : [];
+          a.trim = Math.max(a.trim, fa.s + 0.5);
+          b.trim = Math.max(b.trim, fb.s + 0.5);
+          for (const p of ring) ringPts.add(p);
+          const pb = fb.pts.slice().reverse();
+          if (!ring.length) {
+            const x = crossPolylines(fa.pts, pb);
+            if (x) return [...fa.pts.slice(0, x.i + 1), x.p, ...pb.slice(x.j + 1)];
+          }
+          return [...fa.pts, ...ring, ...pb];
+        });
+        break;
+      }
     } else if (gap < 175 * DEG) {
       // ein Radius für die ganze Ecke (Kanten bleiben gleichlaufend); so weit verkleinert, dass die
       // Ausrundung in den Anteil des Arms passt — spitze Ecken (Gabelungen) höchstens ACUTE_TRIM lang
@@ -450,7 +513,7 @@ export function buildJunction(
       a.trim = Math.min(a.share ?? a.len / 2, a.len);
       continue;
     }
-    if (roundabout) a.trim = Math.max(a.trim, cluster ? alongToRadius(a, 0, R + 1) ?? R + 1 : R + 1);
+    if (roundabout) a.trim = Math.max(a.trim, cluster ? Math.max(alongToRadius(a, 0, R + 1) ?? R + 1, exitOf(a.local, R + 1)) : R + 1);
     a.trim = Math.min(a.trim, Math.max(0, a.len - 0.3), a.maxTrim ?? Infinity, ARM_LOOKAHEAD - 1);
   }
   /**
@@ -495,7 +558,7 @@ export function buildJunction(
   const anyCw = arms.some((a) => a.hasCw);
 
   /** Ausrundung auf den tatsächlichen Rückschnitt begrenzen: Punkte jenseits davon würden die Ecke falten */
-  const clip = (c: Corner, mid: Vec[]) => mid.filter((p) => projS(c.a, p) <= c.a.trim + 0.01 && projS(c.b, p) <= c.b.trim + 0.01);
+  const clip = (c: Corner, mid: Vec[]) => mid.filter((p) => ringPts.has(p) || (projS(c.a, p) <= c.a.trim + 0.01 && projS(c.b, p) <= c.b.trim + 0.01));
   /** Ecken am Außenrand der Fläche (bei mehreren Knoten nicht die Innenecken zwischen Verbindungsstücken) */
   let outer: Set<Corner> | null = null;
   if (cluster && !roundabout) {
@@ -550,6 +613,8 @@ export function buildJunction(
 
   for (const c of corners) {
     if (outer && !outer.has(c)) continue;
+    // Kreisverkehr: Ecke ganz abgeschnitten (Arme überlappen) → kein Seitenraum
+    if (roundabout && c.bounds[0].mid.length && !clip(c, c.bounds[0].mid).length) continue;
     const paths = c.bounds.map((bd) => [at(c.a, bd.offA), ...clip(c, bd.mid), at(c.b, bd.offB)]);
     /**
      * Streifen, den es nur auf einer Seite der Ecke gibt (Gehweg an der einen Straße, an der

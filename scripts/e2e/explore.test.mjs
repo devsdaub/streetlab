@@ -280,11 +280,13 @@ test('Erkundung: Simulation im übernommenen Stuttgart-Netz kommt nach einer Stu
   await app.ev(() => window.__streetlab.sim.pause());
   const s = await app.ev(() => window.__streetlab.sim.stats);
   const kmh = +(s.meanSpeed * 3.6).toFixed(1);
-  app.record('sim', { vehicles: s.vehicles, kmh, backlog: s.backlog });
+  app.record('sim', { vehicles: s.vehicles, kmh, backlog: s.backlog, throughput: Math.round(s.throughput) });
   await jump(app, 0, 0, 17.2);
   await app.screenshot('sim-1h');
-  // Kleine Netze fließen mit 15–30 km/h; hier stehen ~250 Fahrzeuge bei 0 km/h, 700+ warten an den Zufahrten
-  expect(kmh, `⌀ Geschwindigkeit um 07:00 (${s.vehicles} Fahrzeuge im Netz, ${s.backlog} warten an Zufahrten)`).toBeGreaterThan(5);
+  // Stillstand war: ~250 Fahrzeuge bei 0–1 km/h, 700+ warten an den Zufahrten, Durchsatz ~500 Kfz/h.
+  // Büchsenstraße (ein Fahrstreifen, 25 s Grün je 60 s) ist zur Frühspitze überlastet: dort Stau, aber Fluss
+  expect(Math.round(s.throughput), `Durchsatz um 07:00 (${s.vehicles} Fahrzeuge im Netz, ${kmh} km/h)`).toBeGreaterThan(1200);
+  expect(kmh, `⌀ Geschwindigkeit um 07:00 (${s.vehicles} Fahrzeuge im Netz, ${s.backlog} warten an Zufahrten)`).toBeGreaterThan(3);
   expect(s.backlog, 'Warten an Zufahrt').toBeLessThan(100);
 });
 

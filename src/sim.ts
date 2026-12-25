@@ -91,6 +91,8 @@ export interface Vehicle {
   stopped: boolean;
   /** wartet seit (s) an der Haltelinie */
   waitFrom: number | null;
+  /** wartet seit (s) auf Platz hinter dem Knoten */
+  roomFrom: number | null;
   /** zurückgelegter Weg der Front (älteste zuerst) — das Heck folgt genau dieser Spur */
   trail: Vec[];
   /** Ausfahrt, für die die Haltlinie mit Freigabe überfahren wurde */
@@ -218,6 +220,10 @@ export interface EntryInfo {
 
 const B = 2.5;
 const LOOK = 80;
+/** nach so langem Warten (s) ohne Platz hinter dem Knoten: freie andere Ausfahrt */
+const GIVE_UP = 15;
+/** so lange (s) ohne Platz: auch eine Ausfahrt, von der das Ziel nicht erreichbar ist */
+const GIVE_UP_DEST = 20;
 
 function track(id: string, pts: Vec[]): Track {
   const cum = [0];
@@ -867,7 +873,7 @@ export class Simulation {
     const v0 = Math.min(p.vmax, lane.lane!.edge.speed) * vf;
     return {
       id: this.nextId++, kind, len: p.len, track: lane, s, v: v0 * vFrac, exit: null, v0, a: p.a, T: p.T, s0: p.s0, born: this.time,
-      stopped: false, waitFrom: null, trail: [], cleared: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
+      stopped: false, waitFrom: null, roomFrom: null, trail: [], cleared: null, nextExit: null, route: null, ri: 0, dest: -1, destS: -1, i: 0, k: 0, lat: 0,
       lcAt: this.time + 2 + this.rnd() * 2, replanAt: this.time + 30, vf, edgeT: this.time, free: 0, acc: 0, color: Math.floor(this.rnd() * 9),
       tl: 0, rt: null, rs: 0, pt: null, ps: 0, cx: 0, cy: 0, hx: 1, hy: 0, lcFrom: null, lcS: 0, prev: null,
     };
@@ -1124,13 +1130,16 @@ export class Simulation {
     }
     // Haltlinie: gilt auch, wenn das Vorderfahrzeug schon darüber ist
     let blocked = false;
-    const ex = t.lane ? v.exit : null;
+    let ex = t.lane ? v.exit : null;
     if (ex && v.cleared !== ex && (!ahead || ahead.s - ahead.len > ex.stop)) {
       const restStop = ex.stop - v.s;
       // schon über der Linie (ein Schritt ist bei Tempo länger als die Freigabezone): entschieden
       if (restStop < 0) v.cleared = ex;
       else if (restStop < LOOK) {
-        const why = this.blockedBy(v, ex.conn, restStop);
+        let why = this.blockedBy(v, ex.conn, restStop);
+        const full = (why === 'room' || why === 'merge') && restStop < 5;
+        v.roomFrom = full ? (v.roomFrom ?? this.time) : null;
+        if (full && this.detour(v, ex, restStop)) (why = null), (ex = v.exit!);
         if (why) {
           this.noteWait(v, ex.conn, why);
           blocked = true;
@@ -1383,6 +1392,7 @@ export class Simulation {
     v.cleared = null;
     v.nextExit = null;
     v.waitFrom = null;
+    v.roomFrom = null;
     v.lcAt = this.time + 4;
     this.counters.laneChanges++;
   }
@@ -1403,6 +1413,38 @@ export class Simulation {
       for (const x of f.vehicles) if ((f.length - x.s) / Math.max(x.v, 2) < tMe) return false;
     }
     return true;
+  }
+
+  /**
+   * Hinter dem Knoten seit langem kein Platz (Stau im Kreis um einen Block): andere Ausfahrt
+   * derselben Spur nehmen, wenn dort frei ist, und ab dort neu planen
+   */
+  private detour(v: Vehicle, ex: Exit, rest: number): boolean {
+    if (v.waitFrom === null || this.time - v.waitFrom < GIVE_UP || v.kind === 'tram') return false;
+    const L = v.track.lane;
+    if (!L) return false;
+    // erst Ausfahrten, von denen das Ziel erreichbar bleibt; nach langem Warten auf Platz jede freie
+    const giveUp = v.roomFrom !== null && this.time - v.roomFrom >= GIVE_UP_DEST;
+    for (const pass of giveUp ? [0, 1] : [0])
+      for (const o of L.outs) {
+        if (o === ex || Math.abs(o.stop - ex.stop) > 1 || (v.kind !== 'bus' && o.conn.conn!.to.lane!.bus)) continue;
+        let route: Int32Array | null = null;
+        if (v.route && v.dest >= 0) {
+          const tr = this.tree(L.lane.cls, o.to);
+          const tail = tr && Number.isFinite(tr.dist[v.dest]) ? pathTo(tr.prev, o.to, v.dest) : null;
+          if (tail) {
+            route = new Int32Array(tail.length + 1);
+            route[0] = L.ei;
+            route.set(tail, 1);
+          } else if (!pass) continue;
+        }
+        if (this.blockedBy(v, o.conn, rest) !== null) continue;
+        v.exit = o;
+        v.nextExit = null;
+        if (route) (v.route = route), (v.ri = 0);
+        return true;
+      }
+    return false;
   }
 
   /** An der Haltelinie wartend: nach längerer Wartezeit Vorrang reservieren (gegen Verhungern) */
@@ -1612,7 +1654,11 @@ export class Simulation {
     if (node.kind === 'junction' && !this.roomAfter(v, conn)) return 'room';
     if (node.kind !== 'junction') return null;
     // hinter der Haltlinie zählen nur noch Platz und kreuzender Verkehr (Ampel und Vorfahrt sind geklärt)
-    if (spaceOnly) return this.conflictBusy(conn, v, rest) ? 'busy' : null;
+    if (spaceOnly) {
+      if (this.conflictBusy(conn, v, rest)) return 'busy';
+      // Nachzügler bei Rot lassen kreuzende Fahrwege mit Grün zuerst
+      return this.signalOf(conn)?.state === 'red' && this.greenAgainst(conn) ? 'busy' : null;
+    }
     // Platz hinter dem Knoten bekommt zuerst, wer schon lange darauf wartet (Reißverschluss)
     if (this.roomHeld(conn)) return 'room';
     const sig = this.signalOf(conn);
@@ -1757,6 +1803,18 @@ export class Simulation {
     return false;
   }
 
+  /** Kreuzender Fahrweg hat Grün und ein Fahrzeug steht davor oder kommt gleich */
+  private greenAgainst(conn: Track): boolean {
+    for (const cf of conn.conflicts ?? []) {
+      if (this.signalOf(cf.other)?.state !== 'green') continue;
+      for (const lane of this.lanesInto(cf.other)) {
+        const u = lane.vehicles[lane.vehicles.length - 1];
+        if (u && u.exit?.conn === cf.other && u.cleared !== u.exit && u.exit.stop - u.s < 25) return true;
+      }
+    }
+    return false;
+  }
+
   /** Ampel: kreuzender Fahrweg wartet länger */
   private heldAgainst(conn: Track): boolean {
     const own = this.holds.get('g:' + conn.id);
@@ -1844,6 +1902,7 @@ export class Simulation {
     v.track = to;
     v.s = s;
     v.waitFrom = null;
+    v.roomFrom = null;
     // Freigabe für eine vorgezogene Haltlinie gilt über den Übergang hinweg
     if (!v.nextExit || v.cleared !== v.nextExit) {
       if (!(to.lane && v.cleared && to.lane.outs.includes(v.cleared))) v.cleared = null;

@@ -13,7 +13,7 @@ import type { Entry, SimView } from './simview';
 import type { Store } from './store';
 import { button, field, foldGroup, h, segmented, select, slider, toggle } from './ui';
 
-const SPEEDS = [1, 2, 5, 10, 30, 60];
+export const SPEEDS = [1, 2, 5, 10, 30, 60];
 const COMPASS = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'];
 const PROFILE_LABELS: Record<ProfileName, string> = { werktag: 'Werktag', wochenende: 'Wochenende', konstant: 'Gleichmäßig' };
 const kmh = (ms: number) => `${(ms * 3.6).toFixed(0)} km/h`;

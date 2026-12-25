@@ -297,7 +297,7 @@ test('Palette: leere Eingabe listet alle verfügbaren Befehle nach Gruppen mit T
     ...Array.from({ length: 25 }, (_, i) => `preset-${i}`),
     'fit', 'panel', 'theme', 'look', 'tunnels',
     'draw-level-ground', 'draw-level-bridge', 'draw-level-tunnel',
-    'sim-toggle', 'sim-speed-1', 'sim-speed-4', 'sim-speed-10', 'sim-speed-30',
+    'sim-toggle', ...[1, 2, 5, 10, 30, 60].map((v) => `sim-speed-${v}`),
     'export-svg', 'export', 'file', 'project-new', 'project-download', 'project-upload',
     ...(fileSupported ? ['project-link'] : []),
     'intro', 'keys',
@@ -316,7 +316,7 @@ test('Palette: leere Eingabe listet alle verfügbaren Befehle nach Gruppen mit T
   expect(groupOf['preset-3']).toBe('Querschnitt');
   expect(groupOf['fit']).toBe('Ansicht');
   expect(groupOf['draw-level-bridge']).toBe('Bauwerk');
-  expect(groupOf['sim-speed-4']).toBe('Simulation');
+  expect(groupOf['sim-speed-5']).toBe('Simulation');
   expect(groupOf['export-svg']).toBe('Export');
   expect(groupOf['project-new']).toBe('Projekt');
   expect(groupOf['keys']).toBe('Hilfe');
@@ -729,27 +729,27 @@ test('Befehle sim-toggle und sim-stop', async ({ page, app }) => {
   expect(await page.locator('#statusbar [data-status=clock]').isHidden(), 'Uhr aus').toBe(true);
 });
 
-test('Befehle sim-speed-1/4/10/30 setzen den Zeitraffer, 4× ohne Panel-Segment', async ({ page, app }) => {
+test('Befehle sim-speed-1/2/5/10/30/60 setzen den Zeitraffer wie die Segmente der Seitenleiste', async ({ page, app }) => {
   await app.draw([[-80, 0], [80, 0]]);
   // Simulationsbereich nur ohne Auswahl sichtbar
   await S(page, () => window.__streetlab.editor.select(null));
   const seg = () => S(page, () => [...document.querySelectorAll('#panel [data-action=sim-speed] button.on')].map((b) => b.dataset.value));
-  for (const v of [10, 30, 1]) {
+  for (const v of [10, 30, 1, 60, 5]) {
     await runCmd(page, `sim-speed-${v}`, `zeitraffer ${v}×`);
     expect(await S(page, () => window.__streetlab.sim.speed), `Tempo ${v}`).toBe(v);
     expect(await seg(), `Segment ${v}`).toEqual([String(v)]);
   }
-  // Randfall 4×: kein Segment, Statusleiste zeigt 4×
+  // laufend: Palette 2× → Segment und Statusleiste folgen
   await S(page, () => window.__streetlab.sim.start());
-  await runCmd(page, 'sim-speed-4', 'zeitraffer 4');
-  expect(await S(page, () => window.__streetlab.sim.speed)).toBe(4);
-  expect(await seg(), 'kein Segment aktiv').toEqual([]);
-  await expect.poll(async () => /4×/.test((await page.textContent('#statusbar [data-status=clock]')) ?? ''), { message: 'Statusleiste 4×' });
-  // Panel bleibt bedienbar: Segment 2× wählen
-  await page.click('#panel [data-action=sim-speed] button[data-value="2"]');
-  expect(await S(page, () => window.__streetlab.sim.speed), 'Segment 2× nach 4×').toBe(2);
-  expect(await seg()).toEqual(['2']);
+  await runCmd(page, 'sim-speed-2', 'zeitraffer 2');
+  expect(await S(page, () => window.__streetlab.sim.speed)).toBe(2);
+  expect(await seg(), 'Segment 2×').toEqual(['2']);
   await expect.poll(async () => /2×/.test((await page.textContent('#statusbar [data-status=clock]')) ?? ''), { message: 'Statusleiste 2×' });
+  // Panel bleibt bedienbar: Segment 10× wählen
+  await page.click('#panel [data-action=sim-speed] button[data-value="10"]');
+  expect(await S(page, () => window.__streetlab.sim.speed), 'Segment 10× nach 2×').toBe(10);
+  expect(await seg()).toEqual(['10']);
+  await expect.poll(async () => /10×/.test((await page.textContent('#statusbar [data-status=clock]')) ?? ''), { message: 'Statusleiste 10×' });
   await S(page, () => window.__streetlab.sim.stop());
   await app.expectHealthy();
 });

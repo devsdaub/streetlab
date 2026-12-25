@@ -323,11 +323,46 @@ function morphFeatures(
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return leftNormal([(b[0] - a[0]) / l, (b[1] - a[1]) / l]);
   });
-  const widths = tRaw.map((t) => morph.map((m) => m.wA + (m.wB - m.wA) * ease(m, t)));
+  // Außenkanten laufen glatt; Sprünge der Bord-Elemente nehmen die Fahrstreifen auf
+  const edge = (pick: (m: MorphStrip) => number) => {
+    const ws = morph.map(pick);
+    // Streifen ohne Breite zählen nicht (sonst verrutscht die Fahrbahnmitte)
+    const left = leftEdge(morph.map((m, k) => ({ type: m.type, width: ws[k] })).filter((x) => x.width > 1e-6));
+    return [left, left - ws.reduce((s, w) => s + w, 0)];
+  };
+  const [L0, R0] = edge((m) => m.wA), [L1, R1] = edge((m) => m.wB);
+  const tiers = [morph.map((m) => flowing(m.type) && Math.min(m.wA, m.wB) < 0.05), morph.map((m) => flowing(m.type))];
+  const lefts: number[] = [];
+  const widths = tRaw.map((t) => {
+    const w = morph.map((m) => m.wA + (m.wB - m.wA) * ease(m, t));
+    const k = smoothstep(t);
+    const L = L0 + (L1 - L0) * k, T = L - (R0 + (R1 - R0) * k);
+    let d = T - w.reduce((s, x) => s + x, 0);
+    for (const tier of tiers) {
+      if (Math.abs(d) < 1e-6) break;
+      const idx = morph.map((_, j) => j).filter((j) => tier[j]);
+      if (d > 0) {
+        // mehr Platz: an auslaufende bzw. beginnende Fahrstreifen
+        const wt = idx.map((j) => Math.max(morph[j].wA, morph[j].wB));
+        const sum = wt.reduce((s, x) => s + x, 0);
+        if (sum > 0) idx.forEach((j, n) => (w[j] += (d * wt[n]) / sum));
+        if (sum > 0) d = 0;
+      } else {
+        const sum = idx.reduce((s, j) => s + w[j], 0);
+        if (sum <= 0) continue;
+        const f = Math.min(1, -d / sum);
+        for (const j of idx) w[j] -= w[j] * f;
+        d += sum * f;
+      }
+    }
+    // Rest (keine Fahrstreifen): zu gleichen Teilen nach außen
+    lefts.push(L - d / 2);
+    return w;
+  });
   /** Versatz der linken Kante von Streifen j an Punkt i */
   const leftOf = (i: number, j: number) => {
     const w = widths[i];
-    let left = leftEdge(morph.map((m, k) => ({ type: m.type, width: w[k] })));
+    let left = lefts[i];
     for (let k = 0; k < j; k++) left -= w[k];
     return left;
   };
