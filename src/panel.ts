@@ -634,7 +634,7 @@ export class Panel {
     const outer = info ? new Set(info.arms.map((a) => a.armId)) : null;
     // wirksame Regelung je Arm (aus der Darstellung)
     const ruleAt = new Map(info?.arms.map((a) => [a.armId, a.rule ?? 'rbl']) ?? []);
-    const anySignal = control === 'signals' || [...ruleAt.values()].includes('signal');
+    const anySignal = control === 'signals' || Object.values(st.roles ?? {}).includes('signal');
     const arms = members.flatMap((m) => approachesAt(net0, m)).filter((a) => !outer || outer.has(a.armId));
     const laneEdit = this.editor.laneEdit;
     const crossingOptions = Object.entries(CROSSING_LABELS).map(([value, label]) => ({ value: value as Crossing, label }));
