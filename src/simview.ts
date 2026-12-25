@@ -75,8 +75,15 @@ export class SimView {
   private ffDone: (() => void) | null = null;
   private simDone = 0;
   private effAt = 0;
-  private edgeLines: { f: Feature<LineString>; shape: Vec[] }[] = [];
+  private edgeLines: { f: Feature<LineString>; shape: Vec[]; box: [number, number, number, number] }[] = [];
   private markerAt = new Map<string, LngLat>();
+  /** zuletzt an die Karte gegebener Zustand je Kante (Verkehrslage): Stufe·100, Belegt */
+  private shownLevel = new Int16Array(0);
+  /** Name und Lage je Zufahrt (je Netz einmal) */
+  private nameOf = new Map<string, { name: string; lngLat: LngLat }>();
+  private center: Vec | null = null;
+  /** Rechnung bei verstecktem Tab angehalten */
+  private hiddenPause = false;
 
   constructor(
     private map: MapLibre,
@@ -90,6 +97,18 @@ export class SimView {
     });
     map.on('mouseenter', 'sim-entries', () => (map.getCanvas().style.cursor = 'pointer'));
     map.on('mouseleave', 'sim-entries', () => (map.getCanvas().style.cursor = ''));
+    // Verkehrslage der neu sichtbaren Kanten nachtragen
+    map.on('moveend', () => this.overlay && this.level && this.updateLevels());
+    // Tab im Hintergrund: nicht rechnen, beim Zurückkehren weiter
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.running) {
+        this.hiddenPause = true;
+        this.pause();
+      } else if (!document.hidden && this.hiddenPause) {
+        this.hiddenPause = false;
+        this.start();
+      }
+    });
   }
 
   /** läuft eine Simulation (auch pausiert)? — Kurzform für ältere Aufrufer */
@@ -198,6 +217,9 @@ export class SimView {
     this.inFlight = false;
     this.spare = null;
     this.error = null;
+    this.nameOf.clear();
+    this.center = null;
+    this.series = [];
     const w = new Worker(new URL('./simworker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<FromWorker>) => this.receive(e.data);
     w.onerror = (e) => {
@@ -233,6 +255,7 @@ export class SimView {
 
   /** Simulation beenden und Fahrzeuge entfernen */
   stop() {
+    this.hiddenPause = false;
     this.pause();
     this.worker?.terminate();
     this.worker = null;
@@ -274,6 +297,11 @@ export class SimView {
     });
   }
 
+  /** Tests: jeder Schritt im Worker kostet zusätzlich `ms` */
+  debugStepCost(ms: number) {
+    this.post({ t: 'debug', stepCost: ms });
+  }
+
   /** zusätzliche Fahrzeuge verteilen (Lasttest) */
   populate(n: number) {
     this.post({ t: 'populate', n });
@@ -286,7 +314,8 @@ export class SimView {
     this.last = now;
     // Rückstand begrenzen: lieber langsamer als ruckartig nachholen
     this.owed = Math.min(this.owed + wall * this.speed, this.speed * 0.5 + 0.1);
-    if (this.inFlight || !this.worker || this.owed < 1e-3) return;
+    // erst wenn ein ganzer Schritt (0,1 s) fällig ist — sonst antwortet der Worker nur „idle“
+    if (this.inFlight || !this.worker || this.owed < 0.1 - 1e-9) return;
     const dt = this.owed;
     this.owed = 0;
     this.inFlight = true;
@@ -316,7 +345,8 @@ export class SimView {
       this.inFlight = !!this.ffDone;
     } else if (m.t === 'stats') {
       this.stats = m.stats;
-      this.series = m.series;
+      // Verlauf kommt als Zuwachs
+      this.series = m.seriesReset ? m.series : [...this.series, ...m.series].slice(-24 * 60);
       this.level = m.level;
       this.queue = m.queue;
       this.lastCount = m.count;
@@ -343,12 +373,22 @@ export class SimView {
 
   /** Name einer Zufahrt: Straße und Himmelsrichtung vom Netz aus */
   private named(e: EntryInfo): Entry {
-    const road = this.store.project.roads.find((r) => r.id === e.roadId);
-    let cx = 0, cy = 0, n = 0;
-    for (const x of this.net?.nodes.values() ?? []) if (x.kind !== 'end') (cx += x.pos[0]), (cy += x.pos[1]), n++;
-    const a = Math.atan2(e.pos[1] - cy / Math.max(n, 1), e.pos[0] - cx / Math.max(n, 1));
-    const dir = COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
-    return { ...e, name: `${road?.name || 'Straße'} · ${dir}`, lngLat: this.markerAt.get(e.key) ?? this.net!.toLngLat(e.pos) };
+    const k = `${e.id}|${e.roadId}|${e.key}`;
+    let hit = this.nameOf.get(k);
+    if (!hit) {
+      // Mitte des Netzes einmal je Netz
+      if (!this.center) {
+        let cx = 0, cy = 0, n = 0;
+        for (const x of this.net?.nodes.values() ?? []) if (x.kind !== 'end') (cx += x.pos[0]), (cy += x.pos[1]), n++;
+        this.center = [cx / Math.max(n, 1), cy / Math.max(n, 1)];
+      }
+      const road = this.store.road(e.roadId);
+      const a = Math.atan2(e.pos[1] - this.center[1], e.pos[0] - this.center[0]);
+      const dir = COMPASS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+      hit = { name: `${road?.name || 'Straße'} · ${dir}`, lngLat: this.markerAt.get(e.key) ?? this.net!.toLngLat(e.pos) };
+      this.nameOf.set(k, hit);
+    }
+    return { ...e, ...hit };
   }
 
   // ---- Ebenen ------------------------------------------------------------------
@@ -378,8 +418,9 @@ export class SimView {
             filter: filter as any,
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
-              'line-color': ['interpolate', ['linear'], ['get', 'level'], 0, '#c81d25', 0.3, '#f26b21', 0.55, '#f7b32b', 0.8, '#3ecf5a'],
-              'line-opacity': ['case', ['<', ['get', 'lv'], 0], 0.3, ['>', ['get', 'count'], 0], 0.75, 0.25],
+              // Lage je Kante als Feature-Zustand: kein Neuaufbau der Quelle je Kennzahl
+              'line-color': ['interpolate', ['linear'], ['coalesce', ['feature-state', 'level'], 1], 0, '#c81d25', 0.3, '#f26b21', 0.55, '#f7b32b', 0.8, '#3ecf5a'],
+              'line-opacity': ['case', ['<', ['get', 'lv'], 0], 0.3, ['>', ['coalesce', ['feature-state', 'count'], 0], 0], 0.75, 0.25],
               'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 17, 3, 20, 14],
             },
           },
@@ -444,8 +485,12 @@ export class SimView {
       const car = e.lanes.filter((l) => l.cls === 'car');
       const lane = car[Math.floor(car.length / 2)] ?? e.lanes.find((l) => l.cls !== 'ped') ?? e.lanes[0];
       const shape = trim(lane?.shape ?? [], cut(e.from), cut(e.to));
-      return { f: { type: 'Feature', properties: { i, level: 1, count: 0, lv: e.level ?? 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
+      const coordinates = shape.map(net.toLngLat);
+      const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of coordinates) (box[0] = Math.min(box[0], x)), (box[1] = Math.min(box[1], y)), (box[2] = Math.max(box[2], x)), (box[3] = Math.max(box[3], y));
+      return { f: { type: 'Feature', id: i, properties: { i, lv: e.level ?? 0 }, geometry: { type: 'LineString', coordinates } }, shape, box };
     });
+    this.shownLevel = new Int16Array(net.edges.length).fill(-1);
     this.markerAt.clear();
     for (const n of net.nodes.values()) {
       if (n.kind !== 'end') continue;
@@ -458,6 +503,7 @@ export class SimView {
       const out: Vec = [n.pos[0] - ((b[0] - a[0]) / l) * 8, n.pos[1] - ((b[1] - a[1]) / l) * 8];
       this.markerAt.set(n.key, net.toLngLat(out));
     }
+    if (this.map.getSource('sim-traffic')) this.map.removeFeatureState({ source: 'sim-traffic' });
     this.setSource('sim-traffic', { type: 'FeatureCollection', features: this.edgeLines.map((x) => x.f) });
     this.setSource('sim-queue', EMPTY);
     this.drawAreas();
@@ -470,14 +516,9 @@ export class SimView {
   private updateOverlay() {
     const net = this.net;
     if (!net || !this.level || !this.queue) return;
-    const level = this.level, queue = this.queue;
+    const queue = this.queue;
     if (this.overlay) {
-      const counts = this.lastCount;
-      this.edgeLines.forEach(({ f }, i) => {
-        f.properties!.level = Math.round(level[i] * 100) / 100;
-        f.properties!.count = counts?.[i] ?? (level[i] < 1 ? 1 : 0);
-      });
-      this.setSource('sim-traffic', { type: 'FeatureCollection', features: this.edgeLines.map((x) => x.f) });
+      this.updateLevels();
       // Rückstau: das letzte Stück der Spur vor der Haltlinie
       const qs: Feature<LineString>[] = [];
       this.edgeLines.forEach(({ shape }, i) => {
@@ -497,11 +538,33 @@ export class SimView {
   }
 
   private lastCount: Uint16Array | null = null;
+
+  /**
+   * Verkehrslage als Feature-Zustand, nur für Kanten in der Ansicht (mit Rand) und nur, wenn sich
+   * die gezeigte Stufe ändert — die übrigen holt das Verschieben der Karte nach.
+   */
+  private updateLevels() {
+    const level = this.level, counts = this.lastCount;
+    if (!level || !this.map.getSource('sim-traffic')) return;
+    const b = this.map.getBounds();
+    const w = (b.getEast() - b.getWest()) * 0.25, hgt = (b.getNorth() - b.getSouth()) * 0.25;
+    const x0 = b.getWest() - w, x1 = b.getEast() + w, y0 = b.getSouth() - hgt, y1 = b.getNorth() + hgt;
+    const shown = this.shownLevel;
+    this.edgeLines.forEach(({ box }, i) => {
+      if (box[2] < x0 || box[0] > x1 || box[3] < y0 || box[1] > y1) return;
+      const lv = Math.round(level[i] * 100);
+      const count = counts?.[i] ?? (level[i] < 1 ? 1 : 0);
+      const key = count > 0 ? lv + 1000 : lv;
+      if (shown[i] === key) return;
+      shown[i] = key;
+      this.map.setFeatureState({ source: 'sim-traffic', id: i }, { level: lv / 100, count });
+    });
+  }
   /** längste Rückstaus mit Straßennamen */
   queues(n = 5): { name: string; m: number; i: number }[] {
     if (!this.queue || !this.net) return [];
     const out: { name: string; m: number; i: number }[] = [];
-    this.queue.forEach((m, i) => m >= 10 && out.push({ i, m, name: this.store.project.roads.find((r) => r.id === this.net!.edges[i].roadId)?.name || 'Straße' }));
+    this.queue.forEach((m, i) => m >= 10 && out.push({ i, m, name: this.store.road(this.net!.edges[i].roadId)?.name || 'Straße' }));
     return out.sort((a, b) => b.m - a.m).slice(0, n);
   }
 }
