@@ -412,7 +412,7 @@ async function measureSim(name, doc, counts) {
 /** WebGL-Zähler und Nachrichten des Simulations-Workers (vor dem App-Code) */
 function installGpuProbes() {
   const w = window;
-  const G = (w.__gpu = { buffers: new Map(), textures: 0, draws: 0, inst: 0, up: 0, frames: [], msgs: 0, bytes: 0, frameMsgs: 0 });
+  const G = (w.__gpu = { buffers: new Map(), textures: 0, draws: 0, inst: 0, up: 0, drawn: 0, msgs: 0, bytes: 0, frameMsgs: 0 });
   let id = 0;
   for (const C of [w.WebGLRenderingContext, w.WebGL2RenderingContext]) {
     if (!C) continue;
@@ -456,13 +456,11 @@ function installGpuProbes() {
     for (const n of ['drawArrays', 'drawElements']) wrap(n, function (o, a) { G.draws++; return o.apply(this, a); });
     for (const n of ['drawArraysInstanced', 'drawElementsInstanced']) wrap(n, function (o, a) { G.draws++; G.inst++; return o.apply(this, a); });
   }
-  // Zeichenaufrufe je Bild
-  let d0 = 0, i0 = 0;
+  // Bilder mit Zeichenaufrufen
+  let d0 = 0;
   const tick = () => {
-    if (G.draws !== d0) G.frames.push([G.draws - d0, G.inst - i0]);
-    if (G.frames.length > 4000) G.frames.splice(0, 2000);
+    if (G.draws !== d0) G.drawn++;
     d0 = G.draws;
-    i0 = G.inst;
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -550,8 +548,8 @@ const sample = (page, secs) =>
         const S = window.__streetlab, v = S.sim, G = window.__gpu;
         const fr = [];
         let last = performance.now();
-        const t0 = last, s0 = v.stats?.time ?? 0, lt0 = __perf.long.length, f0 = G.frames.length;
-        const g0 = { msgs: G.msgs, bytes: G.bytes, fm: G.frameMsgs, up: G.up };
+        const t0 = last, s0 = v.stats?.time ?? 0, lt0 = __perf.long.length;
+        const g0 = { msgs: G.msgs, bytes: G.bytes, fm: G.frameMsgs, up: G.up, draws: G.draws, inst: G.inst, drawn: G.drawn };
         const f = (now) => {
           fr.push(now - last);
           last = now;
@@ -559,7 +557,7 @@ const sample = (page, secs) =>
           const wall = (now - t0) / 1000;
           fr.sort((a, b) => a - b);
           const long = __perf.long.slice(lt0);
-          const dc = G.frames.slice(f0);
+          const nd = Math.max(1, G.drawn - g0.drawn);
           let bufBytes = 0;
           for (const n of G.buffers.values()) bufBytes += n;
           const layers = [v.layerDown, v.layer, v.layerUp];
@@ -573,8 +571,8 @@ const sample = (page, secs) =>
             rate: ((v.stats?.time ?? 0) - s0) / wall,
             effective: v.effective,
             vehicles: v.stats?.vehicles ?? 0,
-            draws: dc.length ? dc.reduce((a, d) => a + d[0], 0) / dc.length : 0,
-            instDraws: dc.length ? dc.reduce((a, d) => a + d[1], 0) / dc.length : 0,
+            draws: (G.draws - g0.draws) / nd,
+            instDraws: (G.inst - g0.inst) / nd,
             drawnVehicles: layers.reduce((a, l) => a + (l.drawn ?? 0), 0),
             buffers: G.buffers.size,
             bufMB: bufBytes / 1048576,
