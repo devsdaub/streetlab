@@ -2029,8 +2029,28 @@ export class Simulation {
       for (let s = 0; s <= t.length; s += 1) out.push({ p: pose(t, s).p, s });
       return out;
     };
+    /** Rasterweite: Abstände bis 4 m liegen in den 3 × 3 Nachbarzellen */
+    const CELL = 4;
     for (const list of byNode.values()) {
       const samples = new Map(list.map((t) => [t, sample(t)]));
+      const boxes = new Map<Track, [number, number, number, number]>();
+      /** je Fahrweg: Punkte nach Zellen (dicht, ab Zelle c0/r0, nx × ny) */
+      const grids = new Map<Track, { box: [number, number, number, number]; c0: number; r0: number; nx: number; ny: number; cells: number[][] }>();
+      for (const [t, pts] of samples) {
+        const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const { p } of pts) {
+          box[0] = Math.min(box[0], p[0]);
+          box[1] = Math.min(box[1], p[1]);
+          box[2] = Math.max(box[2], p[0]);
+          box[3] = Math.max(box[3], p[1]);
+        }
+        const c0 = Math.floor(box[0] / CELL), r0 = Math.floor(box[1] / CELL);
+        const nx = Math.max(1, Math.floor(box[2] / CELL) - c0 + 1), ny = Math.max(1, Math.floor(box[3] / CELL) - r0 + 1);
+        const cells: number[][] = Array.from({ length: nx * ny }, () => []);
+        pts.forEach(({ p }, k) => cells[(Math.floor(p[0] / CELL) - c0) * ny + Math.floor(p[1] / CELL) - r0]?.push(k));
+        boxes.set(t, box);
+        grids.set(t, { box, c0, r0, nx, ny, cells });
+      }
       for (let i = 0; i < list.length; i++)
         for (let j = i + 1; j < list.length; j++) {
           const X = list[i], Y = list[j];
@@ -2051,6 +2071,33 @@ export class Simulation {
           }
           // jede Kreuzungsstelle, auch eine zweite
           let inZone = false;
+          if (!sameStart) {
+            // gleiches Ergebnis wie unten, aber nur Nachbarn aus dem Raster statt aller Punkte
+            const gy = grids.get(Y)!, bx = boxes.get(X)!, by = gy.box;
+            if (by[0] - bx[2] >= 2.2 || bx[0] - by[2] >= 2.2 || by[1] - bx[3] >= 2.2 || bx[1] - by[3] >= 2.2) continue;
+            for (const a of sx) {
+              const ci = Math.floor(a.p[0] / CELL) - gy.c0, cj = Math.floor(a.p[1] / CELL) - gy.r0;
+              let first = -1, near = false;
+              for (let di = ci - 1; di <= ci + 1; di++)
+                for (let dj = cj - 1; dj <= cj + 1; dj++) {
+                  if (di < 0 || dj < 0 || di >= gy.nx || dj >= gy.ny) continue;
+                  for (const k of gy.cells[di * gy.ny + dj]) {
+                    const b = sy[k];
+                    const d = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
+                    if (d <= 4) near = true;
+                    if (d < 2.2 && (first < 0 || k < first)) first = k;
+                  }
+                }
+              const hitB = first >= 0 ? sy[first] : null;
+              if (hitB && !inZone) {
+                (X.conflicts ??= []).push({ other: Y, mine: a.s, theirs: hitB.s });
+                (Y.conflicts ??= []).push({ other: X, mine: hitB.s, theirs: a.s });
+              }
+              if (hitB) inZone = true;
+              else if (!near) inZone = false;
+            }
+            continue;
+          }
           for (const a of sx) {
             hit = null;
             let near = Infinity;
