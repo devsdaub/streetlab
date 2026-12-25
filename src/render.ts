@@ -696,9 +696,9 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
 }
 
 /** Kreuzungsbereich: Verbindungsstücke bis zu dieser Länge (m) können Knoten zusammenfassen */
-const CLUSTER_MAX = 40;
+const CLUSTER_MAX = 25;
 /** größter Abstand zweier Knoten eines Bereichs (m) */
-const CLUSTER_SPAN = 50;
+const CLUSTER_SPAN = 35;
 /** Verbindungsstücke liegen um so viel tiefer */
 const INNER_RANK = 10;
 /** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */

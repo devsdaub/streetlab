@@ -80,6 +80,8 @@ export interface ConnDef {
   /** übersprungene kurze Spur vor bzw. hinter dem Knoten (Fahrweg folgt ihr; nur beim Aufbau) */
   viaIn?: LaneDef;
   viaOut?: LaneDef;
+  /** Mittelteil auf den Verbindungsstücken eines Bereichs (nur beim Aufbau) */
+  mid?: Vec[];
 }
 
 export interface Network {
@@ -253,7 +255,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       const arm = info.arms.find((a) => a.armId === inL.armId);
       const role = arm?.role;
       const unsig = nd?.control === 'signals' && arm?.rule !== undefined && arm.rule !== 'signal';
-      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}), ...(unsig ? { unsignalled: true } : {}) });
+      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}), ...(unsig ? { unsignalled: true } : {}), ...(link.mid ? { mid: link.mid.map(proj.fwd) } : {}) });
     }
   }
 
@@ -296,7 +298,13 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   rerootShortExits(edges, nodes, conns);
   rerootShortArms(edges, nodes, conns);
   blendPasses(edges, nodes, conns);
-  fitToLanes(edges, nodes, conns);
+  // nicht befahrbare Flächen je Knoten (Fahrwege weichen ihnen aus)
+  const walls = new Map<string, Wall[]>();
+  for (const info of junctionInfo.values()) {
+    const n = nodes.get(info.key);
+    if (n && info.walls?.length && !walls.has(n.id)) walls.set(n.id, info.walls.map((r) => wallOf(r.map(proj.fwd))));
+  }
+  fitToLanes(edges, nodes, conns, walls);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
 }
 
@@ -363,7 +371,7 @@ const TURN_R = { right: 8, left: 12 };
  * Bogen so eng wie üblich, damit der Weg nicht über die Ecke schneidet. Sonst kubische Bézier
  * mit Griffen von einem Drittel des Abstands (Spurversatz, geradeaus).
  */
-export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec): Vec[] {
+export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec, rs = 1, hs = 1 / 3): Vec[] {
   const dist = Math.hypot(B[0] - A[0], B[1] - A[1]);
   if (dist < 0.05) return [A, B];
   const cos = Math.max(-1, Math.min(1, ta[0] * tb[0] + ta[1] * tb[1]));
@@ -375,7 +383,7 @@ export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec): Vec[] {
     const u = (dx * tb[1] - dy * tb[0]) / den, w = (ta[0] * dy - ta[1] * dx) / den;
     if (u > 0.5 && w > 0.5) {
       const half = Math.tan(theta / 2);
-      const T = Math.min(u, w, (den < 0 ? TURN_R.right : TURN_R.left) * half);
+      const T = Math.min(u, w, (den < 0 ? TURN_R.right : TURN_R.left) * rs * half);
       const A1: Vec = [A[0] + ta[0] * (u - T), A[1] + ta[1] * (u - T)], B1: Vec = [B[0] - tb[0] * (w - T), B[1] - tb[1] * (w - T)];
       const k = ((4 / 3) * Math.tan(theta / 4)) / half;
       const line = (p: Vec, q: Vec) => {
@@ -394,8 +402,39 @@ export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec): Vec[] {
       return out;
     }
   }
-  const h = dist / 3;
+  const h = dist * hs;
   return cubic(A, ta, h, B, tb, h, Math.max(12, Math.min(40, Math.ceil(dist * 2))));
+}
+
+/** Ausweichbögen: Radius- und Grifffaktor */
+const CURVE_TRIES: [number, number][] = [[0.6, 0.25], [0.4, 0.2], [1.5, 0.45], [2.2, 0.55], [0.25, 0.15]];
+
+interface Wall {
+  r: Vec[];
+  bb: [number, number, number, number];
+}
+function wallOf(r: Vec[]): Wall {
+  const bb: Wall['bb'] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of r) (bb[0] = Math.min(bb[0], x)), (bb[1] = Math.min(bb[1], y)), (bb[2] = Math.max(bb[2], x)), (bb[3] = Math.max(bb[3], y));
+  return { r, bb };
+}
+function inRing([x, y]: Vec, r: Vec[]): boolean {
+  let c = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+/** Länge (m) eines Wegs über nicht befahrbaren Flächen */
+function wallHit(pts: Vec[], ws: Wall[]): number {
+  const L = length(pts);
+  let hit = 0;
+  for (let s = 1; s < L - 1; s += 0.25) {
+    const p = poseAt(pts, s).p;
+    if (ws.some((w) => p[0] >= w.bb[0] && p[0] <= w.bb[2] && p[1] >= w.bb[1] && p[1] <= w.bb[3] && inRing(p, w.r))) hit += 0.25;
+  }
+  return hit;
 }
 
 /** Summe der Richtungsänderungen entlang der Linie (Grad) */
@@ -413,7 +452,7 @@ function turning(pts: Vec[]): number {
  * Fahrwege durch Kreuzungen beginnen auf der Zufahrtsspur und enden auf der Zielspur, jeweils in
  * Spurrichtung (Spur und Fahrweg sind eine Linie).
  */
-function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
+function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[], walls = new Map<string, Wall[]>()) {
   // Kreisverkehr: Weg auf der Kreisfahrbahn bleibt (ringPath)
   const ring = new Set([...nodes.values()].filter((n) => n.ring && n.kind === 'junction').map((n) => n.id));
   const toOf = new Map(edges.map((e) => [e.id, e.to]));
@@ -460,7 +499,26 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
       });
       Q = poseAt(v, sv);
     }
-    const pts = [...head.slice(0, -1), ...laneCurve(P.p, P.t, Q.p, Q.t), ...tail.slice(1)];
+    const M = f.c.mid && f.c.mid.length >= 2 ? f.c.mid : null;
+    const dirOf = (p: Vec, q: Vec): Vec => {
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      return [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+    };
+    const make = (rs: number, hs: number) =>
+      M
+        ? [...head.slice(0, -1), ...laneCurve(P.p, P.t, M[0], dirOf(M[0], M[1]), rs, hs).slice(0, -1), ...M.slice(0, -1), ...laneCurve(M[M.length - 1], dirOf(M[M.length - 2], M[M.length - 1]), Q.p, Q.t, rs, hs), ...tail.slice(1)]
+        : [...head.slice(0, -1), ...laneCurve(P.p, P.t, Q.p, Q.t, rs, hs), ...tail.slice(1)];
+    let pts = make(1, 1 / 3);
+    // über Gehweg oder Insel: anderer Bogen, der frei bleibt
+    const ws = walls.get(toOf.get(f.c.from) ?? '');
+    if (ws) {
+      let best = wallHit(pts, ws);
+      for (const [rs, hs] of CURVE_TRIES) {
+        if (best < 0.25) break;
+        const q = make(rs, hs), h = wallHit(q, ws);
+        if (h < best - 0.25) [pts, best] = [q, h];
+      }
+    }
     // Kehre oder Schleife: entfällt, wenn die Spur noch anders weiterführt
     if ((A.t[0] * B.t[0] + A.t[1] * B.t[1] < Math.cos((165 * Math.PI) / 180) || turning(pts) > 200) && left.get(f.li)! > 1) {
       kehre.add(f.c);
@@ -471,7 +529,7 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
     if (f.c.stop && sOn(f.li.shape, f.c.stop) > s0) f.c.stop = A.p;
   }
   for (let i = conns.length - 1; i >= 0; i--) if (kehre.has(conns[i])) conns.splice(i, 1);
-  for (const c of conns) delete c.viaIn, delete c.viaOut;
+  for (const c of conns) delete c.viaIn, delete c.viaOut, delete c.mid;
 }
 
 /**

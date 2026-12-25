@@ -136,7 +136,9 @@ export interface JunctionInfo {
   arms: { armId: string; roadId: string; ang: number; node: string; role?: SignRole; rule?: ArmRole }[];
   /** Fahrstreifen-Enden am Kreuzungsrand (bike = Radstreifen) */
   lanes: { id: string; armId: string; kind: 'in' | 'out'; bike: boolean; pos: LngLat; stop?: LngLat }[];
-  links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[] }[];
+  links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[]; mid?: LngLat[] }[];
+  /** nicht befahrbare Flächen im Bereich (Gehweg, Grün, Insel) */
+  walls?: LngLat[][];
 }
 
 export interface JunctionResult {
@@ -371,6 +373,9 @@ function sideLayout(A: ArmStrip[], B: ArmStrip[]) {
 }
 
 /** Kennung eines Zug-Endes am Knoten (Eigenschaft `arm`) */
+/** Flächenarten, über die kein Fahrweg führt */
+const WALL_KINDS = new Set(['sidewalk', 'green', 'median', 'island']);
+
 export const armKey = (a: { segId: string; atStart: boolean }) => `${a.segId}|${a.atStart ? 1 : 0}`;
 
 export function buildJunction(
@@ -555,7 +560,9 @@ export function buildJunction(
     if (Math.abs(a) < 0.004) return; // doppelte Fläche: unter 0,002 m² ist nichts zu sehen
     // Flächen ohne gefaltete Ecken (Markierungen sind einfache Formen)
     const shape = to === res.surfaces && pts.length > 3 ? simpleRing(dedupe(pts, 0.01)) : pts;
-    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}), ...(armTag ? { arm: armTag } : {}) }, geometry: { type: 'Polygon', coordinates: [ring(shape)] } });
+    const coords = ring(shape);
+    if (to === res.surfaces && kind && WALL_KINDS.has(kind)) (res.info.walls ??= []).push(coords);
+    to.push({ type: 'Feature', properties: { node: key, color, rank, ...(kind ? { kind } : {}), ...(armTag ? { arm: armTag } : {}) }, geometry: { type: 'Polygon', coordinates: [coords] } });
   };
   const anyCw = arms.some((a) => a.hasCw);
 
@@ -996,10 +1003,72 @@ export function buildJunction(
   const touching = (p: ArmStrip, q: ArmStrip) => Math.abs(p.r - q.l) < 0.05 || Math.abs(q.r - p.l) < 0.05;
   const span = (p: ArmStrip, q: ArmStrip): ArmStrip => ({ ...p, l: Math.max(p.l, q.l), r: Math.min(p.r, q.r) });
   const paired = new Set<(typeof links)[number]>();
+  // Bereich aus mehreren Knoten: Kfz folgen den Verbindungsstücken
+  const hops = new Map<string, { a: Arm; tw: Arm }[]>();
+  if (cluster && !roundabout)
+    for (const a of arms) {
+      if (!a.internal) continue;
+      const tw = arms.find((b) => b !== a && b.internal && b.segId === a.segId && b.atStart !== a.atStart);
+      if (tw && outLanes(a).length) hops.set(a.node ?? key, [...(hops.get(a.node ?? key) ?? []), { a, tw }]);
+    }
+  /** Weg über die Verbindungsstücke von Knoten m nach Knoten z (Breitensuche) */
+  const routeOf = (m: string, z: string) => {
+    const prev = new Map<string, { a: Arm; tw: Arm; from: string } | null>([[m, null]]);
+    const queue = [m];
+    while (queue.length && !prev.has(z)) {
+      const k = queue.shift()!;
+      for (const h of hops.get(k) ?? []) {
+        const o = h.tw.node ?? key;
+        if (prev.has(o)) continue;
+        prev.set(o, { ...h, from: k });
+        queue.push(o);
+      }
+    }
+    if (!prev.has(z)) return null;
+    const out: { a: Arm; tw: Arm }[] = [];
+    for (let k = z, h = prev.get(z); h; k = h.from, h = prev.get(k)) out.unshift(h);
+    return out;
+  };
+  const bez = (P: Vec, tp: Vec, Q: Vec, tq: Vec) => {
+    const h = Math.hypot(Q[0] - P[0], Q[1] - P[1]) * 0.4;
+    const p1 = add(P, mul(tp, h)), p2 = add(Q, mul(tq, -h));
+    return Array.from({ length: 9 }, (_, i) => {
+      const u = i / 8, v = 1 - u;
+      return [v * v * v * P[0] + 3 * v * v * u * p1[0] + 3 * v * u * u * p2[0] + u * u * u * Q[0], v * v * v * P[1] + 3 * v * v * u * p1[1] + 3 * v * u * u * p2[1] + u * u * u * Q[1]] as Vec;
+    });
+  };
+  /** Fahrweg über die Verbindungsstücke: Weg und Mittelteil (auf den Stücken) */
+  const routed = (k: (typeof links)[number]): { pts: Vec[]; mid: Vec[] } | null => {
+    const m = k.from.node ?? key, z = k.to.node ?? key;
+    if (m === z || isBike(k.inL)) return null;
+    const r = routeOf(m, z);
+    if (!r?.length) return null;
+    const mid: Vec[] = [];
+    const pts: Vec[] = [];
+    let P = laneEnd(k.from, k.inL).p, tp = mul(laneEnd(k.from, k.inL).t, -1);
+    for (const { a, tw } of r) {
+      const O = outLanes(a);
+      // Spur auf dem Stück: Reihenfolge der Zufahrtsspuren bleibt
+      const Lx = inLanes(k.from), i = Lx.indexOf(k.inL);
+      const j = Lx.length > 1 && i >= 0 ? Math.round((i * (O.length - 1)) / (Lx.length - 1)) : k.move === 'left' ? 0 : k.move === 'right' ? O.length - 1 : Math.floor((O.length - 1) / 2);
+      const s0 = a.trim, s1 = a.len - tw.trim;
+      if (s1 - s0 < 1) return null;
+      const seg = offsetPolyline(slicePolyline(a.local, s0, s1), (O[j].l + O[j].r) / 2);
+      const t0 = add(seg[1], mul(seg[0], -1)), n0 = Math.hypot(t0[0], t0[1]) || 1;
+      pts.push(...bez(P, tp, seg[0], mul(t0, 1 / n0)).slice(0, -1), ...seg);
+      mid.push(...seg);
+      const t1 = add(seg[seg.length - 1], mul(seg[seg.length - 2], -1)), n1 = Math.hypot(t1[0], t1[1]) || 1;
+      [P, tp] = [seg[seg.length - 1], mul(t1, 1 / n1)];
+    }
+    const B = laneEnd(k.to, k.outL);
+    pts.push(...bez(P, tp, B.p, B.t).slice(1));
+    return { pts, mid };
+  };
   for (const k of links) {
-    const pts = curve(k);
+    const via = routed(k);
+    const pts = via?.pts ?? curve(k);
     const bike = isBike(k.inL);
-    res.info.links.push({ from: k.inL.id, to: k.outL.id, move: k.move, bike, pts: pts.map(proj.inv) });
+    res.info.links.push({ from: k.inL.id, to: k.outL.id, move: k.move, bike, pts: pts.map(proj.inv), ...(via ? { mid: via.mid.map(proj.inv) } : {}) });
     if (bike) {
       // Radfurt entlang der Verbindung: grünes Band mit unterbrochenen Rändern
       if (!st.bikeCrossing || furtOf.get(k.inL.id) !== k || paired.has(k)) continue;
