@@ -170,6 +170,8 @@ export class Panel {
               setBasemap(this.map, this.basemap);
               p.basemap = this.basemap;
               this.store.scheduleSave();
+              // Hinweis und Regler neu aufbauen
+              this.render();
             },
             'basemap',
           ),
