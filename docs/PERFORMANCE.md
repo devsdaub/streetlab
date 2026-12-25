@@ -302,6 +302,7 @@ Simulationsstart (Klick bis erstes Bild):
   osm10k 0,7 s), ebenso der Neuaufbau nach einer Bearbeitung bei laufender Simulation.
 - **Adaptive Qualität** greift nur während der Simulation und nicht beim Bewegen der Karte oder
   solange Kacheln laden; Dekor wird als Ganzes ausgeblendet (Bäume und parkende Autos tragen keine
-  eigene Kennung in den Flächen). In den Messungen oben war sie aus; auf dem Messrechner bleibt sie
-  bei fester Ansicht auf Stufe 0.
+  eigene Kennung in den Flächen). In den Messungen oben war sie aus. Eine frühere Fassung stufte beim
+  Umschalten der Ansicht (Kacheln laden) bis auf Stufe 5 ab; seitdem zählen Bilder beim Bewegen und
+  Laden nicht mehr und es braucht drei langsame Sekunden in Folge.
 - Heap des Simulations-Workers nicht gemessen (`performance.memory` fehlt im Worker).
