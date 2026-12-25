@@ -836,7 +836,8 @@ export function buildJunction(
   const moveOf = (from: Arm, to: Arm): Move | null => {
     if (from === to) return null;
     const t = shortSweep(from.ang + Math.PI, to.ang);
-    if (Math.abs(t) > 160 * DEG) return null;
+    // keine Kehren (Wenden über die Kreuzung)
+    if (Math.abs(t) > 150 * DEG) return null;
     return Math.abs(t) < 40 * DEG ? 'straight' : t > 0 ? 'left' : 'right';
   };
   const allowed = (l: ArmStrip, i: number, n: number): Set<Move> => {
@@ -884,9 +885,52 @@ export function buildJunction(
         }
         for (const m of ['left', 'straight', 'right'] as Move[]) {
           if (!allowedHere(l, i, L.length).has(m)) continue;
-          const Lm = L.filter((q, k) => !st.connections?.[q.id] && allowedHere(q, k, L.length).has(m));
-          const idx = Lm.indexOf(l);
+          let Lm = L.filter((q, k) => !st.connections?.[q.id] && allowedHere(q, k, L.length).has(m));
+          let idx = Lm.indexOf(l);
+          // mehrere Ausfahrten derselben Richtung (Gabel): Spuren der Reihe nach aufteilen
+          const Y = ext.filter((y) => moveOf(x, y) === m && outLanes(y, bike).length);
+          let only: Arm | null = null;
+          if (Y.length >= 2 && Lm.length >= Y.length) {
+            const sweep = (y: Arm) => shortSweep(x.ang + Math.PI, y.ang);
+            Y.sort((a, b) => sweep(b) - sweep(a));
+            const w = Y.map((y) => outLanes(y, bike).length), tot = w.reduce((a, b) => a + b, 0);
+            const pick = (k: number, q: ArmStrip) => {
+              if (q.turn && !q.turn.includes('straight') && q.turn !== 'all') return q.turn.includes('left') ? 0 : Y.length - 1;
+              let acc = 0;
+              const p = ((k + 0.5) / Lm.length) * tot;
+              for (let e = 0; e < Y.length; e++) if ((acc += w[e]) >= p) return e;
+              return Y.length - 1;
+            };
+            const ex = Lm.map((q, k) => pick(k, q));
+            // jede Ausfahrt mindestens eine Spur, Reihenfolge bleibt
+            for (let e = 0; e < Y.length; e++)
+              if (!ex.includes(e)) {
+                const k = e === 0 ? 0 : e === Y.length - 1 ? Lm.length - 1 : ex.findIndex((v) => v > e);
+                if (k >= 0) ex[k] = e;
+              }
+            for (let k = 1; k < ex.length; k++) ex[k] = Math.max(ex[k], ex[k - 1]);
+            only = Y[ex[idx]];
+            Lm = Lm.filter((_, k) => ex[k] === ex[idx]);
+            idx = Lm.indexOf(l);
+          }
+          // geradeaus auf eine schmalere Ausfahrt: nur so viele Spuren wie dort ankommen (Spuren mit
+          // weiterer Richtung geben geradeaus ab, von außen nach innen); reine Geradeausspuren bleiben
+          if (m === 'straight' && Y.length === 1 && Lm.length > outLanes(Y[0], bike).length && !l.turn) {
+            const n = outLanes(Y[0], bike).length;
+            const pure = (q: ArmStrip) => {
+              const k = L.indexOf(q);
+              const a = allowedHere(q, k, L.length);
+              return a.size === 1 || !!q.turn;
+            };
+            const keep = new Set(Lm.filter(pure));
+            const mid = (Lm.length - 1) / 2;
+            for (const q of Lm.slice().sort((a, b) => Math.abs(Lm.indexOf(a) - mid) - Math.abs(Lm.indexOf(b) - mid))) if (keep.size < n) keep.add(q);
+            if (!keep.has(l)) continue;
+            Lm = Lm.filter((q) => keep.has(q));
+            idx = Lm.indexOf(l);
+          }
           for (const y of ext.filter((y) => moveOf(x, y) === m)) {
+            if (only && y !== only) continue;
             const O = outLanes(y, bike);
             if (!O.length) continue;
             const j =
