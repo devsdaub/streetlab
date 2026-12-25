@@ -836,7 +836,8 @@ export function buildJunction(
   const moveOf = (from: Arm, to: Arm): Move | null => {
     if (from === to) return null;
     const t = shortSweep(from.ang + Math.PI, to.ang);
-    if (Math.abs(t) > 160 * DEG) return null;
+    // keine Kehren (Wenden über die Kreuzung)
+    if (Math.abs(t) > 150 * DEG) return null;
     return Math.abs(t) < 40 * DEG ? 'straight' : t > 0 ? 'left' : 'right';
   };
   const allowed = (l: ArmStrip, i: number, n: number): Set<Move> => {

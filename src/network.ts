@@ -418,12 +418,22 @@ function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
       l.length = length(l.shape);
     }
   }
+  const kehre = new Set<ConnDef>();
+  const left = new Map<LaneDef, number>();
+  for (const f of fit) left.set(f.li, (left.get(f.li) ?? 0) + 1);
   for (const f of fit) {
     const s0 = f.s0 - (cut.get(f.li) ?? 0), s1 = f.s1 - (cut.get(f.lo) ?? 0);
     const A = poseAt(f.li.shape, Math.max(0, Math.min(f.li.length, s0))), B = poseAt(f.lo.shape, Math.max(0, Math.min(f.lo.length, s1)));
+    // Kehre (Spuren fast gegenläufig): entfällt, wenn die Spur noch anders weiterführt
+    if (A.t[0] * B.t[0] + A.t[1] * B.t[1] < Math.cos((165 * Math.PI) / 180) && left.get(f.li)! > 1) {
+      kehre.add(f.c);
+      left.set(f.li, left.get(f.li)! - 1);
+      continue;
+    }
     f.c.pts = laneCurve(A.p, A.t, B.p, B.t);
     if (f.c.stop && sOn(f.li.shape, f.c.stop) > s0) f.c.stop = A.p;
   }
+  for (let i = conns.length - 1; i >= 0; i--) if (kehre.has(conns[i])) conns.splice(i, 1);
 }
 
 /**
