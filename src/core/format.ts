@@ -98,6 +98,12 @@ export function repairNet(net: Net): number {
       if (next) c.structures = next;
       else delete c.structures;
     }
+    if (c.islands !== undefined) {
+      const ok = Array.isArray(c.islands) ? c.islands.filter((f) => Number.isFinite(f) && f >= 0 && f <= 1).sort((a, b) => a - b) : [];
+      if (!Array.isArray(c.islands) || ok.length !== c.islands.length) fixed++;
+      if (ok.length) c.islands = ok;
+      else delete c.islands;
+    }
     if (c.filters !== undefined) {
       const ok = Array.isArray(c.filters) ? c.filters.filter((f) => Number.isFinite(f) && f >= 0 && f <= 1).sort((a, b) => a - b) : [];
       if (!Array.isArray(c.filters) || ok.length !== c.filters.length) fixed++;

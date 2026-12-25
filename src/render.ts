@@ -1,3 +1,4 @@
+import { islandFeatures } from './islands';
 import type { Feature, FeatureCollection, Polygon } from 'geojson';
 import {
   band,
@@ -2389,8 +2390,8 @@ export class RoadRenderer {
   private updateFilters(roadId: string) {
     const road = this.roads.get(roadId);
     const key = `f:${roadId}`;
-    if (!road?.filters?.length) return this.setItem(key, null);
-    this.setItem(key, { feats: { surfaces: [], markings: [], decor: filterFeatures(road) }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [] });
+    if (!road?.filters?.length && !road?.islands?.length) return this.setItem(key, null);
+    this.setItem(key, { feats: { surfaces: [], markings: [], decor: [...filterFeatures(road), ...islandFeatures(road)] }, chunk: chunkAt(road.points[0]), roads: [roadId], nodes: [] });
   }
 
   /**
