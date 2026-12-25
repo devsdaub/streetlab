@@ -197,16 +197,21 @@ export function measure(net, data) {
     if (d1 > LIMIT.offset) out.b.push(`Fahrweg endet ${d1.toFixed(2)} m neben der Spur (${c.from}:${c.fromLane}→${c.to}:${c.toLane})`);
   }
 
-  // (c) keine Fahrwege über Insel, Mittelstreifen, Gehweg (gleiche Ebene)
+  // (c) keine Fahrwege über Insel, Mittelstreifen, Gehweg (gleiche Ebene); zählt die oberste
+  // Fläche (Rang wie in der Karte): von Kreuzungsasphalt verdeckter Gehweg ist keiner
   const WALK = new Set(['sidewalk', 'green', 'median', 'island']);
   const walls = built.surfaces.features
-    .filter((f) => WALK.has(f.properties.kind ?? f.properties.type))
     .map((f) => {
       const r = f.geometry.coordinates[0].map(L);
       let bb = [Infinity, Infinity, -Infinity, -Infinity];
       for (const [x, y] of r) bb = [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)];
-      return { r, bb, lv: f.properties.lv ?? 0, kind: f.properties.kind ?? f.properties.type };
+      return { r, bb, lv: f.properties.lv ?? 0, kind: f.properties.kind ?? f.properties.type, rank: f.properties.rank ?? 0 };
     });
+  const topAt = (p, lv) => {
+    let top = null;
+    for (const x of walls) if (x.lv === lv && p[0] >= x.bb[0] && p[0] <= x.bb[2] && p[1] >= x.bb[1] && p[1] <= x.bb[3] && (!top || x.rank > top.rank) && insideRing(p, x.r)) top = x;
+    return top && WALK.has(top.kind) ? top : null;
+  };
   for (const { t } of conns) {
     const lv = t.conn.from.level ?? 0;
     const c = cumOf(t.pts), Lc = c[c.length - 1];
@@ -216,7 +221,7 @@ export function measure(net, data) {
       while (i < c.length - 1 && c[i] < s) i++;
       const u = (s - c[i - 1]) / (c[i] - c[i - 1] || 1);
       const p = [t.pts[i - 1][0] + (t.pts[i][0] - t.pts[i - 1][0]) * u, t.pts[i - 1][1] + (t.pts[i][1] - t.pts[i - 1][1]) * u];
-      const w = walls.find((x) => x.lv === lv && p[0] >= x.bb[0] && p[0] <= x.bb[2] && p[1] >= x.bb[1] && p[1] <= x.bb[3] && insideRing(p, x.r));
+      const w = topAt(p, lv);
       if (w) (inside += 0.25), (kind = w.kind);
     }
     if (inside > LIMIT.inside) out.c.push(`Fahrweg ${inside.toFixed(1)} m über ${kind} (${t.id})`);
