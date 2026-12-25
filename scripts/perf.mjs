@@ -620,6 +620,12 @@ async function measureSim3d(name, doc) {
       await window.__streetlab.settled(600000);
     }, doc);
     const center = doc.view.center;
+    // feste Qualität für vergleichbare Zahlen (adaptiv nur im Dauerlauf mit --adaptive)
+    const adaptive = args.includes('--adaptive');
+    await page.evaluate((on) => {
+      const Q = window.__streetlab.quality;
+      if (Q) (Q.enabled = on), Q.set(0);
+    }, adaptive);
     await page.evaluate((c) => void window.__streetlab.map.jumpTo({ center: c, zoom: 16.5 }), center);
     await settled(page);
     // ---- Start: Netz aufbauen, Worker, erstes Bild

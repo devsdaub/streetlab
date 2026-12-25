@@ -37,15 +37,21 @@ export class Quality {
       this.raf = requestAnimationFrame(tick);
       const dt = now - this.last;
       this.last = now;
-      // nur während der Simulation (dann zeichnet die Karte ständig); Ausreißer nach Pausen nicht
+      // nur während der Simulation (dann zeichnet die Karte ständig); nicht beim Bewegen der Karte
+      // oder Laden von Kacheln (vorübergehend), keine Ausreißer nach Pausen
       if (!this.sim.running || document.hidden || dt > 1000) return;
+      if (this.map.isMoving() || !this.map.areTilesLoaded()) {
+        this.frames = [];
+        this.slow = 0;
+        return;
+      }
       this.frames.push(dt);
       if (this.frames.reduce((a, b) => a + b, 0) >= 1000) this.evaluate(now);
     };
     this.raf = requestAnimationFrame(tick);
   }
 
-  /** je Sekunde: zu langsam (zwei Sekunden in Folge) eine Stufe ab, schnell (zehn) eine zurück */
+  /** je Sekunde: zu langsam (drei Sekunden in Folge) eine Stufe ab, schnell (zehn) eine zurück */
   private evaluate(now: number) {
     const f = this.frames.sort((a, b) => a - b);
     this.p95 = f[Math.min(f.length - 1, Math.floor(f.length * 0.95))];
@@ -54,7 +60,7 @@ export class Quality {
     if (this.p95 > SLOW) (this.slow++, (this.fast = 0));
     else if (this.p95 < FAST) (this.fast++, (this.slow = 0));
     else this.slow = this.fast = 0;
-    if (this.slow >= 2 && this.level < QUALITY_STEPS.length - 1 && now - this.lastChange > 1500) this.set(this.level + 1, now);
+    if (this.slow >= 3 && this.level < QUALITY_STEPS.length - 1 && now - this.lastChange > 1500) this.set(this.level + 1, now);
     else if (this.fast >= 10 && this.level > 0 && now - this.lastChange > 10000) this.set(this.level - 1, now);
   }
 

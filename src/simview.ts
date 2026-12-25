@@ -362,7 +362,7 @@ export class SimView {
     const buf = this.spare;
     this.spare = null;
     for (const l of this.layers) l.rate = this.speed;
-    this.post({ t: 'advance', dt, budget: 28, buf: buf ?? undefined }, buf ? [buf] : []);
+    this.post({ t: 'advance', dt, budget: 50, buf: buf ?? undefined }, buf ? [buf] : []);
   }
 
   private receive(m: FromWorker) {

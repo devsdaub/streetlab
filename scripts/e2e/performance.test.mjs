@@ -1,6 +1,6 @@
 // Leistung: Bearbeiten baut nur Betroffenes neu, große Netze öffnen zügig, nur die Umgebung der
 // Ansicht wird gebaut, weit draußen zeigt die Übersicht. Zeitgrenzen großzügig (Rechner verschieden).
-import { test } from './lib.mjs';
+import { expect as expectFn, test } from './lib.mjs';
 import { synthDoc } from '../perfnet.mjs';
 
 const stats = (app) => app.ev(() => window.__streetlab.renderStats());
@@ -125,7 +125,7 @@ async function simOn(app, doc, n) {
     s.start();
     s.populate(n);
   }, n);
-  await expect.poll(() => app.ev((n) => (window.__streetlab.sim.stats?.vehicles ?? 0) >= n * 0.7, n), { timeout: 60000, message: 'Fahrzeuge verteilt' });
+  await expectFn.poll(() => app.ev((n) => (window.__streetlab.sim.stats?.vehicles ?? 0) >= n * 0.7, n), { timeout: 60000, message: 'Fahrzeuge verteilt' });
 }
 
 test('Zeitraffer drosselt sich selbst: teurer Schritt, Bildzeit bleibt begrenzt', { timeout: 120000 }, async ({ app, expect }) => {
