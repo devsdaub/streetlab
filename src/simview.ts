@@ -345,8 +345,13 @@ export class SimView {
   private loop = (now: number) => {
     if (!this.running) return;
     this.raf = requestAnimationFrame(this.loop);
-    const wall = Math.min(0.25, (now - this.last) / 1000);
-    this.last = now;
+    this.kick(now);
+  };
+
+  /** fällige Zeit anrechnen und, wenn kein Auftrag läuft, den nächsten an den Worker geben */
+  private kick(now: number) {
+    const wall = Math.min(0.25, Math.max(0, now - this.last) / 1000);
+    this.last = Math.max(this.last, now);
     // Rückstand begrenzen: lieber langsamer als ruckartig nachholen
     this.owed = Math.min(this.owed + wall * this.speed, this.speed * 0.5 + 0.1);
     // erst wenn ein ganzer Schritt (0,1 s) fällig ist — sonst antwortet der Worker nur „idle“
@@ -358,7 +363,7 @@ export class SimView {
     this.spare = null;
     for (const l of this.layers) l.rate = this.speed;
     this.post({ t: 'advance', dt, budget: 28, buf: buf ?? undefined }, buf ? [buf] : []);
-  };
+  }
 
   private receive(m: FromWorker) {
     if (m.t === 'frame') {
@@ -376,6 +381,8 @@ export class SimView {
       for (const l of this.layers) l.setFrame({ buf: this.current, counts: m.counts, ref: m.ref });
       if (prev && prev.buffer.byteLength) this.spare = prev.buffer as ArrayBuffer;
       this.frames++;
+      // gleich weiterrechnen lassen, nicht erst im nächsten Bild
+      if (this.running && !this.ffDone) this.kick(performance.now());
     } else if (m.t === 'idle') {
       this.inFlight = !!this.ffDone;
     } else if (m.t === 'stats') {
