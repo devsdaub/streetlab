@@ -21,6 +21,8 @@ const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 /** Verkehrslage und Rückstau, je unter und über den Brücken */
 const OVERLAY_LAYERS = ['sim-traffic', 'sim-traffic-up', 'sim-queue', 'sim-queue-up'];
 const COMPASS = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'];
+/** ab so vielen Straßenzügen: Kreuzungsdaten vor dem Start in Häppchen rechnen */
+const PREPARE_MIN = 1500;
 
 export class SimView {
   running = false;
@@ -116,7 +118,37 @@ export class SimView {
     return this.worker ? { stats: () => this.stats } : null;
   }
   get active() {
-    return !!this.worker;
+    return !!this.worker || this.preparing;
+  }
+
+  /** großes Netz: Kreuzungsdaten werden vor dem Start in Häppchen gerechnet */
+  preparing = false;
+  /** Nachrichten bis zum Start des Workers */
+  private queued: [ToWorker, Transferable[]][] = [];
+
+  /**
+   * Simulation anlegen. Großes Netz: erst die Kreuzungsdaten Knoten für Knoten (je Bild ~8 ms),
+   * dann das Spurnetz — die Seite bleibt bedienbar, das Ergebnis ist dasselbe.
+   */
+  private ensureLaunched() {
+    if (this.worker || this.preparing) return;
+    if (this.store.project.roads.length < PREPARE_MIN) return this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
+    this.preparing = true;
+    const ids = Object.keys(this.store.project.net.nodes);
+    let i = 0;
+    const slice = () => {
+      if (!this.preparing) return;
+      const junctions = this.getBuilt().junctions;
+      const end = performance.now() + 8;
+      while (i < ids.length && performance.now() < end) junctions?.get(ids[i++]);
+      if (i < ids.length) return void setTimeout(slice, 0);
+      this.preparing = false;
+      this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
+      for (const [m, t] of this.queued.splice(0)) this.post(m, t);
+      this.onChange();
+    };
+    setTimeout(slice, 0);
+    this.onChange();
   }
 
   /** Einstellungen mit Vorgaben */
@@ -194,6 +226,7 @@ export class SimView {
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []) {
+    if (this.preparing && !this.worker) return void this.queued.push([m, transfer]);
     this.worker?.postMessage(m, transfer);
   }
 
@@ -234,7 +267,7 @@ export class SimView {
   }
 
   start() {
-    if (!this.worker) this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
+    this.ensureLaunched();
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
@@ -256,6 +289,8 @@ export class SimView {
   /** Simulation beenden und Fahrzeuge entfernen */
   stop() {
     this.hiddenPause = false;
+    this.preparing = false;
+    this.queued = [];
     this.pause();
     this.worker?.terminate();
     this.worker = null;
@@ -287,7 +322,7 @@ export class SimView {
 
   /** Simuliert ohne Anzeige (Vorspulen); erfüllt, wenn fertig */
   fastForward(seconds: number): Promise<void> {
-    if (!this.worker) this.launch(buildNetwork(this.store.project, this.getBuilt().junctions), 0);
+    this.ensureLaunched();
     return new Promise((res) => {
       this.ffDone = res;
       this.progress = 0;

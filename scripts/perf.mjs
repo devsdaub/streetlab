@@ -412,7 +412,7 @@ async function measureSim(name, doc, counts) {
 /** WebGL-Zähler und Nachrichten des Simulations-Workers (vor dem App-Code) */
 function installGpuProbes() {
   const w = window;
-  const G = (w.__gpu = { buffers: new Map(), textures: 0, draws: 0, inst: 0, up: 0, drawn: 0, msgs: 0, bytes: 0, frameMsgs: 0 });
+  const G = (w.__gpu = { buffers: new Map(), textures: 0, draws: 0, inst: 0, up: 0, drawn: 0, msgs: 0, bytes: 0, frameMsgs: 0, workMs: 0, steps: 0 });
   let id = 0;
   for (const C of [w.WebGLRenderingContext, w.WebGL2RenderingContext]) {
     if (!C) continue;
@@ -475,7 +475,7 @@ function installGpuProbes() {
         let n = 0;
         for (const v of Object.values(m)) n += v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? v.byteLength : v && typeof v === 'object' ? JSON.stringify(v).length : 8;
         G.bytes += n;
-        if (m.t === 'frame') G.frameMsgs++;
+        if (m.t === 'frame') (G.frameMsgs++, (G.workMs += m.ms), (G.steps += Math.round(m.done * 10)));
       });
     }
   };
@@ -549,7 +549,7 @@ const sample = (page, secs) =>
         const fr = [];
         let last = performance.now();
         const t0 = last, s0 = v.stats?.time ?? 0, lt0 = __perf.long.length;
-        const g0 = { msgs: G.msgs, bytes: G.bytes, fm: G.frameMsgs, up: G.up, draws: G.draws, inst: G.inst, drawn: G.drawn };
+        const g0 = { msgs: G.msgs, bytes: G.bytes, fm: G.frameMsgs, up: G.up, draws: G.draws, inst: G.inst, drawn: G.drawn, workMs: G.workMs, steps: G.steps };
         const f = (now) => {
           fr.push(now - last);
           last = now;
@@ -581,6 +581,9 @@ const sample = (page, secs) =>
             msgHz: (G.msgs - g0.msgs) / wall,
             frameHz: (G.frameMsgs - g0.fm) / wall,
             msgKBs: (G.bytes - g0.bytes) / 1024 / wall,
+            // Rechenzeit des Workers je Wandsekunde und je Schritt
+            workBusy: (G.workMs - g0.workMs) / 10 / wall,
+            stepMs: (G.workMs - g0.workMs) / Math.max(1, G.steps - g0.steps),
             heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
             quality: S.quality?.level ?? null,
           });
@@ -643,7 +646,7 @@ async function measureSim3d(name, doc) {
         const m = await sample(page, secs);
         const run = { view, speed, ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? (Math.abs(v) >= 10 ? r0(v) : r1(v)) : v])) };
         res.runs.push(run);
-        console.log(`  ${view.padEnd(6)} ${String(speed).padStart(2)}× Bild p50 ${run.p50} / p95 ${run.p95} / max ${run.max} ms, lange Tasks ${run.long} (max ${run.longMax} ms), Rate ${run.rate}× (Anzeige ${run.effective}×), ${run.vehicles} Fz (${run.drawnVehicles} gez.), Aufrufe/Bild ${run.draws} (inst. ${run.instDraws}), Puffer ${run.buffers} (${run.bufMB} MB), Texturen ${run.textures}, Hochladen ${run.upMBs} MB/s, Worker ${run.msgHz} Nachr./s (${run.frameHz} Bilder), ${run.msgKBs} KB/s, Heap ${run.heapMB} MB`);
+        console.log(`  ${view.padEnd(6)} ${String(speed).padStart(2)}× Bild p50 ${run.p50} / p95 ${run.p95} / max ${run.max} ms, lange Tasks ${run.long} (max ${run.longMax} ms), Rate ${run.rate}× (Anzeige ${run.effective}×), ${run.vehicles} Fz (${run.drawnVehicles} gez.), Aufrufe/Bild ${run.draws} (inst. ${run.instDraws}), Puffer ${run.buffers} (${run.bufMB} MB), Texturen ${run.textures}, Hochladen ${run.upMBs} MB/s, Worker ${run.msgHz} Nachr./s (${run.frameHz} Bilder), ${run.msgKBs} KB/s, ausgelastet ${run.workBusy} %, Schritt ${run.stepMs} ms, Heap ${run.heapMB} MB, Qualität ${run.quality}`);
       }
     }
     res.heapEnd = await gcHeap(page);
