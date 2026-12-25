@@ -7,14 +7,15 @@
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 mkdirSync('scripts/.build', { recursive: true });
-execSync('npx --yes esbuild src/osm.ts src/osmtiles.ts src/render.ts src/network.ts src/sim.ts src/core/net.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
+execSync('npx --yes esbuild src/osm.ts src/osmtiles.ts src/render.ts src/network.ts src/sim.ts src/core/net.ts src/model.ts --bundle --splitting --format=esm --platform=node --outdir=scripts/.build --log-level=error', { stdio: 'inherit' });
 const { osmToRoads, gridAt } = await import('./.build/osm.js');
 const { mergeTile, tidyTiles, newSession } = await import('./.build/osmtiles.js');
 const N = await import('./.build/core/net.js');
-const { RoadRenderer } = await import('./.build/render.js');
+const { RoadRenderer, networkGraph } = await import('./.build/render.js');
 const { buildNetwork } = await import('./.build/network.js');
 const { Simulation } = await import('./.build/sim.js');
 const { SITES, siteData } = await import('./geometry-sites.mjs');
+const { presetProfile } = await import('./.build/model.js');
 const { B14_BOX, b14Data } = await import('./osm-b14.mjs');
 
 const args = process.argv.slice(2);
@@ -115,6 +116,7 @@ export function measure(net, data) {
   const tunnelWays = new Set(data.elements.filter((x) => x.type === 'way' && x.tags?.tunnel && x.tags.tunnel !== 'building_passage' && x.tags.highway).map((x) => x.id));
   const nodeOfKey = new Map([...sn.nodes.values()].map((n) => [n.key, n]));
   const levelAtNode = (c, end) => N.levelAtEnd(c, end);
+  const junctionAsphalt = built.surfaces.features.filter((f) => f.properties.node && (f.properties.kind ?? '') === 'asphalt' && !(f.properties.lv < 0));
   for (const nd of Object.values(net.nodes)) {
     const arms = N.armsAt(net, nd.id);
     const lv = arms.map(({ c, end }) => levelAtNode(c, end));
@@ -124,6 +126,10 @@ export function measure(net, data) {
     if (arms.length !== 2) out.a.push(`Portal mit ${arms.length} Armen: ${where}`);
     const info = built.junctions?.get(nd.id);
     if (info) out.a.push(`Portal als Kreuzung gebaut: ${where}`);
+    // keine Kreuzungsfläche über dem Portal (Fläche reicht bis höchstens 0,3 m davor)
+    const P = L(nd.pos);
+    const near = (f) => f.geometry.coordinates[0].map(L).some((q, i, r) => i && nearestOn([r[i - 1], q], P).d < 0.3);
+    if (junctionAsphalt.some((f) => insideRing(P, f.geometry.coordinates[0].map(L)) && !near(f))) out.a.push(`Kreuzungsfläche über dem Portal: ${where}`);
     // Spuren laufen durch: Übergänge am Knoten ohne Versatz, gleiche Spurzahl
     const sn0 = nodeOfKey.get(nd.id);
     if (!sn0) continue;
@@ -165,6 +171,13 @@ export function measure(net, data) {
     if (t.length < 0.5) continue;
     const s = nearestOn(from.pts, t.pts[0]), e = nearestOn(to.pts, t.pts.at(-1));
     const a0 = angle(s.dir, endDir(t.pts, true)), a1 = angle(e.dir, endDir(t.pts, false));
+    // Schleife: Richtung dreht sich insgesamt um mehr als eine Kehre
+    let turn = 0;
+    for (let i = 2; i < t.pts.length; i++) {
+      const u = [t.pts[i - 1][0] - t.pts[i - 2][0], t.pts[i - 1][1] - t.pts[i - 2][1]], v = [t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]];
+      if (Math.hypot(...u) > 1e-3 && Math.hypot(...v) > 1e-3) turn += angle(u, v);
+    }
+    if (turn > 200) out.b.push(`Fahrweg mit Schleife (${turn.toFixed(0)}°, ${t.id}: ${where(t)})`);
     if (a0 > LIMIT.angle) out.b.push(`Fahrweg knickt am Anfang um ${a0.toFixed(0)}° (${t.id}: ${where(t)})`);
     if (a1 > LIMIT.angle) out.b.push(`Fahrweg knickt am Ende um ${a1.toFixed(0)}° (${t.id}: ${where(t)})`);
   }
@@ -235,17 +248,36 @@ export function measure(net, data) {
     if (area / arms > LIMIT.areaPerArm) out.e.push(`Kreuzungsfläche ${Math.round(area)} m² bei ${arms} Armen (${info.nodes.length} Knoten, ${info.center.map((v) => v.toFixed(5))})`);
   }
 
-  // (f) Ebenen: Bereiche nur aus Knoten derselben Ebene, Kreuzungen nicht zwischen Tunnel und Brücke
+  // (f) Ebenen: Verbindungsstücke eines Bereichs ohne Ebenenwechsel, keine Kreuzung zwischen Tunnel und Brücke
+  const segOf = new Map(networkGraph(view.roads).segments.map((g) => [g.id, g]));
   const levelsAt = (id) => new Set(N.armsAt(net, id).map(({ c, end }) => levelAtNode(c, end)));
   for (const info of new Map([...(built.junctions ?? new Map()).values()].map((i) => [i.key, i])).values()) {
-    const sets = info.nodes.map(levelsAt);
-    const common = [...sets[0]].filter((l) => sets.every((s) => s.has(l)));
-    if (info.nodes.length > 1 && !common.length) out.f.push(`Kreuzungsbereich über Ebenen ${sets.map((s) => [...s].join('/')).join(' + ')} (${info.center.map((v) => v.toFixed(5))})`);
-    const all = new Set(sets.flatMap((s) => [...s]));
-    if ([...all].some((l) => l < 0) && [...all].some((l) => l > 0)) out.f.push(`Kreuzung verbindet Tunnel und Brücke (${info.center.map((v) => v.toFixed(5))})`);
+    const at = info.center.map((v) => v.toFixed(5));
+    if (info.inner.some((id) => [segOf.get(id)?.start, segOf.get(id)?.end].some((k) => k?.startsWith('st:')))) out.f.push(`Kreuzungsbereich über einen Ebenenwechsel (${at})`);
+    const all = new Set(info.nodes.flatMap((m) => [...levelsAt(m)]));
+    if ([...all].some((l) => l < 0) && [...all].some((l) => l > 0)) out.f.push(`Kreuzung verbindet Tunnel und Brücke (${at})`);
   }
   perArm.sort((a, b) => a - b);
   return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0 } };
+}
+
+/** zwei Kreuzungen 20 m auseinander, das Stück dazwischen mit Brücke: nie ein Bereich */
+function rampPair() {
+  const M = 111320, K = M * Math.cos((48.78 * Math.PI) / 180);
+  const at = (x, y) => ({ pos: [9.17 + x / K, 48.78 + y / M] });
+  const net = N.emptyNet();
+  const p = () => presetProfile(7);
+  const h1 = N.addCorridor(net, at(-100, 0), [], at(0, 0), p(), 'H');
+  const j1 = net.corridors[h1].b;
+  const h2 = N.addCorridor(net, { node: j1 }, [], at(20, 0), p(), 'H');
+  const j2 = net.corridors[h2].b;
+  N.addCorridor(net, { node: j2 }, [], at(120, 0), p(), 'H');
+  for (const [x, j] of [[0, j1], [20, j2]]) {
+    N.addCorridor(net, at(x, -80), [], { node: j }, p(), 'V');
+    N.addCorridor(net, { node: j }, [], at(x, 80), p(), 'V');
+  }
+  N.setStructure(net, h2, 0.3, 0.7, { kind: 'bridge', layer: 1 });
+  return net;
 }
 
 // ---------------------------------------------------------------- Lauf
@@ -263,6 +295,18 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     if (bad) failed++;
     console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
     for (const [k, v] of Object.entries(out)) for (const x of v.slice(0, list ? 400 : 3)) console.log(`   (${k}) ${x}`);
+  }
+  // erfundener Fall: Rampe zwischen zwei nahen Kreuzungen
+  if (!picks.length || picks.includes('rampe')) {
+    const net = rampPair();
+    const { out } = measure(net, { elements: [] });
+    const view = N.toRoads(net);
+    const built = new RoadRenderer().build(view.roads, view.junctions);
+    const areas = new Set([...built.junctions.values()].map((i) => i.key)).size;
+    const bad = out.f.length || areas !== 2;
+    if (bad) failed++;
+    total.f += out.f.length;
+    console.log(`${bad ? 'FEHLER' : 'ok    '} rampe: zwei Kreuzungen mit Brücke dazwischen bleiben getrennt (${areas} Bereiche) · f${out.f.length}`);
   }
   console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f}`);
   process.exitCode = failed ? 1 : 0;
