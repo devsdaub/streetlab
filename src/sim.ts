@@ -274,6 +274,12 @@ export interface EntryInfo {
 
 const B = 2.5;
 const LOOK = 80;
+/** Gründe, die nach dem Überfahren der Haltlinie nicht mehr zum Anhalten zwingen */
+const LATE = new Set(['room']);
+/** größte Verzögerung für spät erkannte Hindernisse (m/s²) */
+const B_LATE = 5;
+/** Tempo (m/s) für Pflichtwechsel an der Haltlinie */
+const LC_SLOW = 4;
 /** nach so langem Warten (s) ohne Platz hinter dem Knoten: freie andere Ausfahrt */
 const GIVE_UP = 15;
 /** so lange (s) ohne Platz: auch eine Ausfahrt, von der das Ziel nicht erreichbar ist */
@@ -1361,6 +1367,12 @@ export class Simulation {
           if (g < gap) [gap, dv] = [g, v.v];
         }
       }
+    // Pflichtwechsel kurz vor dem Knoten: langsamer heranfahren, damit der Wechsel ruhig gelingt
+    if (t.lane && v.route && !v.cleared && !v.lcFrom && v.kind !== 'tram' && !this.onRoute(t, v)) {
+      const rest = (v.exit ? v.exit.stop : t.length) - v.s;
+      const vT = LC_SLOW + 0.3 * Math.max(0, rest);
+      if (rest > 0 && rest < 60 && v.v > vT && rest + 10 < gap) [gap, dv] = [rest + 10, v.v - vT];
+    }
     // Ziel mitten auf der Kante (Gebiet): dort anhalten
     if (v.destS >= 0 && v.route && v.ri === v.route.length - 1 && t.lane) {
       const g = v.destS - v.s + 3;
@@ -1376,6 +1388,8 @@ export class Simulation {
       else if (restStop < LOOK) {
         this.noteLook(v, ex.conn, restStop);
         let why = this.blockedBy(v, ex.conn, restStop);
+        // Platz fehlt erst, als Anhalten nicht mehr geht: weiterfahren statt Vollbremsung
+        if (why && LATE.has(why) && v.v * v.v > 2 * B_LATE * Math.max(0, restStop - 0.5)) why = null;
         const full = (why === 'room' || why === 'merge') && restStop < 5;
         v.roomFrom = full ? (v.roomFrom ?? this.time) : null;
         if (full && this.detour(v, ex, restStop)) (why = null), (ex = v.exit!);
@@ -1414,7 +1428,8 @@ export class Simulation {
     // nach der Haltlinie: am Kreuzungsrand nur noch prüfen, ob dahinter Platz ist
     if (ex && v.cleared === ex && !ahead) {
       const restAt = ex.at - v.s;
-      const why = this.blockedBy(v, ex.conn, restAt, true);
+      let why = this.blockedBy(v, ex.conn, restAt, true);
+      if (why && LATE.has(why) && v.v * v.v > 2 * B_LATE * Math.max(0, restAt - 0.5)) why = null;
       if (why) {
         this.noteWait(v, ex.conn, why);
         blocked = true;
@@ -1541,6 +1556,8 @@ export class Simulation {
     }
     // freiwillig nicht kurz vor der Haltlinie und nicht gleich nach Einfahrt
     if (!want && ((ex && rest < 40) || v.s < 30)) return;
+    // kein schneller Wechsel direkt vor der Haltlinie
+    if (want && rest < 30 && v.v > LC_SLOW + 0.3 * rest + 1) return;
     const urgent = !!want && rest < 60;
     const sides = want ? [want] : (['left', 'right'] as const);
     for (const side of sides) {
@@ -2197,7 +2214,8 @@ export class Simulation {
         const end = v.exit ? v.exit.at : t.length;
         if (v.s < end) return;
         if (!v.exit) return this.remove(v, true);
-        if (v.cleared === v.exit ? this.blockedBy(v, v.exit.conn, 0, true) : !this.mayEnter(v, v.exit.conn, 0)) {
+        const late = v.v >= 3 && v.cleared === v.exit && LATE.has(this.blockedBy(v, v.exit.conn, 0, true) ?? 'red');
+        if (!late && (v.cleared === v.exit ? this.blockedBy(v, v.exit.conn, 0, true) : !this.mayEnter(v, v.exit.conn, 0))) {
           // Einfahrt gesperrt: an der Haltelinie stehen bleiben
           v.s = end - 0.01;
           v.v = 0;
