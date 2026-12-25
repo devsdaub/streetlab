@@ -1167,8 +1167,8 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     if (!best) continue;
     const m = ruleAt.get(c.k) ?? ruleAt.set(c.k, new Map()).get(c.k)!;
     const old = m.get(best.arm);
-    // am selben Mast (≤ 5 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
-    const better = !old || (Math.abs(h.dist - old.dist) <= 5 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
+    // am selben Mast (≤ 8 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
+    const better = !old || (Math.abs(h.dist - old.dist) <= 8 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
     if (better) m.set(best.arm, { rule: h.rule, dist: h.dist });
   }
   // Knoten in fester Reihenfolge
@@ -1210,6 +1210,21 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     return r >= 0 ? [{ p: c.p, r }] : [];
   });
   const sigTopNear = (p: Vec) => Math.max(-1, ...sigRank.filter((x) => Math.hypot(x.p[0] - p[0], x.p[1] - p[1]) < 35).map((x) => x.r));
+  // Nachbarknoten eines Ampelknotens (Verbindung < 25 m): gehört zum Ampelbereich
+  const nearSig = new Set<string>();
+  for (const r of roads) {
+    let last: { k: string; s: number } | null = null, s = 0;
+    r.points.forEach((pt, i) => {
+      if (i) s += Math.hypot(...(proj.fwd(pt).map((v, j) => v - proj.fwd(r.points[i - 1])[j]) as Vec));
+      const k = nodeKey(pt);
+      if ((arms.get(k)?.length ?? 0) < 3) return;
+      if (last && s - last.s < 25) {
+        if (sigKeys.has(last.k)) nearSig.add(k);
+        if (sigKeys.has(k)) nearSig.add(last.k);
+      }
+      last = { k, s };
+    });
+  }
   for (const { k, a, p } of crossings) {
     if (junctions[k]) continue;
     const top = Math.max(...a.map((x) => x.rank)), low = Math.min(...a.map((x) => x.rank));
@@ -1218,7 +1233,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     const own = (x: ArmInfo) => found.get(x.arm)?.rule;
     let roles: Record<string, ArmRole> | null = null;
     const wide = wideSig.has(k);
-    if (wide || [...found.values()].some((f) => f.rule === 'signal')) {
+    if (wide || nearSig.has(k) || [...found.values()].some((f) => f.rule === 'signal')) {
       st.control = 'signals';
       if (st.crossing === 'none') st.crossing = 'furt';
       // Ampeln je Zufahrt erfasst: Zufahrt ohne Ampel, aber niederrangig = Vorfahrt gewähren
@@ -1228,8 +1243,9 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     } else if (found.size) {
       // Schilder: übrige Arme mit höchstem Rang = Vorfahrt
       st.control = 'priority';
-      const freeTop = Math.max(-1, ...a.filter((x) => !own(x)).map((x) => x.rank));
-      roles = Object.fromEntries(a.map((x) => [x.arm, own(x) ?? (x.rank >= freeTop ? 'main' : 'yield')]));
+      // nur Zufahrten zählen; reine Ausfahrten haben Vorfahrt
+      const freeTop = Math.max(-1, ...a.filter((x) => !own(x) && x.inb).map((x) => x.rank));
+      roles = Object.fromEntries(a.map((x) => [x.arm, own(x) ?? (!x.inb || x.rank >= freeTop ? 'main' : 'yield')]));
     } else if (top > low) {
       st.control = 'priority';
       roles = Object.fromEntries(a.map((x) => [x.arm, x.rank === top ? 'main' : 'yield']));

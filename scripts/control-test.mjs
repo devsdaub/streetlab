@@ -87,8 +87,10 @@ const EXPECT = [
   ['vaihingen', 3445558627, 'yield', 'Pfaffenwaldring: Vorfahrt gewähren (Gradzahl gegen Wegazimut)'],
   // Burgstallstraße (primary, Einbahn), traffic_signals:direction=forward
   ['heslach', 1680013167, 'signal', 'Burgstallstraße (primary): Ampel'],
-  // Burgstallstraße secondary_link, give_way direction=226 auf der Einbahn-Rampe
-  ['heslach', 69326890, 'yield', 'Burgstallstraße-Rampe: Vorfahrt gewähren'],
+  // B 14 aus dem Viereichenhautunnel: give_way 5,4 m hinter der Ampel 69330399 (ein Mast): Ampel
+  ['heslach', 69326890, 'signal', 'B 14 aus dem Viereichenhautunnel: Ampel, Schild nur bei Ausfall'],
+  // Burgstallstraße secondary_link (Einbahn), give_way direction=126 ohne Ampel davor
+  ['heslach', 2917731703, 'yield', 'Burgstallstraße-Rampe: Vorfahrt gewähren'],
   // Böblinger Straße (secondary, Einbahn), traffic_signals:direction=forward
   ['boeblinger', 3511744211, 'signal', 'Böblinger Straße nordwärts: Ampel'],
   // Burgstraße: Ampel (backward) 1,4 m vor dem Stoppschild = ein Mast: Ampel gilt

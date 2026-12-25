@@ -403,13 +403,13 @@ test('Kreuzung: Regelung setzt control und stopLines, Markierungen und Schilder 
   }
 });
 
-test('Kreuzung: Vorfahrt per Schild je Arm, automatisch entfernt den Eintrag, sonst ausgeblendet', { project: CROSS() }, async ({ page, app, expect }) => {
+test('Kreuzung: Regelung je Arm, „wie Knoten“ entfernt den Eintrag, Vorbelegung setzt zurück', { project: CROSS() }, async ({ page, app, expect }) => {
   const key = await nodeAt(app, 0, 0);
   await pick(app, 0, 0, expect);
-  expect(await page.locator('#panel select[data-action=role]').count(), 'Haltlinien: keine Rollen').toBe(0);
+  expect(await page.locator('#panel select[data-action=role]').count(), 'Haltlinien: Regelung je Zufahrt').toBe(4);
   await choose(app, 'control', 'priority');
   expect(await page.locator('#panel select[data-action=role]').count(), 'Rolle je Zufahrt').toBe(4);
-  expect(await page.locator('#panel .arm').nth(0).locator('select[data-action=role] option').allInnerTexts()).toEqual(['Vorfahrt: automatisch', 'Vorfahrt', 'Vorfahrt gewähren', 'Stopp']);
+  expect((await page.locator('#panel .arm').nth(0).locator('select[data-action=role] option').allInnerTexts()).slice(1)).toEqual(['Ampel', 'Vorfahrt gewähren', 'Stopp', 'Vorfahrt', 'Rechts vor links']);
   const rows = await armRows(app);
   const ws = armByLabel(rows, 'Wohnstraße aus Süden');
   const ho = armByLabel(rows, 'Hauptstraße aus Osten');
@@ -431,13 +431,16 @@ test('Kreuzung: Vorfahrt per Schild je Arm, automatisch entfernt den Eintrag, so
   expect(ho.armId in roles, 'automatisch entfernt den Eintrag').toBe(false);
   expect(roles[ws.armId]).toBe('stop');
   expect((await parts(app, key)).signsByArm[ho.armId], 'Osten wieder automatisch Vorfahrt').toBe('main');
-  // andere Regelung: Rollen ausgeblendet, Schilder folgen der Regelung
+  // andere Vorbelegung: Arme zurückgesetzt, Schilder folgen der Regelung
   await choose(app, 'control', 'signals');
-  expect(await page.locator('#panel select[data-action=role]').count(), 'Ampel: keine Rollen').toBe(0);
+  expect(await selectValue(app, 'role', ws.index), 'Vorbelegung setzt den Arm zurück').toBe('');
   p = await parts(app, key);
-  expect(p.signTypes, 'Ampel: Rolle wirkt nicht').toEqual(['signal', 'signal', 'signal', 'signal']);
-  await choose(app, 'control', 'priority');
-  expect(await selectValue(app, 'role', ws.index), 'Rolle bleibt gespeichert').toBe('stop');
+  expect(p.signTypes, 'Ampel an allen Zufahrten').toEqual(['signal', 'signal', 'signal', 'signal']);
+  // teilweise signalisiert: Süden Vorfahrt gewähren
+  await choose(app, 'role', 'yield', ws.index);
+  p = await parts(app, key);
+  expect(p.signsByArm[ws.armId], 'Süden: Vorfahrt gewähren').toBe('yield');
+  expect(p.signTypes.filter((t) => t === 'signal').length, 'übrige drei mit Ampel').toBe(3);
   await healthy(app);
 });
 

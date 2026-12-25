@@ -807,7 +807,7 @@ test('Kreuzungsbereich aus zwei eingestellten Knoten: eindeutig geltende Einstel
   rows = await armRows(app);
   expect(await selectValue(app, 'arm-crossing', armById(rows, aN.armId).index), 'Furt im Norden von A').toBe('furt');
   expect(await selectValue(app, 'arm-crossing', armById(rows, bE.armId).index), 'Zebrastreifen im Osten von B').toBe('zebra');
-  expect(await page.locator('#panel select[data-action=role]').count(), 'Ampel: keine Rollen').toBe(0);
+  expect(await page.locator('#panel select[data-action=role]').count(), 'Ampel: Regelung je äußerer Zufahrt').toBe(info.arms.length);
   const p = await parts(app, A);
   const outer = info.arms.map((a) => a.armId).sort();
   expect(p.signTypes.filter((t) => t === 'signal').length, 'Ampel an jeder äußeren Zufahrt').toBe(outer.length);

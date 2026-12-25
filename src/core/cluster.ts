@@ -31,10 +31,9 @@ export function clusterSettings(members: string[], lead: string, get: (id: strin
     const rec: Record<string, any> = {};
     for (const m of [...others, lead]) {
       const own = get(m)?.[field];
-      // Ampelbereich: „Vorfahrt“ eines Knotens mit anderer Regelung gilt nicht
-      if (field === 'roles' && own && lc === 'signals' && get(m) && controlOf(get(m)!) !== lc) {
-        for (const [k, v] of Object.entries(own)) if (v !== 'main') rec[k] = v;
-      } else Object.assign(rec, own);
+      // Ampelbereich: Arm-Regelung eines Knotens mit anderer Regelung gilt nicht
+      if (field === 'roles' && lc === 'signals' && get(m) && controlOf(get(m)!) !== lc) continue;
+      Object.assign(rec, own);
     }
     if (Object.keys(rec).length) (st as any)[field] = rec;
     else delete st[field];
