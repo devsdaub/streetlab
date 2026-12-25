@@ -491,7 +491,7 @@ function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
  * S-Kurve (wie die gezeichnete Verziehung). Zusammenführungen regelt die Simulation wie überall.
  */
 /** Mindestlänge einer Spur für die Verziehung am Übergang (m) */
-const MIN_BLEND = 16;
+const MIN_BLEND = 6;
 
 function blendPasses(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
   const edgeById = new Map(edges.map((e) => [e.id, e]));
@@ -510,11 +510,11 @@ function blendPasses(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnD
     list.push({ c, ei, eo, li, lo });
     const p = li.shape[li.shape.length - 1], q = lo.shape[0];
     // kurze Kanten nicht: dort reicht der Platz nicht (und die Folgefahrt sieht nicht weit genug)
-    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05 || shortest(ei) < MIN_BLEND || shortest(eo) < MIN_BLEND) continue;
-    cutEnd.add(ei);
-    cutStart.add(eo);
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
+    if (shortest(ei) >= MIN_BLEND) cutEnd.add(ei);
+    if (shortest(eo) >= MIN_BLEND) cutStart.add(eo);
   }
-  if (!cutEnd.size) return;
+  if (!cutEnd.size && !cutStart.size) return;
   // alle Spuren einer Kante gleich weit kürzen: Nachbarspuren bleiben parallel (Spurwechsel)
   const Z = 8;
   for (const e of cutEnd) {
