@@ -48,6 +48,34 @@ interface UndoEntry {
   merge?: string;
   /** ganzer Stand (Projekt ersetzt) */
   full?: string;
+  /** Schlüsselreihenfolge vorher (nur bei Anlegen/Löschen) */
+  order?: KeyOrder;
+}
+
+interface KeyOrder {
+  corridors: string[];
+  nodes: string[];
+}
+
+const keyOrder = (net: Net): KeyOrder => ({ corridors: Object.keys(net.corridors), nodes: Object.keys(net.nodes) });
+
+/** legt die Änderung Objekte an oder entfernt sie? */
+function structural(net: Net, ch: { corridors: Map<string, unknown>; nodes: Map<string, unknown> }) {
+  for (const [id, before] of ch.corridors) if (!before !== !net.corridors[id]) return true;
+  for (const [id, before] of ch.nodes) if (!before !== !net.nodes[id]) return true;
+  return false;
+}
+
+/** Schlüssel in alte Reihenfolge bringen (Neues ans Ende) */
+function reorder<T>(obj: Record<string, T>, order: string[]) {
+  const keys = Object.keys(obj);
+  const want = order.filter((k) => k in obj);
+  const known = new Set(want);
+  for (const k of keys) if (!known.has(k)) want.push(k);
+  if (want.every((k, i) => k === keys[i])) return;
+  const vals = { ...obj };
+  for (const k of keys) delete obj[k];
+  for (const k of want) obj[k] = vals[k];
 }
 
 /** verknüpfte Projektdatei (File System Access API) */
@@ -105,6 +133,8 @@ export class Store {
   /** je Objekt: seine Einträge in project.stripLinks */
   private linkKeys = new Map<string, string[]>();
   private fieldsBefore: Map<Field, unknown> | null = null;
+  /** Schlüsselreihenfolge des Netzes (verworfen bei Anlegen/Löschen) */
+  private keys: KeyOrder | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private rev = 0;
   private savedRev = 0;
@@ -298,6 +328,7 @@ export class Store {
 
   private rebuildAll() {
     const net = this.project.net;
+    this.keys = null;
     this.index.build(net);
     attachLookup(net, this.index);
     this.roadById.clear();
@@ -380,6 +411,8 @@ export class Store {
     const net = this.project.net;
     const outer = !this.fieldsBefore;
     if (outer) this.fieldsBefore = new Map();
+    // Reihenfolge vorher, für Rückgängig von Anlegen/Löschen
+    const order = outer ? (this.keys ??= keyOrder(net)) : undefined;
     const finish = () => {
       const change = endChange(net);
       const fields = outer ? this.fieldsBefore : null;
@@ -393,12 +426,14 @@ export class Store {
     } catch (e) {
       // halbe Änderung zurücknehmen — das Netz bleibt in sich stimmig
       const { change, fields } = finish();
-      if (change) this.rollback(change, fields ?? new Map());
+      if (change) this.rollback(change, fields ?? new Map(), order);
       throw e;
     }
     const { change, fields } = finish();
     if (!change || (!change.corridors.size && !change.nodes.size && !fields?.size)) return result;
-    if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge);
+    const moved = structural(net, change);
+    if (moved) this.keys = null;
+    if (opts.undo !== false) this.record(change, fields ?? new Map(), opts.merge, moved ? order : undefined);
     this.refresh(change.corridors.keys(), change.nodes.keys());
     // erst nach dem Nachführen der Indizes prüfen (neue Straßenzüge sonst unsichtbar)
     if (DEV) {
@@ -410,8 +445,8 @@ export class Store {
     return result;
   }
 
-  private rollback(change: NetChange, fields: Map<Field, unknown>) {
-    this.apply({ corridors: change.corridors, nodes: change.nodes, fields });
+  private rollback(change: NetChange, fields: Map<Field, unknown>, order?: KeyOrder) {
+    this.apply({ corridors: change.corridors, nodes: change.nodes, fields, order });
   }
 
   /** Projektfeld ändern (Name, Markierungsstil, Verkehr) — rückgängig machbar */
@@ -448,7 +483,7 @@ export class Store {
     }, opts);
   }
 
-  private record(change: NetChange, fields: Map<Field, unknown>, merge?: string) {
+  private record(change: NetChange, fields: Map<Field, unknown>, merge?: string, order?: KeyOrder) {
     const top = this.undoStack[this.undoStack.length - 1];
     let entry: UndoEntry;
     if (merge && top && top.merge === merge && !top.full) entry = top;
@@ -460,6 +495,8 @@ export class Store {
     for (const [k, v] of change.corridors) if (!entry.corridors.has(k)) entry.corridors.set(k, v);
     for (const [k, v] of change.nodes) if (!entry.nodes.has(k)) entry.nodes.set(k, v);
     for (const [k, v] of fields) if (!entry.fields.has(k)) entry.fields.set(k, v);
+    // erste Anlage/Löschung im Schritt: Reihenfolge davor
+    if (order && !entry.order) entry.order = order;
     this.redoStack = [];
   }
 
@@ -476,6 +513,10 @@ export class Store {
     }
     const net = this.project.net;
     const back: UndoEntry = { corridors: new Map(), nodes: new Map(), fields: new Map() };
+    if (structural(net, entry)) {
+      back.order = this.keys ?? keyOrder(net);
+      this.keys = null;
+    }
     for (const [id, before] of entry.corridors) {
       back.corridors.set(id, net.corridors[id] && structuredClone(net.corridors[id]));
       if (before) net.corridors[id] = structuredClone(before);
@@ -490,6 +531,10 @@ export class Store {
       back.fields.set(k, this.project[k]);
       if (v === undefined) delete this.project[k];
       else (this.project as any)[k] = v;
+    }
+    if (entry.order) {
+      reorder(net.corridors, entry.order.corridors);
+      reorder(net.nodes, entry.order.nodes);
     }
     this.refresh(entry.corridors.keys(), entry.nodes.keys());
     if (DEV) {
@@ -566,6 +611,7 @@ export class Store {
         const c = this.project.net.corridors[id];
         if (c) nodes.add(c.a).add(c.b);
       }
+      this.keys = null;
       this.refresh(ids, nodes);
     } else this.rebuildAll();
     if (DEV) {
