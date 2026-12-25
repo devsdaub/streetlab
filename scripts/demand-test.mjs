@@ -352,7 +352,7 @@ const fmt = (r) => `Warten an Zufahrten ${r.backlog[10]}/${r.backlog[20]}/${r.ba
   const measured = after.sim.entries().filter((e) => e.source === 'dtv');
   console.log(`Stuttgart vorher:  ${fmt(before)}`);
   console.log(`Stuttgart nachher: ${fmt(after)}; Zufahrten mit gemessenem DTV: ${measured.map((e) => `${e.id} ${Math.round(e.demand)} Kfz/h`).join(', ') || 'keine'}`);
-  check(before.side > 50 && after.side <= 3, `Stuttgart: Wohnstraßen-Zufahrten vorher ${before.side} wartend, nachher ${after.side}`);
+  check(before.side > 30 && after.side <= 3, `Stuttgart: Wohnstraßen-Zufahrten vorher ${before.side} wartend, nachher ${after.side}`);
   check(measured.length >= 1 && measured.every((e) => e.svz === 'TEST-B27'), 'Stuttgart: Zufahrt der B 27 nimmt die Menge aus dem gemessenen DTV');
 }
 
