@@ -1,0 +1,5586 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-25T15:17:35Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  ,
+    "note": "Served by backend: Overpass2"},
+  "elements": [
+
+{
+  "type": "node",
+  "id": 498315,
+  "lat": 48.7416786,
+  "lon": 9.1312278
+},
+{
+  "type": "node",
+  "id": 498316,
+  "lat": 48.7409995,
+  "lon": 9.1306174
+},
+{
+  "type": "node",
+  "id": 498317,
+  "lat": 48.7400651,
+  "lon": 9.1303966
+},
+{
+  "type": "node",
+  "id": 498318,
+  "lat": 48.7399561,
+  "lon": 9.1303319,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "highway": "crossing",
+    "tactile_paving": "no",
+    "traffic_signals:sound": "yes",
+    "traffic_signals:vibration": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 498319,
+  "lat": 48.7398136,
+  "lon": 9.1302213
+},
+{
+  "type": "node",
+  "id": 34578811,
+  "lat": 48.7322288,
+  "lon": 9.1164433
+},
+{
+  "type": "node",
+  "id": 34578812,
+  "lat": 48.7327644,
+  "lon": 9.1177031
+},
+{
+  "type": "node",
+  "id": 34578813,
+  "lat": 48.7333229,
+  "lon": 9.1189381,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Vaihingen Viadukt",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "toilets:wheelchair": "no",
+    "wheelchair": "no"
+  }
+},
+{
+  "type": "node",
+  "id": 34578815,
+  "lat": 48.7335734,
+  "lon": 9.1198842
+},
+{
+  "type": "node",
+  "id": 34578816,
+  "lat": 48.7336987,
+  "lon": 9.1206245
+},
+{
+  "type": "node",
+  "id": 34578817,
+  "lat": 48.7340981,
+  "lon": 9.1227301
+},
+{
+  "type": "node",
+  "id": 34578819,
+  "lat": 48.7349740,
+  "lon": 9.1254567,
+  "tags": {
+    "railway": "switch"
+  }
+},
+{
+  "type": "node",
+  "id": 34578820,
+  "lat": 48.7352996,
+  "lon": 9.1262598
+},
+{
+  "type": "node",
+  "id": 34578822,
+  "lat": 48.7358411,
+  "lon": 9.1270124
+},
+{
+  "type": "node",
+  "id": 34578823,
+  "lat": 48.7363628,
+  "lon": 9.1274453
+},
+{
+  "type": "node",
+  "id": 34578824,
+  "lat": 48.7367674,
+  "lon": 9.1277680
+},
+{
+  "type": "node",
+  "id": 34578825,
+  "lat": 48.7376993,
+  "lon": 9.1282135,
+  "tags": {
+    "description": "Engelboldstraße",
+    "exit": "right",
+    "light_rail": "yes",
+    "name": "Engelboldstraße",
+    "public_transport": "stop_position",
+    "railway": "tram_stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 34578826,
+  "lat": 48.7379225,
+  "lon": 9.1283577
+},
+{
+  "type": "node",
+  "id": 34580083,
+  "lat": 48.7397607,
+  "lon": 9.1300761,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Kaltental",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 34580085,
+  "lat": 48.7404037,
+  "lon": 9.1304318
+},
+{
+  "type": "node",
+  "id": 34580086,
+  "lat": 48.7409873,
+  "lon": 9.1305493
+},
+{
+  "type": "node",
+  "id": 34580087,
+  "lat": 48.7412741,
+  "lon": 9.1307043
+},
+{
+  "type": "node",
+  "id": 34580088,
+  "lat": 48.7417194,
+  "lon": 9.1311953
+},
+{
+  "type": "node",
+  "id": 34580089,
+  "lat": 48.7422003,
+  "lon": 9.1317615
+},
+{
+  "type": "node",
+  "id": 34580090,
+  "lat": 48.7426668,
+  "lon": 9.1324707
+},
+{
+  "type": "node",
+  "id": 34580091,
+  "lat": 48.7432102,
+  "lon": 9.1332092
+},
+{
+  "type": "node",
+  "id": 34580092,
+  "lat": 48.7449400,
+  "lon": 9.1345059,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Waldeck",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 34580093,
+  "lat": 48.7459285,
+  "lon": 9.1350524
+},
+{
+  "type": "node",
+  "id": 34580094,
+  "lat": 48.7473556,
+  "lon": 9.1358600
+},
+{
+  "type": "node",
+  "id": 34580095,
+  "lat": 48.7477519,
+  "lon": 9.1359958,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 34580096,
+  "lat": 48.7511035,
+  "lon": 9.1370851
+},
+{
+  "type": "node",
+  "id": 34580098,
+  "lat": 48.7519115,
+  "lon": 9.1373560
+},
+{
+  "type": "node",
+  "id": 34580879,
+  "lat": 48.7388381,
+  "lon": 9.1279532
+},
+{
+  "type": "node",
+  "id": 34580880,
+  "lat": 48.7390438,
+  "lon": 9.1283533
+},
+{
+  "type": "node",
+  "id": 34580881,
+  "lat": 48.7393390,
+  "lon": 9.1286922
+},
+{
+  "type": "node",
+  "id": 34580883,
+  "lat": 48.7397447,
+  "lon": 9.1287973
+},
+{
+  "type": "node",
+  "id": 34580884,
+  "lat": 48.7401499,
+  "lon": 9.1287542
+},
+{
+  "type": "node",
+  "id": 34580885,
+  "lat": 48.7406473,
+  "lon": 9.1285201
+},
+{
+  "type": "node",
+  "id": 34580887,
+  "lat": 48.7407418,
+  "lon": 9.1283974
+},
+{
+  "type": "node",
+  "id": 34580888,
+  "lat": 48.7407794,
+  "lon": 9.1281242
+},
+{
+  "type": "node",
+  "id": 34580915,
+  "lat": 48.7414673,
+  "lon": 9.1281324
+},
+{
+  "type": "node",
+  "id": 34580950,
+  "lat": 48.7373932,
+  "lon": 9.1285190
+},
+{
+  "type": "node",
+  "id": 34580951,
+  "lat": 48.7375583,
+  "lon": 9.1287696
+},
+{
+  "type": "node",
+  "id": 34580952,
+  "lat": 48.7382712,
+  "lon": 9.1297767
+},
+{
+  "type": "node",
+  "id": 34580953,
+  "lat": 48.7392272,
+  "lon": 9.1311403
+},
+{
+  "type": "node",
+  "id": 34580955,
+  "lat": 48.7400356,
+  "lon": 9.1325954
+},
+{
+  "type": "node",
+  "id": 34580957,
+  "lat": 48.7407635,
+  "lon": 9.1332915
+},
+{
+  "type": "node",
+  "id": 34580968,
+  "lat": 48.7379541,
+  "lon": 9.1282658
+},
+{
+  "type": "node",
+  "id": 34580971,
+  "lat": 48.7400839,
+  "lon": 9.1301731
+},
+{
+  "type": "node",
+  "id": 34580972,
+  "lat": 48.7405969,
+  "lon": 9.1303690
+},
+{
+  "type": "node",
+  "id": 34580973,
+  "lat": 48.7411054,
+  "lon": 9.1304959
+},
+{
+  "type": "node",
+  "id": 34580974,
+  "lat": 48.7413666,
+  "lon": 9.1306835
+},
+{
+  "type": "node",
+  "id": 34580975,
+  "lat": 48.7417393,
+  "lon": 9.1311030
+},
+{
+  "type": "node",
+  "id": 34580976,
+  "lat": 48.7423757,
+  "lon": 9.1318658
+},
+{
+  "type": "node",
+  "id": 34580977,
+  "lat": 48.7426727,
+  "lon": 9.1323090
+},
+{
+  "type": "node",
+  "id": 34580979,
+  "lat": 48.7434155,
+  "lon": 9.1332786
+},
+{
+  "type": "node",
+  "id": 60026811,
+  "lat": 48.7398733,
+  "lon": 9.1305714
+},
+{
+  "type": "node",
+  "id": 60026812,
+  "lat": 48.7397304,
+  "lon": 9.1307347,
+  "tags": {
+    "highway": "turning_circle"
+  }
+},
+{
+  "type": "node",
+  "id": 60026813,
+  "lat": 48.7400342,
+  "lon": 9.1310849
+},
+{
+  "type": "node",
+  "id": 60026814,
+  "lat": 48.7402437,
+  "lon": 9.1316899
+},
+{
+  "type": "node",
+  "id": 60026815,
+  "lat": 48.7404051,
+  "lon": 9.1321476
+},
+{
+  "type": "node",
+  "id": 60026816,
+  "lat": 48.7406991,
+  "lon": 9.1323091
+},
+{
+  "type": "node",
+  "id": 60026817,
+  "lat": 48.7411136,
+  "lon": 9.1323545
+},
+{
+  "type": "node",
+  "id": 60026818,
+  "lat": 48.7414879,
+  "lon": 9.1327071
+},
+{
+  "type": "node",
+  "id": 60026819,
+  "lat": 48.7415733,
+  "lon": 9.1328548
+},
+{
+  "type": "node",
+  "id": 60026828,
+  "lat": 48.7391373,
+  "lon": 9.1312276
+},
+{
+  "type": "node",
+  "id": 60026837,
+  "lat": 48.7372176,
+  "lon": 9.1292530
+},
+{
+  "type": "node",
+  "id": 60026842,
+  "lat": 48.7385065,
+  "lon": 9.1319868
+},
+{
+  "type": "node",
+  "id": 60026845,
+  "lat": 48.7384920,
+  "lon": 9.1310253
+},
+{
+  "type": "node",
+  "id": 60026847,
+  "lat": 48.7382305,
+  "lon": 9.1323238
+},
+{
+  "type": "node",
+  "id": 60026848,
+  "lat": 48.7381827,
+  "lon": 9.1323793,
+  "tags": {
+    "noexit": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 60026859,
+  "lat": 48.7385166,
+  "lon": 9.1298134
+},
+{
+  "type": "node",
+  "id": 60026860,
+  "lat": 48.7388699,
+  "lon": 9.1299112
+},
+{
+  "type": "node",
+  "id": 60026861,
+  "lat": 48.7394807,
+  "lon": 9.1304611
+},
+{
+  "type": "node",
+  "id": 69377956,
+  "lat": 48.7401691,
+  "lon": 9.1298709
+},
+{
+  "type": "node",
+  "id": 69377957,
+  "lat": 48.7402199,
+  "lon": 9.1297645
+},
+{
+  "type": "node",
+  "id": 69377958,
+  "lat": 48.7403239,
+  "lon": 9.1296715
+},
+{
+  "type": "node",
+  "id": 69377961,
+  "lat": 48.7404087,
+  "lon": 9.1296567
+},
+{
+  "type": "node",
+  "id": 69377962,
+  "lat": 48.7407522,
+  "lon": 9.1297191
+},
+{
+  "type": "node",
+  "id": 69377964,
+  "lat": 48.7409637,
+  "lon": 9.1296327
+},
+{
+  "type": "node",
+  "id": 69377965,
+  "lat": 48.7412304,
+  "lon": 9.1294261
+},
+{
+  "type": "node",
+  "id": 69377967,
+  "lat": 48.7414308,
+  "lon": 9.1290151
+},
+{
+  "type": "node",
+  "id": 246784319,
+  "lat": 48.7415124,
+  "lon": 9.1241105
+},
+{
+  "type": "node",
+  "id": 246784696,
+  "lat": 48.7415621,
+  "lon": 9.1245490
+},
+{
+  "type": "node",
+  "id": 246784697,
+  "lat": 48.7414842,
+  "lon": 9.1255291
+},
+{
+  "type": "node",
+  "id": 246784698,
+  "lat": 48.7414076,
+  "lon": 9.1263981
+},
+{
+  "type": "node",
+  "id": 246785035,
+  "lat": 48.7387710,
+  "lon": 9.1289903
+},
+{
+  "type": "node",
+  "id": 246785514,
+  "lat": 48.7413671,
+  "lon": 9.1271295
+},
+{
+  "type": "node",
+  "id": 246785841,
+  "lat": 48.7417579,
+  "lon": 9.1289297
+},
+{
+  "type": "node",
+  "id": 246785858,
+  "lat": 48.7418884,
+  "lon": 9.1320547
+},
+{
+  "type": "node",
+  "id": 246786009,
+  "lat": 48.7413406,
+  "lon": 9.1321094
+},
+{
+  "type": "node",
+  "id": 246786010,
+  "lat": 48.7414812,
+  "lon": 9.1318401
+},
+{
+  "type": "node",
+  "id": 252233742,
+  "lat": 48.7412138,
+  "lon": 9.1293441
+},
+{
+  "type": "node",
+  "id": 252233744,
+  "lat": 48.7410536,
+  "lon": 9.1293495
+},
+{
+  "type": "node",
+  "id": 252233746,
+  "lat": 48.7408936,
+  "lon": 9.1287149
+},
+{
+  "type": "node",
+  "id": 252233750,
+  "lat": 48.7410556,
+  "lon": 9.1281399
+},
+{
+  "type": "node",
+  "id": 252233752,
+  "lat": 48.7408497,
+  "lon": 9.1294073
+},
+{
+  "type": "node",
+  "id": 252233754,
+  "lat": 48.7404181,
+  "lon": 9.1289891
+},
+{
+  "type": "node",
+  "id": 254486383,
+  "lat": 48.7386835,
+  "lon": 9.1276795
+},
+{
+  "type": "node",
+  "id": 254487244,
+  "lat": 48.7402714,
+  "lon": 9.1287200
+},
+{
+  "type": "node",
+  "id": 254566644,
+  "lat": 48.7383474,
+  "lon": 9.1278606
+},
+{
+  "type": "node",
+  "id": 254566659,
+  "lat": 48.7403471,
+  "lon": 9.1304905
+},
+{
+  "type": "node",
+  "id": 254566660,
+  "lat": 48.7412748,
+  "lon": 9.1307906
+},
+{
+  "type": "node",
+  "id": 254566665,
+  "lat": 48.7418306,
+  "lon": 9.1320222
+},
+{
+  "type": "node",
+  "id": 254566667,
+  "lat": 48.7414546,
+  "lon": 9.1319477
+},
+{
+  "type": "node",
+  "id": 254566668,
+  "lat": 48.7416403,
+  "lon": 9.1325194,
+  "tags": {
+    "created_by": "JOSM"
+  }
+},
+{
+  "type": "node",
+  "id": 254566669,
+  "lat": 48.7415521,
+  "lon": 9.1318152
+},
+{
+  "type": "node",
+  "id": 254566685,
+  "lat": 48.7422107,
+  "lon": 9.1316416
+},
+{
+  "type": "node",
+  "id": 254566687,
+  "lat": 48.7373709,
+  "lon": 9.1280689,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 254577798,
+  "lat": 48.7393967,
+  "lon": 9.1323017
+},
+{
+  "type": "node",
+  "id": 254577801,
+  "lat": 48.7404795,
+  "lon": 9.1316988
+},
+{
+  "type": "node",
+  "id": 254577802,
+  "lat": 48.7405753,
+  "lon": 9.1317562
+},
+{
+  "type": "node",
+  "id": 254577803,
+  "lat": 48.7409191,
+  "lon": 9.1315243
+},
+{
+  "type": "node",
+  "id": 254695809,
+  "lat": 48.7492292,
+  "lon": 9.1364513,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 257087254,
+  "lat": 48.7420194,
+  "lon": 9.1314208
+},
+{
+  "type": "node",
+  "id": 268986869,
+  "lat": 48.7408632,
+  "lon": 9.1289567
+},
+{
+  "type": "node",
+  "id": 268986870,
+  "lat": 48.7414031,
+  "lon": 9.1291660
+},
+{
+  "type": "node",
+  "id": 268986871,
+  "lat": 48.7414415,
+  "lon": 9.1289254
+},
+{
+  "type": "node",
+  "id": 268986898,
+  "lat": 48.7531892,
+  "lon": 9.1380329,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 268986900,
+  "lat": 48.7532121,
+  "lon": 9.1379351,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 268987009,
+  "lat": 48.7452508,
+  "lon": 9.1347123,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 269256485,
+  "lat": 48.7374824,
+  "lon": 9.1281154,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing",
+    "tactile_paving": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 269256488,
+  "lat": 48.7372515,
+  "lon": 9.1280193,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing",
+    "tactile_paving": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 269256492,
+  "lat": 48.7383667,
+  "lon": 9.1299151
+},
+{
+  "type": "node",
+  "id": 269256495,
+  "lat": 48.7380459,
+  "lon": 9.1304341
+},
+{
+  "type": "node",
+  "id": 269256506,
+  "lat": 48.7391954,
+  "lon": 9.1310950
+},
+{
+  "type": "node",
+  "id": 269256507,
+  "lat": 48.7393196,
+  "lon": 9.1307570
+},
+{
+  "type": "node",
+  "id": 269256508,
+  "lat": 48.7395492,
+  "lon": 9.1306200
+},
+{
+  "type": "node",
+  "id": 269256509,
+  "lat": 48.7396184,
+  "lon": 9.1306025
+},
+{
+  "type": "node",
+  "id": 277280574,
+  "lat": 48.7400655,
+  "lon": 9.1302971,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 281115124,
+  "lat": 48.7455697,
+  "lon": 9.1348559,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 285400958,
+  "lat": 48.7409444,
+  "lon": 9.1294271
+},
+{
+  "type": "node",
+  "id": 298691598,
+  "lat": 48.7536552,
+  "lon": 9.1384270,
+  "tags": {
+    "exit": "left",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "local_ref": "2",
+    "name": "Heslach Vogelrain",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 298691599,
+  "lat": 48.7532993,
+  "lon": 9.1381222,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 298691600,
+  "lat": 48.7525871,
+  "lon": 9.1376424
+},
+{
+  "type": "node",
+  "id": 298691602,
+  "lat": 48.7533317,
+  "lon": 9.1380172,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 298691603,
+  "lat": 48.7534107,
+  "lon": 9.1380712
+},
+{
+  "type": "node",
+  "id": 298691604,
+  "lat": 48.7535098,
+  "lon": 9.1381417,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "local_ref": "1",
+    "name": "Heslach Vogelrain",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 298691619,
+  "lat": 48.7529802,
+  "lon": 9.1378041,
+  "tags": {
+    "railway": "switch"
+  }
+},
+{
+  "type": "node",
+  "id": 307003467,
+  "lat": 48.7323564,
+  "lon": 9.1167696
+},
+{
+  "type": "node",
+  "id": 307003468,
+  "lat": 48.7334961,
+  "lon": 9.1194802
+},
+{
+  "type": "node",
+  "id": 307003470,
+  "lat": 48.7346129,
+  "lon": 9.1244696
+},
+{
+  "type": "node",
+  "id": 307003471,
+  "lat": 48.7354515,
+  "lon": 9.1265411
+},
+{
+  "type": "node",
+  "id": 307003472,
+  "lat": 48.7356404,
+  "lon": 9.1268009
+},
+{
+  "type": "node",
+  "id": 307003475,
+  "lat": 48.7377937,
+  "lon": 9.1282678
+},
+{
+  "type": "node",
+  "id": 307003499,
+  "lat": 48.7424028,
+  "lon": 9.1320376
+},
+{
+  "type": "node",
+  "id": 307003506,
+  "lat": 48.7428292,
+  "lon": 9.1327345
+},
+{
+  "type": "node",
+  "id": 307003509,
+  "lat": 48.7430084,
+  "lon": 9.1329841
+},
+{
+  "type": "node",
+  "id": 307003510,
+  "lat": 48.7433480,
+  "lon": 9.1333426
+},
+{
+  "type": "node",
+  "id": 307003511,
+  "lat": 48.7435115,
+  "lon": 9.1334756
+},
+{
+  "type": "node",
+  "id": 307003512,
+  "lat": 48.7522524,
+  "lon": 9.1374853
+},
+{
+  "type": "node",
+  "id": 332621558,
+  "lat": 48.7280425,
+  "lon": 9.1127272,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621559,
+  "lat": 48.7281628,
+  "lon": 9.1127091,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621560,
+  "lat": 48.7283194,
+  "lon": 9.1126863,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621561,
+  "lat": 48.7286205,
+  "lon": 9.1126434,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621563,
+  "lat": 48.7289721,
+  "lon": 9.1125919,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621564,
+  "lat": 48.7296358,
+  "lon": 9.1124804
+},
+{
+  "type": "node",
+  "id": 332621565,
+  "lat": 48.7297333,
+  "lon": 9.1124928,
+  "tags": {
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "crossing:bell": "no",
+    "crossing:chicane": "no",
+    "crossing:light": "no",
+    "crossing:whistle": "yes",
+    "railway": "crossing",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "node",
+  "id": 332621566,
+  "lat": 48.7297684,
+  "lon": 9.1125030,
+  "tags": {
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621569,
+  "lat": 48.7298480,
+  "lon": 9.1125418,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 332621576,
+  "lat": 48.7302742,
+  "lon": 9.1130845
+},
+{
+  "type": "node",
+  "id": 332621605,
+  "lat": 48.7299441,
+  "lon": 9.1126207
+},
+{
+  "type": "node",
+  "id": 332621606,
+  "lat": 48.7300600,
+  "lon": 9.1127708,
+  "tags": {
+    "exit": "left",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Vaihingen Schillerplatz",
+    "network": "VVS",
+    "operator": "SSB AG",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340469437,
+  "lat": 48.7304469,
+  "lon": 9.1133097
+},
+{
+  "type": "node",
+  "id": 340469441,
+  "lat": 48.7308163,
+  "lon": 9.1136104
+},
+{
+  "type": "node",
+  "id": 340469445,
+  "lat": 48.7311175,
+  "lon": 9.1138212
+},
+{
+  "type": "node",
+  "id": 340469448,
+  "lat": 48.7315502,
+  "lon": 9.1141503
+},
+{
+  "type": "node",
+  "id": 340469450,
+  "lat": 48.7316252,
+  "lon": 9.1142437,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340469454,
+  "lat": 48.7317305,
+  "lon": 9.1144511
+},
+{
+  "type": "node",
+  "id": 340469459,
+  "lat": 48.7318040,
+  "lon": 9.1146876,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340469489,
+  "lat": 48.7318766,
+  "lon": 9.1149743,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Fauststraße",
+    "network": "VVS",
+    "operator": "Stuttgarter Straßenbahnen AG (SSB AG)",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "ref": "de:08111:5:1:1",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340469508,
+  "lat": 48.7322590,
+  "lon": 9.1164214
+},
+{
+  "type": "node",
+  "id": 340470465,
+  "lat": 48.7323749,
+  "lon": 9.1167519
+},
+{
+  "type": "node",
+  "id": 340470474,
+  "lat": 48.7331682,
+  "lon": 9.1185081,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Vaihingen Viadukt",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "wheelchair": "no"
+  }
+},
+{
+  "type": "node",
+  "id": 340470481,
+  "lat": 48.7335232,
+  "lon": 9.1194738
+},
+{
+  "type": "node",
+  "id": 340470491,
+  "lat": 48.7336010,
+  "lon": 9.1198770
+},
+{
+  "type": "node",
+  "id": 340470498,
+  "lat": 48.7337349,
+  "lon": 9.1206174
+},
+{
+  "type": "node",
+  "id": 340470511,
+  "lat": 48.7341275,
+  "lon": 9.1227161
+},
+{
+  "type": "node",
+  "id": 340473891,
+  "lat": 48.7346305,
+  "lon": 9.1244188
+},
+{
+  "type": "node",
+  "id": 340473898,
+  "lat": 48.7352238,
+  "lon": 9.1260140
+},
+{
+  "type": "node",
+  "id": 340473904,
+  "lat": 48.7353263,
+  "lon": 9.1262405
+},
+{
+  "type": "node",
+  "id": 340473913,
+  "lat": 48.7354668,
+  "lon": 9.1264970
+},
+{
+  "type": "node",
+  "id": 340473920,
+  "lat": 48.7356506,
+  "lon": 9.1267512
+},
+{
+  "type": "node",
+  "id": 340473927,
+  "lat": 48.7358573,
+  "lon": 9.1269747
+},
+{
+  "type": "node",
+  "id": 340473972,
+  "lat": 48.7363772,
+  "lon": 9.1274075
+},
+{
+  "type": "node",
+  "id": 340473986,
+  "lat": 48.7366153,
+  "lon": 9.1275948
+},
+{
+  "type": "node",
+  "id": 340473995,
+  "lat": 48.7367864,
+  "lon": 9.1277281,
+  "tags": {
+    "description": "Engelboldstraße",
+    "exit": "right",
+    "light_rail": "yes",
+    "name": "Engelboldstraße",
+    "public_transport": "stop_position",
+    "railway": "tram_stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340474003,
+  "lat": 48.7373738,
+  "lon": 9.1280266,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340474014,
+  "lat": 48.7375081,
+  "lon": 9.1280797,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing",
+    "tactile_paving": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340474019,
+  "lat": 48.7378066,
+  "lon": 9.1282331
+},
+{
+  "type": "node",
+  "id": 340474078,
+  "lat": 48.7379234,
+  "lon": 9.1283102
+},
+{
+  "type": "node",
+  "id": 340474087,
+  "lat": 48.7395129,
+  "lon": 9.1297903,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Kaltental",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340474092,
+  "lat": 48.7397871,
+  "lon": 9.1300482
+},
+{
+  "type": "node",
+  "id": 340474095,
+  "lat": 48.7400849,
+  "lon": 9.1302645,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340474097,
+  "lat": 48.7404107,
+  "lon": 9.1303883
+},
+{
+  "type": "node",
+  "id": 340474118,
+  "lat": 48.7370816,
+  "lon": 9.1279468
+},
+{
+  "type": "node",
+  "id": 340474119,
+  "lat": 48.7372749,
+  "lon": 9.1279849,
+  "tags": {
+    "crossing": "uncontrolled",
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing",
+    "tactile_paving": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340474132,
+  "lat": 48.7376193,
+  "lon": 9.1281277
+},
+{
+  "type": "node",
+  "id": 340474834,
+  "lat": 48.7394698,
+  "lon": 9.1298216
+},
+{
+  "type": "node",
+  "id": 340474841,
+  "lat": 48.7397736,
+  "lon": 9.1301053
+},
+{
+  "type": "node",
+  "id": 340474843,
+  "lat": 48.7398035,
+  "lon": 9.1300377
+},
+{
+  "type": "node",
+  "id": 340474845,
+  "lat": 48.7394994,
+  "lon": 9.1297535
+},
+{
+  "type": "node",
+  "id": 340477956,
+  "lat": 48.7409953,
+  "lon": 9.1305021
+},
+{
+  "type": "node",
+  "id": 340477961,
+  "lat": 48.7412971,
+  "lon": 9.1306727
+},
+{
+  "type": "node",
+  "id": 340477962,
+  "lat": 48.7417218,
+  "lon": 9.1311508
+},
+{
+  "type": "node",
+  "id": 340477963,
+  "lat": 48.7422242,
+  "lon": 9.1317288
+},
+{
+  "type": "node",
+  "id": 340477964,
+  "lat": 48.7424241,
+  "lon": 9.1320077
+},
+{
+  "type": "node",
+  "id": 340477966,
+  "lat": 48.7426894,
+  "lon": 9.1324288
+},
+{
+  "type": "node",
+  "id": 340477968,
+  "lat": 48.7428716,
+  "lon": 9.1327212
+},
+{
+  "type": "node",
+  "id": 340477969,
+  "lat": 48.7431896,
+  "lon": 9.1331263
+},
+{
+  "type": "node",
+  "id": 340477971,
+  "lat": 48.7433656,
+  "lon": 9.1332925
+},
+{
+  "type": "node",
+  "id": 340477972,
+  "lat": 48.7435212,
+  "lon": 9.1334338
+},
+{
+  "type": "node",
+  "id": 340477973,
+  "lat": 48.7446665,
+  "lon": 9.1342618,
+  "tags": {
+    "exit": "right",
+    "fee_zone": "1",
+    "light_rail": "yes",
+    "name": "Waldeck",
+    "network": "VVS",
+    "public_transport": "stop_position",
+    "railway": "stop",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 340477975,
+  "lat": 48.7452515,
+  "lon": 9.1346635,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340477978,
+  "lat": 48.7454922,
+  "lon": 9.1347840,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340477980,
+  "lat": 48.7459373,
+  "lon": 9.1350157
+},
+{
+  "type": "node",
+  "id": 340477988,
+  "lat": 48.7473593,
+  "lon": 9.1358181
+},
+{
+  "type": "node",
+  "id": 340477996,
+  "lat": 48.7477578,
+  "lon": 9.1359556,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340478004,
+  "lat": 48.7492339,
+  "lon": 9.1364175,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 340478007,
+  "lat": 48.7511061,
+  "lon": 9.1370465
+},
+{
+  "type": "node",
+  "id": 340478010,
+  "lat": 48.7519200,
+  "lon": 9.1373192
+},
+{
+  "type": "node",
+  "id": 340478014,
+  "lat": 48.7522624,
+  "lon": 9.1374449
+},
+{
+  "type": "node",
+  "id": 340478017,
+  "lat": 48.7526040,
+  "lon": 9.1375946
+},
+{
+  "type": "node",
+  "id": 418810965,
+  "lat": 48.7395112,
+  "lon": 9.1297246
+},
+{
+  "type": "node",
+  "id": 418810967,
+  "lat": 48.7398101,
+  "lon": 9.1300215
+},
+{
+  "type": "node",
+  "id": 418810968,
+  "lat": 48.7397688,
+  "lon": 9.1301171
+},
+{
+  "type": "node",
+  "id": 418810969,
+  "lat": 48.7394583,
+  "lon": 9.1298499
+},
+{
+  "type": "node",
+  "id": 534437880,
+  "lat": 48.7298810,
+  "lon": 9.1125650
+},
+{
+  "type": "node",
+  "id": 534437886,
+  "lat": 48.7333926,
+  "lon": 9.1190327,
+  "tags": {
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 534437887,
+  "lat": 48.7333670,
+  "lon": 9.1190550,
+  "tags": {
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 558614386,
+  "lat": 48.7451396,
+  "lon": 9.1346448,
+  "tags": {
+    "check_date:crossing:barrier": "2026-08-14",
+    "crossing:barrier": "no",
+    "crossing:chicane": "yes",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 558614390,
+  "lat": 48.7451700,
+  "lon": 9.1346136,
+  "tags": {
+    "check_date:crossing:barrier": "2026-08-14",
+    "crossing:barrier": "no",
+    "crossing:chicane": "yes",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 558616410,
+  "lat": 48.7412865,
+  "lon": 9.1306077
+},
+{
+  "type": "node",
+  "id": 558616496,
+  "lat": 48.7431686,
+  "lon": 9.1330271
+},
+{
+  "type": "node",
+  "id": 885533632,
+  "lat": 48.7395310,
+  "lon": 9.1299593
+},
+{
+  "type": "node",
+  "id": 906928280,
+  "lat": 48.7413654,
+  "lon": 9.1325334
+},
+{
+  "type": "node",
+  "id": 906928281,
+  "lat": 48.7413550,
+  "lon": 9.1322219
+},
+{
+  "type": "node",
+  "id": 906928284,
+  "lat": 48.7413355,
+  "lon": 9.1323508
+},
+{
+  "type": "node",
+  "id": 945090659,
+  "lat": 48.7401366,
+  "lon": 9.1302048
+},
+{
+  "type": "node",
+  "id": 945090666,
+  "lat": 48.7399206,
+  "lon": 9.1302482
+},
+{
+  "type": "node",
+  "id": 945095670,
+  "lat": 48.7399466,
+  "lon": 9.1302250,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 945095688,
+  "lat": 48.7399681,
+  "lon": 9.1300918,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "crossing:markings": "dashes",
+    "highway": "crossing",
+    "tactile_paving": "yes",
+    "traffic_signals:sound": "yes",
+    "traffic_signals:vibration": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 945095692,
+  "lat": 48.7399756,
+  "lon": 9.1301992,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 945095693,
+  "lat": 48.7399540,
+  "lon": 9.1301311
+},
+{
+  "type": "node",
+  "id": 1131552092,
+  "lat": 48.7454013,
+  "lon": 9.1347429,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1131552134,
+  "lat": 48.7389328,
+  "lon": 9.1292815
+},
+{
+  "type": "node",
+  "id": 1131552193,
+  "lat": 48.7389519,
+  "lon": 9.1292422
+},
+{
+  "type": "node",
+  "id": 1131552292,
+  "lat": 48.7338866,
+  "lon": 9.1216654
+},
+{
+  "type": "node",
+  "id": 1131552342,
+  "lat": 48.7342840,
+  "lon": 9.1234539
+},
+{
+  "type": "node",
+  "id": 1131552434,
+  "lat": 48.7411642,
+  "lon": 9.1305762
+},
+{
+  "type": "node",
+  "id": 1131552556,
+  "lat": 48.7314344,
+  "lon": 9.1140424
+},
+{
+  "type": "node",
+  "id": 1131552640,
+  "lat": 48.7327777,
+  "lon": 9.1176683
+},
+{
+  "type": "node",
+  "id": 1131552941,
+  "lat": 48.7401476,
+  "lon": 9.1312896
+},
+{
+  "type": "node",
+  "id": 1131552962,
+  "lat": 48.7453907,
+  "lon": 9.1347773,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1131553044,
+  "lat": 48.7389822,
+  "lon": 9.1293913
+},
+{
+  "type": "node",
+  "id": 1131553068,
+  "lat": 48.7343160,
+  "lon": 9.1234340
+},
+{
+  "type": "node",
+  "id": 1131553114,
+  "lat": 48.7411487,
+  "lon": 9.1306200
+},
+{
+  "type": "node",
+  "id": 1131553228,
+  "lat": 48.7339160,
+  "lon": 9.1216487
+},
+{
+  "type": "node",
+  "id": 1142722028,
+  "lat": 48.7395569,
+  "lon": 9.1316545
+},
+{
+  "type": "node",
+  "id": 1142722686,
+  "lat": 48.7402923,
+  "lon": 9.1319119
+},
+{
+  "type": "node",
+  "id": 1142722736,
+  "lat": 48.7387186,
+  "lon": 9.1298248
+},
+{
+  "type": "node",
+  "id": 1144780978,
+  "lat": 48.7416763,
+  "lon": 9.1290367
+},
+{
+  "type": "node",
+  "id": 1144781287,
+  "lat": 48.7414202,
+  "lon": 9.1290954
+},
+{
+  "type": "node",
+  "id": 1148168734,
+  "lat": 48.7387545,
+  "lon": 9.1287387
+},
+{
+  "type": "node",
+  "id": 1148168801,
+  "lat": 48.7413554,
+  "lon": 9.1292809
+},
+{
+  "type": "node",
+  "id": 1148168885,
+  "lat": 48.7408875,
+  "lon": 9.1296752
+},
+{
+  "type": "node",
+  "id": 1148168989,
+  "lat": 48.7408457,
+  "lon": 9.1288252
+},
+{
+  "type": "node",
+  "id": 1148169028,
+  "lat": 48.7391557,
+  "lon": 9.1285192
+},
+{
+  "type": "node",
+  "id": 1148169246,
+  "lat": 48.7413154,
+  "lon": 9.1292147
+},
+{
+  "type": "node",
+  "id": 1148169271,
+  "lat": 48.7390904,
+  "lon": 9.1291835
+},
+{
+  "type": "node",
+  "id": 1148169374,
+  "lat": 48.7409521,
+  "lon": 9.1286348
+},
+{
+  "type": "node",
+  "id": 1148169497,
+  "lat": 48.7378614,
+  "lon": 9.1281850
+},
+{
+  "type": "node",
+  "id": 1148169660,
+  "lat": 48.7406823,
+  "lon": 9.1293195
+},
+{
+  "type": "node",
+  "id": 1338584614,
+  "lat": 48.7292976,
+  "lon": 9.1125343
+},
+{
+  "type": "node",
+  "id": 1338584646,
+  "lat": 48.7306066,
+  "lon": 9.1134518
+},
+{
+  "type": "node",
+  "id": 1543185060,
+  "lat": 48.7398495,
+  "lon": 9.1322954
+},
+{
+  "type": "node",
+  "id": 1543185084,
+  "lat": 48.7402221,
+  "lon": 9.1328029
+},
+{
+  "type": "node",
+  "id": 1639082566,
+  "lat": 48.7276536,
+  "lon": 9.1127809
+},
+{
+  "type": "node",
+  "id": 1680836226,
+  "lat": 48.7273270,
+  "lon": 9.1128184
+},
+{
+  "type": "node",
+  "id": 1680836234,
+  "lat": 48.7316811,
+  "lon": 9.1143408
+},
+{
+  "type": "node",
+  "id": 1680836241,
+  "lat": 48.7318316,
+  "lon": 9.1147976,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1680838026,
+  "lat": 48.7320739,
+  "lon": 9.1158694
+},
+{
+  "type": "node",
+  "id": 1680838028,
+  "lat": 48.7321044,
+  "lon": 9.1158592
+},
+{
+  "type": "node",
+  "id": 1680891343,
+  "lat": 48.7331408,
+  "lon": 9.1185310
+},
+{
+  "type": "node",
+  "id": 1681211253,
+  "lat": 48.7348711,
+  "lon": 9.1250798,
+  "tags": {
+    "railway": "switch"
+  }
+},
+{
+  "type": "node",
+  "id": 1681211254,
+  "lat": 48.7351991,
+  "lon": 9.1260369
+},
+{
+  "type": "node",
+  "id": 1682345883,
+  "lat": 48.7369173,
+  "lon": 9.1278198
+},
+{
+  "type": "node",
+  "id": 1682345893,
+  "lat": 48.7395007,
+  "lon": 9.1298309
+},
+{
+  "type": "node",
+  "id": 1682345899,
+  "lat": 48.7397620,
+  "lon": 9.1301336
+},
+{
+  "type": "node",
+  "id": 1682345912,
+  "lat": 48.7398153,
+  "lon": 9.1300088
+},
+{
+  "type": "node",
+  "id": 1682345914,
+  "lat": 48.7400081,
+  "lon": 9.1301703
+},
+{
+  "type": "node",
+  "id": 1682345916,
+  "lat": 48.7399922,
+  "lon": 9.1303550
+},
+{
+  "type": "node",
+  "id": 1682345919,
+  "lat": 48.7400366,
+  "lon": 9.1303310
+},
+{
+  "type": "node",
+  "id": 1682345922,
+  "lat": 48.7401762,
+  "lon": 9.1304090
+},
+{
+  "type": "node",
+  "id": 1682345926,
+  "lat": 48.7401675,
+  "lon": 9.1303504,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1682345928,
+  "lat": 48.7401714,
+  "lon": 9.1303079,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1682345930,
+  "lat": 48.7402006,
+  "lon": 9.1304545
+},
+{
+  "type": "node",
+  "id": 1682345932,
+  "lat": 48.7401879,
+  "lon": 9.1302571
+},
+{
+  "type": "node",
+  "id": 1682345934,
+  "lat": 48.7402198,
+  "lon": 9.1302485
+},
+{
+  "type": "node",
+  "id": 1682861554,
+  "lat": 48.7453416,
+  "lon": 9.1347148,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1682861555,
+  "lat": 48.7453406,
+  "lon": 9.1347552,
+  "tags": {
+    "button_operated": "yes",
+    "crossing": "traffic_signals",
+    "crossing:barrier": "no",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1683825858,
+  "lat": 48.7391566,
+  "lon": 9.1313775,
+  "tags": {
+    "barrier": "bollard",
+    "bicycle": "yes",
+    "foot": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 1683825890,
+  "lat": 48.7392875,
+  "lon": 9.1308001
+},
+{
+  "type": "node",
+  "id": 1683825906,
+  "lat": 48.7400316,
+  "lon": 9.1304392,
+  "tags": {
+    "direction": "151",
+    "highway": "stop",
+    "traffic_sign": "DE:206"
+  }
+},
+{
+  "type": "node",
+  "id": 1683825911,
+  "lat": 48.7400670,
+  "lon": 9.1304768,
+  "tags": {
+    "amenity": "waste_basket",
+    "highway": "traffic_mirror"
+  }
+},
+{
+  "type": "node",
+  "id": 1687521954,
+  "lat": 48.7300005,
+  "lon": 9.1126864,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:chicane": "yes",
+    "railway": "crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 1688112238,
+  "lat": 48.7396769,
+  "lon": 9.1297573,
+  "tags": {
+    "bench": "no",
+    "bin": "no",
+    "bus": "yes",
+    "fee_zone": "1",
+    "highway": "bus_stop",
+    "lines": "N10",
+    "lit": "yes",
+    "name": "Kaltental",
+    "network": "VVS",
+    "passenger_information_display": "no",
+    "public_transport": "platform",
+    "shelter": "no",
+    "tactile_paving": "no",
+    "timetable": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 1688112245,
+  "lat": 48.7396557,
+  "lon": 9.1298137,
+  "tags": {
+    "bus": "yes",
+    "name": "Kaltental",
+    "public_transport": "stop_position"
+  }
+},
+{
+  "type": "node",
+  "id": 1688112267,
+  "lat": 48.7382154,
+  "lon": 9.1286916
+},
+{
+  "type": "node",
+  "id": 1739598663,
+  "lat": 48.7411168,
+  "lon": 9.1306691
+},
+{
+  "type": "node",
+  "id": 1739598666,
+  "lat": 48.7411986,
+  "lon": 9.1307226
+},
+{
+  "type": "node",
+  "id": 1739598668,
+  "lat": 48.7414785,
+  "lon": 9.1310032
+},
+{
+  "type": "node",
+  "id": 1739598744,
+  "lat": 48.7466394,
+  "lon": 9.1354607
+},
+{
+  "type": "node",
+  "id": 1739598745,
+  "lat": 48.7466481,
+  "lon": 9.1354227
+},
+{
+  "type": "node",
+  "id": 1983451441,
+  "lat": 48.7344655,
+  "lon": 9.1239289
+},
+{
+  "type": "node",
+  "id": 1983451446,
+  "lat": 48.7457466,
+  "lon": 9.1349025
+},
+{
+  "type": "node",
+  "id": 1983451450,
+  "lat": 48.7339761,
+  "lon": 9.1221588
+},
+{
+  "type": "node",
+  "id": 1983451453,
+  "lat": 48.7340069,
+  "lon": 9.1221553
+},
+{
+  "type": "node",
+  "id": 1983451455,
+  "lat": 48.7430408,
+  "lon": 9.1329476
+},
+{
+  "type": "node",
+  "id": 1983451458,
+  "lat": 48.7344396,
+  "lon": 9.1239588
+},
+{
+  "type": "node",
+  "id": 1983451459,
+  "lat": 48.7369058,
+  "lon": 9.1278619
+},
+{
+  "type": "node",
+  "id": 1983451462,
+  "lat": 48.7528821,
+  "lon": 9.1378213
+},
+{
+  "type": "node",
+  "id": 1983451473,
+  "lat": 48.7457359,
+  "lon": 9.1349379
+},
+{
+  "type": "node",
+  "id": 2139346246,
+  "lat": 48.7402740,
+  "lon": 9.1304719,
+  "tags": {
+    "bus": "yes",
+    "name": "Kaltental",
+    "public_transport": "stop_position"
+  }
+},
+{
+  "type": "node",
+  "id": 2283268749,
+  "lat": 48.7272814,
+  "lon": 9.1128192
+},
+{
+  "type": "node",
+  "id": 2283268775,
+  "lat": 48.7414881,
+  "lon": 9.1309299
+},
+{
+  "type": "node",
+  "id": 2415147785,
+  "lat": 48.7401535,
+  "lon": 9.1301537,
+  "tags": {
+    "barrier": "kerb",
+    "kerb": "flush",
+    "tactile_paving": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 2415147788,
+  "lat": 48.7405735,
+  "lon": 9.1303328,
+  "tags": {
+    "direction": "9",
+    "traffic_sign": "DE:240"
+  }
+},
+{
+  "type": "node",
+  "id": 3381696768,
+  "lat": 48.7386539,
+  "lon": 9.1311267
+},
+{
+  "type": "node",
+  "id": 3511732332,
+  "lat": 48.7402458,
+  "lon": 9.1305186,
+  "tags": {
+    "bench": "no",
+    "bin": "no",
+    "bus": "yes",
+    "highway": "bus_stop",
+    "lit": "yes",
+    "name": "Kaltental",
+    "network": "Verkehrs- und Tarifverbund Stuttgart",
+    "network:guid": "DE-BW-VVS",
+    "network:short": "VVS",
+    "network:wikidata": "Q2516108",
+    "passenger_information_display": "no",
+    "public_transport": "platform",
+    "shelter": "no",
+    "tactile_paving": "no",
+    "timetable": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 3511732333,
+  "lat": 48.7397996,
+  "lon": 9.1305839,
+  "tags": {
+    "direction": "330",
+    "traffic_sign": "DE:274.1[30]"
+  }
+},
+{
+  "type": "node",
+  "id": 3511732335,
+  "lat": 48.7402827,
+  "lon": 9.1302310
+},
+{
+  "type": "node",
+  "id": 3511732336,
+  "lat": 48.7402866,
+  "lon": 9.1302800,
+  "tags": {
+    "highway": "traffic_signals",
+    "traffic_signals:direction": "forward"
+  }
+},
+{
+  "type": "node",
+  "id": 3511732337,
+  "lat": 48.7404387,
+  "lon": 9.1303337
+},
+{
+  "type": "node",
+  "id": 3511732338,
+  "lat": 48.7404545,
+  "lon": 9.1302868
+},
+{
+  "type": "node",
+  "id": 3511744211,
+  "lat": 48.7399187,
+  "lon": 9.1303051,
+  "tags": {
+    "highway": "traffic_signals",
+    "traffic_signals:direction": "forward"
+  }
+},
+{
+  "type": "node",
+  "id": 3511744215,
+  "lat": 48.7401008,
+  "lon": 9.1301043,
+  "tags": {
+    "direction": "297",
+    "highway": "stop",
+    "traffic_sign": "DE:206"
+  }
+},
+{
+  "type": "node",
+  "id": 3511744216,
+  "lat": 48.7401516,
+  "lon": 9.1300673,
+  "tags": {
+    "bicycle": "yes",
+    "direction": "298",
+    "direction_north": "Kornwestheim 17 km;Fellbach 15 km;Stuttgart-Zentrum 5.0 km;Südheim 2.2 km",
+    "direction_southwest": "Böblingen 13 km;Vaihingen 1.6 km",
+    "guidepost": "bicycle",
+    "information": "guidepost",
+    "lcn": "yes",
+    "network": "lcn",
+    "tourism": "information",
+    "traffic_sign": "DE:262[3.5]"
+  }
+},
+{
+  "type": "node",
+  "id": 3511744218,
+  "lat": 48.7401891,
+  "lon": 9.1299621,
+  "tags": {
+    "direction": "115",
+    "traffic_sign": "DE:274.1[30]"
+  }
+},
+{
+  "type": "node",
+  "id": 3512624143,
+  "lat": 48.7390954,
+  "lon": 9.1291570,
+  "tags": {
+    "direction": "49",
+    "traffic_sign": "DE:239"
+  }
+},
+{
+  "type": "node",
+  "id": 3512624144,
+  "lat": 48.7391014,
+  "lon": 9.1292978
+},
+{
+  "type": "node",
+  "id": 3512624145,
+  "lat": 48.7398284,
+  "lon": 9.1299703
+},
+{
+  "type": "node",
+  "id": 3759723529,
+  "lat": 48.7413687,
+  "lon": 9.1319750
+},
+{
+  "type": "node",
+  "id": 3759723531,
+  "lat": 48.7414385,
+  "lon": 9.1318280
+},
+{
+  "type": "node",
+  "id": 3759723532,
+  "lat": 48.7414602,
+  "lon": 9.1318915
+},
+{
+  "type": "node",
+  "id": 3759723534,
+  "lat": 48.7414839,
+  "lon": 9.1317858
+},
+{
+  "type": "node",
+  "id": 3759723536,
+  "lat": 48.7415109,
+  "lon": 9.1318057
+},
+{
+  "type": "node",
+  "id": 4014816984,
+  "lat": 48.7397893,
+  "lon": 9.1303357
+},
+{
+  "type": "node",
+  "id": 4014816985,
+  "lat": 48.7397938,
+  "lon": 9.1308126
+},
+{
+  "type": "node",
+  "id": 4014816987,
+  "lat": 48.7397991,
+  "lon": 9.1302618,
+  "tags": {
+    "barrier": "entrance"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821100,
+  "lat": 48.7398645,
+  "lon": 9.1301626
+},
+{
+  "type": "node",
+  "id": 4014821104,
+  "lat": 48.7398564,
+  "lon": 9.1305295,
+  "tags": {
+    "barrier": "entrance"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821105,
+  "lat": 48.7398816,
+  "lon": 9.1301290
+},
+{
+  "type": "node",
+  "id": 4014821111,
+  "lat": 48.7399015,
+  "lon": 9.1302323,
+  "tags": {
+    "direction": "62",
+    "traffic_sign": "DE:267"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821114,
+  "lat": 48.7399363,
+  "lon": 9.1305191
+},
+{
+  "type": "node",
+  "id": 4014821117,
+  "lat": 48.7399423,
+  "lon": 9.1309741
+},
+{
+  "type": "node",
+  "id": 4014821118,
+  "lat": 48.7399234,
+  "lon": 9.1304283,
+  "tags": {
+    "direction": "62",
+    "traffic_sign": "DE:437[Burgstraße]"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821129,
+  "lat": 48.7400955,
+  "lon": 9.1302174
+},
+{
+  "type": "node",
+  "id": 4014821130,
+  "lat": 48.7401160,
+  "lon": 9.1304212
+},
+{
+  "type": "node",
+  "id": 4014821131,
+  "lat": 48.7401182,
+  "lon": 9.1303258,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821133,
+  "lat": 48.7401434,
+  "lon": 9.1302948,
+  "tags": {
+    "crossing:barrier": "no",
+    "crossing:light": "yes",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821135,
+  "lat": 48.7402164,
+  "lon": 9.1297458,
+  "tags": {
+    "direction": "124",
+    "maxspeed": "30",
+    "traffic_sign": "DE:274.1[30]"
+  }
+},
+{
+  "type": "node",
+  "id": 4014821137,
+  "lat": 48.7402858,
+  "lon": 9.1304005
+},
+{
+  "type": "node",
+  "id": 4014821138,
+  "lat": 48.7402916,
+  "lon": 9.1303554
+},
+{
+  "type": "node",
+  "id": 4014821145,
+  "lat": 48.7408326,
+  "lon": 9.1296997
+},
+{
+  "type": "node",
+  "id": 4014821148,
+  "lat": 48.7408353,
+  "lon": 9.1296507
+},
+{
+  "type": "node",
+  "id": 4014821152,
+  "lat": 48.7408769,
+  "lon": 9.1296350
+},
+{
+  "type": "node",
+  "id": 4402470961,
+  "lat": 48.7383752,
+  "lon": 9.1286393
+},
+{
+  "type": "node",
+  "id": 4402470964,
+  "lat": 48.7392484,
+  "lon": 9.1294377
+},
+{
+  "type": "node",
+  "id": 4402470965,
+  "lat": 48.7393636,
+  "lon": 9.1295418
+},
+{
+  "type": "node",
+  "id": 4828663428,
+  "lat": 48.7457703,
+  "lon": 9.1349166,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 4828663429,
+  "lat": 48.7457602,
+  "lon": 9.1349524,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 4828663448,
+  "lat": 48.7458424,
+  "lon": 9.1350012,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 4828663449,
+  "lat": 48.7458512,
+  "lon": 9.1349646,
+  "tags": {
+    "crossing:barrier": "no",
+    "maxheight": "default",
+    "railway": "level_crossing"
+  }
+},
+{
+  "type": "node",
+  "id": 5639178970,
+  "lat": 48.7332367,
+  "lon": 9.1187340
+},
+{
+  "type": "node",
+  "id": 5639178971,
+  "lat": 48.7332584,
+  "lon": 9.1187068
+},
+{
+  "type": "node",
+  "id": 5639178972,
+  "lat": 48.7334383,
+  "lon": 9.1192673
+},
+{
+  "type": "node",
+  "id": 5639178973,
+  "lat": 48.7334651,
+  "lon": 9.1192481
+},
+{
+  "type": "node",
+  "id": 5639184610,
+  "lat": 48.7396556,
+  "lon": 9.1299508,
+  "tags": {
+    "light_rail": "yes",
+    "name": "Kaltental",
+    "network": "VVS",
+    "operator": "Stuttgarter Straßenbahnen AG",
+    "public_transport": "station",
+    "railway": "halt",
+    "station": "light_rail",
+    "wheelchair": "yes",
+    "wikidata": "Q106880782"
+  }
+},
+{
+  "type": "node",
+  "id": 5677054674,
+  "lat": 48.7400214,
+  "lon": 9.1304500,
+  "tags": {
+    "highway": "traffic_signals",
+    "traffic_signals:direction": "backward"
+  }
+},
+{
+  "type": "node",
+  "id": 5677054676,
+  "lat": 48.7397901,
+  "lon": 9.1303816
+},
+{
+  "type": "node",
+  "id": 5677054677,
+  "lat": 48.7385789,
+  "lon": 9.1290177
+},
+{
+  "type": "node",
+  "id": 5714132712,
+  "lat": 48.7410104,
+  "lon": 9.1304640
+},
+{
+  "type": "node",
+  "id": 5714132713,
+  "lat": 48.7411950,
+  "lon": 9.1305399
+},
+{
+  "type": "node",
+  "id": 5714132714,
+  "lat": 48.7415479,
+  "lon": 9.1308899
+},
+{
+  "type": "node",
+  "id": 5714132715,
+  "lat": 48.7425066,
+  "lon": 9.1320486
+},
+{
+  "type": "node",
+  "id": 5714132716,
+  "lat": 48.7427878,
+  "lon": 9.1324992
+},
+{
+  "type": "node",
+  "id": 5714132717,
+  "lat": 48.7429178,
+  "lon": 9.1326950
+},
+{
+  "type": "node",
+  "id": 5714132718,
+  "lat": 48.7430575,
+  "lon": 9.1328855
+},
+{
+  "type": "node",
+  "id": 5714132719,
+  "lat": 48.7432795,
+  "lon": 9.1331497
+},
+{
+  "type": "node",
+  "id": 5714132720,
+  "lat": 48.7435678,
+  "lon": 9.1334032
+},
+{
+  "type": "node",
+  "id": 5714133221,
+  "lat": 48.7440073,
+  "lon": 9.1337156
+},
+{
+  "type": "node",
+  "id": 5714133222,
+  "lat": 48.7445353,
+  "lon": 9.1340838
+},
+{
+  "type": "node",
+  "id": 5714145570,
+  "lat": 48.7405578,
+  "lon": 9.1303186,
+  "tags": {
+    "barrier": "kerb",
+    "kerb": "flush",
+    "tactile_paving": "yes"
+  }
+},
+{
+  "type": "node",
+  "id": 5714160592,
+  "lat": 48.7400426,
+  "lon": 9.1300692,
+  "tags": {
+    "direction": "26",
+    "traffic_sign": "DE:237"
+  }
+},
+{
+  "type": "node",
+  "id": 5714160596,
+  "lat": 48.7392148,
+  "lon": 9.1293302
+},
+{
+  "type": "node",
+  "id": 5715615072,
+  "lat": 48.7370903,
+  "lon": 9.1279113
+},
+{
+  "type": "node",
+  "id": 5715615073,
+  "lat": 48.7365923,
+  "lon": 9.1276297
+},
+{
+  "type": "node",
+  "id": 5715657899,
+  "lat": 48.7377090,
+  "lon": 9.1281728
+},
+{
+  "type": "node",
+  "id": 5715657900,
+  "lat": 48.7376042,
+  "lon": 9.1281648
+},
+{
+  "type": "node",
+  "id": 5875350556,
+  "lat": 48.7317699,
+  "lon": 9.1145626
+},
+{
+  "type": "node",
+  "id": 5875350559,
+  "lat": 48.7305259,
+  "lon": 9.1133878
+},
+{
+  "type": "node",
+  "id": 5875350561,
+  "lat": 48.7303607,
+  "lon": 9.1132088
+},
+{
+  "type": "node",
+  "id": 5901281834,
+  "lat": 48.7397171,
+  "lon": 9.1308430,
+  "tags": {
+    "direction": "300",
+    "traffic_sign": "DE:220-10"
+  }
+},
+{
+  "type": "node",
+  "id": 5901281836,
+  "lat": 48.7398542,
+  "lon": 9.1304930,
+  "tags": {
+    "direction": "61",
+    "traffic_sign": "DE:242.1"
+  }
+},
+{
+  "type": "node",
+  "id": 5901281837,
+  "lat": 48.7398096,
+  "lon": 9.1303481,
+  "tags": {
+    "direction": "265",
+    "traffic_sign": "DE:242.1,1028[Zufahrt zu privaten Stellplätzen frei]"
+  }
+},
+{
+  "type": "node",
+  "id": 6185560037,
+  "lat": 48.7401994,
+  "lon": 9.1314897
+},
+{
+  "type": "node",
+  "id": 6185560038,
+  "lat": 48.7400960,
+  "lon": 9.1311842
+},
+{
+  "type": "node",
+  "id": 6425989052,
+  "lat": 48.7413480,
+  "lon": 9.1292216,
+  "tags": {
+    "direction": "302",
+    "traffic_sign": "DE:267"
+  }
+},
+{
+  "type": "node",
+  "id": 6584845240,
+  "lat": 48.7414656,
+  "lon": 9.1280206
+},
+{
+  "type": "node",
+  "id": 6584845243,
+  "lat": 48.7413334,
+  "lon": 9.1291673,
+  "tags": {
+    "direction": "320",
+    "traffic_sign": "DE:267"
+  }
+},
+{
+  "type": "node",
+  "id": 6584845244,
+  "lat": 48.7413838,
+  "lon": 9.1292913,
+  "tags": {
+    "direction": "305",
+    "traffic_sign": "DE:267"
+  }
+},
+{
+  "type": "node",
+  "id": 7569773854,
+  "lat": 48.7397640,
+  "lon": 9.1306753
+},
+{
+  "type": "node",
+  "id": 7569773855,
+  "lat": 48.7411755,
+  "lon": 9.1293597
+},
+{
+  "type": "node",
+  "id": 7569773856,
+  "lat": 48.7411004,
+  "lon": 9.1293651
+},
+{
+  "type": "node",
+  "id": 7569773862,
+  "lat": 48.7408452,
+  "lon": 9.1288742
+},
+{
+  "type": "node",
+  "id": 7569773863,
+  "lat": 48.7408563,
+  "lon": 9.1287864
+},
+{
+  "type": "node",
+  "id": 7569773864,
+  "lat": 48.7409868,
+  "lon": 9.1285685
+},
+{
+  "type": "node",
+  "id": 7569773867,
+  "lat": 48.7392634,
+  "lon": 9.1286288
+},
+{
+  "type": "node",
+  "id": 7569773868,
+  "lat": 48.7391122,
+  "lon": 9.1284625
+},
+{
+  "type": "node",
+  "id": 7569773869,
+  "lat": 48.7387496,
+  "lon": 9.1277799
+},
+{
+  "type": "node",
+  "id": 7569773871,
+  "lat": 48.7394217,
+  "lon": 9.1287321
+},
+{
+  "type": "node",
+  "id": 7569773872,
+  "lat": 48.7395686,
+  "lon": 9.1287696
+},
+{
+  "type": "node",
+  "id": 7569773873,
+  "lat": 48.7399382,
+  "lon": 9.1287871
+},
+{
+  "type": "node",
+  "id": 7569773874,
+  "lat": 48.7404333,
+  "lon": 9.1290811
+},
+{
+  "type": "node",
+  "id": 7569773875,
+  "lat": 48.7403875,
+  "lon": 9.1286771
+},
+{
+  "type": "node",
+  "id": 7569773876,
+  "lat": 48.7405202,
+  "lon": 9.1286087
+},
+{
+  "type": "node",
+  "id": 7569773877,
+  "lat": 48.7407024,
+  "lon": 9.1284639
+},
+{
+  "type": "node",
+  "id": 7569773878,
+  "lat": 48.7407616,
+  "lon": 9.1283271
+},
+{
+  "type": "node",
+  "id": 7569773879,
+  "lat": 48.7407740,
+  "lon": 9.1282372
+},
+{
+  "type": "node",
+  "id": 7569812369,
+  "lat": 48.7413515,
+  "lon": 9.1322887
+},
+{
+  "type": "node",
+  "id": 7569812370,
+  "lat": 48.7412065,
+  "lon": 9.1324013
+},
+{
+  "type": "node",
+  "id": 7569812371,
+  "lat": 48.7410252,
+  "lon": 9.1323303
+},
+{
+  "type": "node",
+  "id": 7569812372,
+  "lat": 48.7409173,
+  "lon": 9.1323236
+},
+{
+  "type": "node",
+  "id": 7569812373,
+  "lat": 48.7405476,
+  "lon": 9.1322578
+},
+{
+  "type": "node",
+  "id": 7569812374,
+  "lat": 48.7404565,
+  "lon": 9.1322002
+},
+{
+  "type": "node",
+  "id": 7569812375,
+  "lat": 48.7403663,
+  "lon": 9.1320889
+},
+{
+  "type": "node",
+  "id": 7569812376,
+  "lat": 48.7403256,
+  "lon": 9.1320084
+},
+{
+  "type": "node",
+  "id": 7702639742,
+  "lat": 48.7413786,
+  "lon": 9.1273295
+},
+{
+  "type": "node",
+  "id": 7702639743,
+  "lat": 48.7413736,
+  "lon": 9.1268791
+},
+{
+  "type": "node",
+  "id": 7702639744,
+  "lat": 48.7413845,
+  "lon": 9.1266789
+},
+{
+  "type": "node",
+  "id": 7702639745,
+  "lat": 48.7415560,
+  "lon": 9.1246880
+},
+{
+  "type": "node",
+  "id": 7702639746,
+  "lat": 48.7415553,
+  "lon": 9.1244374
+},
+{
+  "type": "node",
+  "id": 7702639747,
+  "lat": 48.7415361,
+  "lon": 9.1242819
+},
+{
+  "type": "node",
+  "id": 8104926076,
+  "lat": 48.7413475,
+  "lon": 9.1320449
+},
+{
+  "type": "node",
+  "id": 8393582819,
+  "lat": 48.7406546,
+  "lon": 9.1332147
+},
+{
+  "type": "node",
+  "id": 8393582822,
+  "lat": 48.7394351,
+  "lon": 9.1306787
+},
+{
+  "type": "node",
+  "id": 8393582825,
+  "lat": 48.7411709,
+  "lon": 9.1323834
+},
+{
+  "type": "node",
+  "id": 8393582828,
+  "lat": 48.7407003,
+  "lon": 9.1322190
+},
+{
+  "type": "node",
+  "id": 8393582829,
+  "lat": 48.7407022,
+  "lon": 9.1320769
+},
+{
+  "type": "node",
+  "id": 8393582830,
+  "lat": 48.7406234,
+  "lon": 9.1322897
+},
+{
+  "type": "node",
+  "id": 8393582831,
+  "lat": 48.7407046,
+  "lon": 9.1318919
+},
+{
+  "type": "node",
+  "id": 8393582832,
+  "lat": 48.7403693,
+  "lon": 9.1316780
+},
+{
+  "type": "node",
+  "id": 8393582833,
+  "lat": 48.7404353,
+  "lon": 9.1316816
+},
+{
+  "type": "node",
+  "id": 8393582834,
+  "lat": 48.7406818,
+  "lon": 9.1316628
+},
+{
+  "type": "node",
+  "id": 8457145763,
+  "lat": 48.7409923,
+  "lon": 9.1294062
+},
+{
+  "type": "node",
+  "id": 8457145765,
+  "lat": 48.7402717,
+  "lon": 9.1297098
+},
+{
+  "type": "node",
+  "id": 8811990127,
+  "lat": 48.7384169,
+  "lon": 9.1280104,
+  "tags": {
+    "barrier": "bollard"
+  }
+},
+{
+  "type": "node",
+  "id": 9445222770,
+  "lat": 48.7394344,
+  "lon": 9.1291297
+},
+{
+  "type": "node",
+  "id": 9445222771,
+  "lat": 48.7393528,
+  "lon": 9.1289910
+},
+{
+  "type": "node",
+  "id": 9445222772,
+  "lat": 48.7391698,
+  "lon": 9.1286623
+},
+{
+  "type": "node",
+  "id": 9445222773,
+  "lat": 48.7391551,
+  "lon": 9.1286158
+},
+{
+  "type": "node",
+  "id": 9661522895,
+  "lat": 48.7412724,
+  "lon": 9.1324469
+},
+{
+  "type": "node",
+  "id": 9661522896,
+  "lat": 48.7414249,
+  "lon": 9.1326092
+},
+{
+  "type": "node",
+  "id": 9661522898,
+  "lat": 48.7413122,
+  "lon": 9.1323960
+},
+{
+  "type": "node",
+  "id": 9730830542,
+  "lat": 48.7402040,
+  "lon": 9.1298653,
+  "tags": {
+    "backrest": "yes",
+    "bench": "yes",
+    "bin": "no",
+    "covered": "yes",
+    "highway": "hitchhiking",
+    "material": "wood",
+    "name": "Mitfahrbank Schwarzwaldstraße",
+    "short_name": "Mitfahrbank",
+    "start_date": "2022-05-07"
+  }
+},
+{
+  "type": "node",
+  "id": 9737175614,
+  "lat": 48.7392365,
+  "lon": 9.1287820
+},
+{
+  "type": "node",
+  "id": 9744952482,
+  "lat": 48.7413042,
+  "lon": 9.1293490
+},
+{
+  "type": "node",
+  "id": 9744952483,
+  "lat": 48.7414537,
+  "lon": 9.1287663
+},
+{
+  "type": "node",
+  "id": 9744952484,
+  "lat": 48.7414656,
+  "lon": 9.1285276
+},
+{
+  "type": "node",
+  "id": 9744952485,
+  "lat": 48.7416328,
+  "lon": 9.1290499
+},
+{
+  "type": "node",
+  "id": 9744952486,
+  "lat": 48.7417256,
+  "lon": 9.1289949
+},
+{
+  "type": "node",
+  "id": 9895507479,
+  "lat": 48.7398418,
+  "lon": 9.1301886
+},
+{
+  "type": "node",
+  "id": 9895507480,
+  "lat": 48.7399734,
+  "lon": 9.1302819
+},
+{
+  "type": "node",
+  "id": 9895507482,
+  "lat": 48.7413991,
+  "lon": 9.1303518
+},
+{
+  "type": "node",
+  "id": 9895507483,
+  "lat": 48.7410395,
+  "lon": 9.1302468
+},
+{
+  "type": "node",
+  "id": 9902389385,
+  "lat": 48.7400919,
+  "lon": 9.1300581,
+  "tags": {
+    "traffic_sign": "DE:206"
+  }
+},
+{
+  "type": "node",
+  "id": 10119384215,
+  "lat": 48.7394332,
+  "lon": 9.1300504
+},
+{
+  "type": "node",
+  "id": 10119384216,
+  "lat": 48.7392886,
+  "lon": 9.1299102
+},
+{
+  "type": "node",
+  "id": 10119394617,
+  "lat": 48.7392811,
+  "lon": 9.1298801
+},
+{
+  "type": "node",
+  "id": 10119394618,
+  "lat": 48.7392930,
+  "lon": 9.1298157
+},
+{
+  "type": "node",
+  "id": 10119394619,
+  "lat": 48.7393201,
+  "lon": 9.1297411
+},
+{
+  "type": "node",
+  "id": 10119394628,
+  "lat": 48.7413439,
+  "lon": 9.1310981
+},
+{
+  "type": "node",
+  "id": 10119394629,
+  "lat": 48.7414468,
+  "lon": 9.1312369
+},
+{
+  "type": "node",
+  "id": 10119394630,
+  "lat": 48.7415505,
+  "lon": 9.1310821
+},
+{
+  "type": "node",
+  "id": 10596245806,
+  "lat": 48.7409774,
+  "lon": 9.1292283
+},
+{
+  "type": "node",
+  "id": 10596245807,
+  "lat": 48.7409292,
+  "lon": 9.1291317
+},
+{
+  "type": "node",
+  "id": 10616690698,
+  "lat": 48.7410318,
+  "lon": 9.1303044,
+  "tags": {
+    "barrier": "gate"
+  }
+},
+{
+  "type": "node",
+  "id": 10616690699,
+  "lat": 48.7413455,
+  "lon": 9.1304736,
+  "tags": {
+    "barrier": "gate"
+  }
+},
+{
+  "type": "node",
+  "id": 12005730268,
+  "lat": 48.7401800,
+  "lon": 9.1314147
+},
+{
+  "type": "node",
+  "id": 12005758369,
+  "lat": 48.7403710,
+  "lon": 9.1313437
+},
+{
+  "type": "node",
+  "id": 12005758370,
+  "lat": 48.7405334,
+  "lon": 9.1312251
+},
+{
+  "type": "node",
+  "id": 14405521290,
+  "lat": 48.7294921,
+  "lon": 9.1124954
+},
+{
+  "type": "node",
+  "id": 14405521293,
+  "lat": 48.7295842,
+  "lon": 9.1124830
+},
+{
+  "type": "node",
+  "id": 14405521294,
+  "lat": 48.7295412,
+  "lon": 9.1124866
+},
+{
+  "type": "node",
+  "id": 14405521295,
+  "lat": 48.7296715,
+  "lon": 9.1124824
+},
+{
+  "type": "node",
+  "id": 14405521300,
+  "lat": 48.7298256,
+  "lon": 9.1125286
+},
+{
+  "type": "node",
+  "id": 14405524201,
+  "lat": 48.7297970,
+  "lon": 9.1125143
+},
+{
+  "type": "node",
+  "id": 14405524203,
+  "lat": 48.7297045,
+  "lon": 9.1124874
+},
+{
+  "type": "node",
+  "id": 14405524205,
+  "lat": 48.7299117,
+  "lon": 9.1125907
+},
+{
+  "type": "node",
+  "id": 14405524206,
+  "lat": 48.7299721,
+  "lon": 9.1126509
+},
+{
+  "type": "node",
+  "id": 14405524207,
+  "lat": 48.7300306,
+  "lon": 9.1127272
+},
+{
+  "type": "way",
+  "id": 8031099,
+  "nodes": [
+    498317,
+    1683825906
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Burgstraße",
+    "parking:lane:right": "no_stopping",
+    "sidewalk": "both",
+    "sidewalk:left:surface": "asphalt",
+    "sidewalk:right:surface": "paving_stones",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 8031100,
+  "nodes": [
+    1142722686,
+    7569812376,
+    7569812375,
+    60026815,
+    7569812374,
+    7569812373,
+    8393582830,
+    60026816,
+    7569812372,
+    7569812371,
+    60026817,
+    8393582825,
+    7569812370,
+    9661522895,
+    906928280,
+    9661522896,
+    60026818,
+    60026819
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Burgstraße",
+    "oneway": "yes",
+    "parking:lane:left": "parallel",
+    "parking:lane:left:parallel": "on_street",
+    "parking:lane:right": "no_stopping",
+    "sidewalk": "both",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 8031101,
+  "nodes": [
+    60026828,
+    1683825858,
+    254577798
+  ],
+  "tags": {
+    "bicycle": "designated",
+    "foot": "designated",
+    "highway": "path",
+    "lit": "yes",
+    "name": "Ruggerstraße",
+    "segregated": "no",
+    "surface": "asphalt",
+    "traffic_sign": "DE:240"
+  }
+},
+{
+  "type": "way",
+  "id": 8031104,
+  "nodes": [
+    60026837,
+    269256495,
+    60026845,
+    3381696768,
+    60026828,
+    34580953
+  ],
+  "tags": {
+    "highway": "residential",
+    "maxspeed": "30",
+    "name": "Todtnauer Straße",
+    "sidewalk": "both",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 8031108,
+  "nodes": [
+    60026812,
+    269256509
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "maxweight": "1.5",
+    "name": "Lenzkircher Straße",
+    "parking:left": "yes",
+    "parking:left:markings": "yes",
+    "sidewalk": "no",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 22919028,
+  "nodes": [
+    9661522898,
+    906928284,
+    7569812369,
+    906928281,
+    246786009,
+    8104926076,
+    3759723529,
+    3759723531,
+    3759723534,
+    3759723536
+  ],
+  "tags": {
+    "foot": "yes",
+    "handrail": "yes",
+    "highway": "steps",
+    "incline": "down",
+    "lit": "yes",
+    "ramp": "no",
+    "step_count": "103",
+    "surface": "concrete"
+  }
+},
+{
+  "type": "way",
+  "id": 23301316,
+  "nodes": [
+    252233744,
+    7569773856,
+    7569773855,
+    252233742,
+    1148169246,
+    268986870
+  ],
+  "tags": {
+    "check_date:cycleway": "2026-08-01",
+    "cycleway:both": "no",
+    "hgv": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Berneckstraße",
+    "oneway": "no",
+    "sidewalk": "no",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone30",
+    "surface": "asphalt",
+    "width": "3.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 23301318,
+  "nodes": [
+    252233744,
+    8457145763,
+    285400958,
+    252233752,
+    1148169660,
+    7569773874,
+    252233754
+  ],
+  "tags": {
+    "highway": "service",
+    "maxspeed": "30",
+    "smoothness": "intermediate",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 23498710,
+  "nodes": [
+    254487244,
+    252233754
+  ],
+  "tags": {
+    "handrail:center": "yes",
+    "handrail:left": "yes",
+    "handrail:right": "yes",
+    "highway": "steps",
+    "incline": "down",
+    "lit": "yes",
+    "ramp": "yes",
+    "ramp:stroller": "yes",
+    "step_count": "39",
+    "surface": "concrete",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "way",
+  "id": 23504752,
+  "nodes": [
+    254566644,
+    8811990127,
+    1148168734,
+    1148169271,
+    5714160596,
+    4402470964
+  ],
+  "tags": {
+    "foot": "designated",
+    "highway": "footway",
+    "lit": "yes",
+    "name": "Alte Straße",
+    "smoothness": "good",
+    "surface": "asphalt",
+    "traffic_sign": "DE:239",
+    "width": "1.5"
+  }
+},
+{
+  "type": "way",
+  "id": 23504766,
+  "nodes": [
+    254566668,
+    254566667,
+    3759723532,
+    246786010,
+    3759723536,
+    254566669,
+    254566665,
+    246785858
+  ],
+  "tags": {
+    "foot": "yes",
+    "highway": "service",
+    "lit": "yes",
+    "smoothness": "good",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 23506201,
+  "nodes": [
+    498319,
+    4014816987,
+    4014816984,
+    5677054676,
+    4014821104,
+    60026811
+  ],
+  "tags": {
+    "highway": "pedestrian",
+    "lit": "no",
+    "name": "Dreiecksplätzle",
+    "smoothness": "excellent",
+    "surface": "paving_stones",
+    "traffic_sign": "DE:242,1028[Zufahrt zu privaten Stellplätzen frei]",
+    "vehicle": "destination",
+    "width": "4"
+  }
+},
+{
+  "type": "way",
+  "id": 23506202,
+  "nodes": [
+    60026814,
+    8393582832,
+    8393582833,
+    254577801,
+    254577802,
+    8393582834,
+    254577803
+  ],
+  "tags": {
+    "highway": "service",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 23738177,
+  "nodes": [
+    34580971,
+    945095688,
+    3512624145,
+    1688112245,
+    4402470965,
+    4402470964,
+    3512624144,
+    246785035,
+    4402470961,
+    34580968,
+    1148169497
+  ],
+  "tags": {
+    "access:lanes": "yes|no",
+    "bicycle:lanes": "|designated",
+    "change:lanes": "no|no",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "exclusive",
+    "cycleway:right:oneway": "yes",
+    "cycleway:right:surface": "asphalt",
+    "cycleway:right:traffic_sign": "DE:237",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 23738179,
+  "nodes": [
+    5714133222,
+    5714133221,
+    5714132720,
+    34580979,
+    5714132719,
+    558616496,
+    5714132718,
+    5714132717,
+    5714132716,
+    34580977,
+    5714132715,
+    34580976,
+    254566685,
+    257087254,
+    34580975,
+    5714132714,
+    34580974,
+    558616410,
+    5714132713,
+    34580973,
+    5714132712,
+    34580972
+  ],
+  "tags": {
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "exclusive",
+    "cycleway:right:oneway": "yes",
+    "cycleway:right:surface": "asphalt",
+    "cycleway:right:traffic_sign": "DE:237",
+    "foot": "use_sidepath",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxheight": "default",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "sidewalk:right:width": "2.2",
+    "smoothness": "excellent",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 24751145,
+  "nodes": [
+    252233744,
+    10596245806,
+    10596245807,
+    268986869,
+    7569773862,
+    1148168989,
+    7569773863,
+    252233746,
+    1148169374,
+    7569773864,
+    252233750
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "hgv": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Berneckstraße",
+    "oneway": "no",
+    "sidewalk": "no",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone30",
+    "surface": "asphalt",
+    "width": "4",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 24751182,
+  "nodes": [
+    34580972,
+    3511732337,
+    3511732336,
+    1682345934
+  ],
+  "tags": {
+    "cycleway:left": "no",
+    "cycleway:right": "separate",
+    "highway": "secondary",
+    "lanes": "1",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk:left": "no",
+    "sidewalk:right": "separate",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "4",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 24770414,
+  "nodes": [
+    254487244,
+    7569773875,
+    7569773876,
+    34580885,
+    7569773877,
+    34580887,
+    7569773878,
+    7569773879,
+    34580888
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Gallusstraße",
+    "parking:left": "no",
+    "parking:left:restriction": "no_parking",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 24777553,
+  "nodes": [
+    34580950,
+    34580951,
+    34580952,
+    269256492,
+    269256506,
+    34580953,
+    1142722028,
+    1543185060,
+    34580955,
+    1543185084,
+    8393582819,
+    34580957
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Engelboldstraße",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 24780080,
+  "nodes": [
+    269256506,
+    1683825890,
+    269256507,
+    8393582822,
+    269256508,
+    269256509
+  ],
+  "tags": {
+    "handrail": "yes",
+    "highway": "steps",
+    "incline": "down",
+    "lit": "yes",
+    "ramp": "yes",
+    "ramp:bicycle": "yes",
+    "step_count": "94",
+    "surface": "paving_stones",
+    "tactile_paving": "no"
+  }
+},
+{
+  "type": "way",
+  "id": 25586588,
+  "nodes": [
+    246784319,
+    7702639747,
+    7702639746,
+    246784696,
+    7702639745,
+    246784697,
+    246784698,
+    7702639744,
+    7702639743,
+    246785514,
+    7702639742,
+    6584845240,
+    34580915,
+    9744952484,
+    9744952483,
+    268986871,
+    69377967
+  ],
+  "tags": {
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Schwarzwaldstraße",
+    "oneway": "no",
+    "sidewalk": "left",
+    "sidewalk:left:surface": "asphalt",
+    "smoothness": "excellent",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 30699340,
+  "nodes": [
+    246785841,
+    9744952486,
+    1144780978,
+    9744952485,
+    69377967
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Frechstraße",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 30789205,
+  "nodes": [
+    340474841,
+    418810968,
+    1682345899,
+    418810969,
+    340474834,
+    340474841
+  ],
+  "tags": {
+    "area": "yes",
+    "bench": "yes",
+    "bin": "yes",
+    "light_rail": "yes",
+    "lit": "yes",
+    "name": "Kaltental",
+    "public_transport": "platform",
+    "railway": "platform",
+    "shelter": "yes",
+    "subway": "yes",
+    "tactile_paving": "no",
+    "waste_basket": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "way",
+  "id": 30789207,
+  "nodes": [
+    340474845,
+    418810965,
+    1682345912,
+    418810967,
+    340474843,
+    340474845
+  ],
+  "tags": {
+    "area": "yes",
+    "bench": "yes",
+    "bin": "yes",
+    "light_rail": "yes",
+    "lit": "yes",
+    "name": "Kaltental",
+    "public_transport": "platform",
+    "railway": "platform",
+    "shelter": "yes",
+    "subway": "yes",
+    "tactile_paving": "no",
+    "waste_basket": "yes",
+    "wheelchair": "yes"
+  }
+},
+{
+  "type": "way",
+  "id": 58281656,
+  "nodes": [
+    298691604,
+    298691603,
+    298691602,
+    268986900,
+    298691619,
+    340478017,
+    340478014,
+    340478010,
+    340478007,
+    340478004,
+    340477996,
+    340477988,
+    1739598745,
+    340477980,
+    4828663449,
+    4828663428,
+    1983451446,
+    340477978,
+    1131552092,
+    1682861554,
+    340477975,
+    558614390,
+    340477973,
+    340477972,
+    340477971,
+    340477969,
+    1983451455,
+    340477968,
+    340477966,
+    340477964,
+    340477963,
+    340477962,
+    340477961,
+    1131552434,
+    340477956,
+    340474097,
+    4014821138,
+    1682345928,
+    4014821133,
+    340474095,
+    945095692,
+    4014821105,
+    340474092,
+    340474087,
+    1131552193,
+    340474078,
+    340474019,
+    5715657899,
+    340474132,
+    340474014,
+    340474003,
+    340474119,
+    5715615072,
+    1682345883,
+    340473995,
+    340473986,
+    340473972,
+    340473927,
+    340473920,
+    340473913,
+    340473904,
+    340473898,
+    1681211253,
+    340473891,
+    1983451441,
+    1131553068,
+    340470511,
+    1983451453,
+    1131553228,
+    340470498,
+    340470491,
+    340470481,
+    5639178973,
+    534437886,
+    5639178971,
+    340470474,
+    1131552640,
+    340470465,
+    340469508,
+    1680838028,
+    340469489,
+    1680836241,
+    340469459,
+    5875350556,
+    340469454,
+    1680836234,
+    340469450,
+    340469448,
+    1131552556,
+    340469445,
+    340469441,
+    1338584646,
+    5875350559,
+    340469437,
+    5875350561,
+    332621576,
+    332621606,
+    14405524207,
+    1687521954,
+    14405524206,
+    332621605,
+    14405524205,
+    534437880,
+    332621569,
+    14405521300,
+    14405524201,
+    332621566,
+    332621565,
+    14405524203,
+    14405521295,
+    332621564,
+    14405521293,
+    14405521294,
+    14405521290,
+    1338584614,
+    332621563,
+    332621561,
+    332621560,
+    332621559,
+    332621558,
+    1639082566,
+    1680836226,
+    2283268749
+  ],
+  "tags": {
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "network": "VVS",
+    "operator": "SSB AG",
+    "railway": "light_rail",
+    "railway:preferred_direction": "forward",
+    "ref": "400",
+    "start_date": "1985",
+    "voltage": "750",
+    "workrules": "DE:BOStrab"
+  }
+},
+{
+  "type": "way",
+  "id": 81088761,
+  "nodes": [
+    498318,
+    9895507480,
+    945090666,
+    9895507479,
+    418810968
+  ],
+  "tags": {
+    "highway": "footway",
+    "lit": "yes",
+    "smoothness": "excellent",
+    "source:width": "ARCore",
+    "surface": "asphalt",
+    "tracktype": "grade1",
+    "width": "1.6"
+  }
+},
+{
+  "type": "way",
+  "id": 81090016,
+  "nodes": [
+    945095688,
+    945095693,
+    418810967
+  ],
+  "tags": {
+    "highway": "footway",
+    "lit": "yes",
+    "smoothness": "good",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 81090017,
+  "nodes": [
+    945095693,
+    1682345914,
+    945095692,
+    945095670,
+    945090666
+  ],
+  "tags": {
+    "highway": "footway",
+    "lit": "yes",
+    "smoothness": "intermediate",
+    "surface": "asphalt",
+    "tracktype": "grade1"
+  }
+},
+{
+  "type": "way",
+  "id": 155879956,
+  "nodes": [
+    1682345916,
+    1682345919,
+    277280574,
+    340474095,
+    4014821129,
+    34580971
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lanes": "1",
+    "lcn_ref": "T Nebenstrecke",
+    "lit": "yes",
+    "maxspeed": "30",
+    "maxweight": "3.5",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "sidewalk": "no",
+    "smoothness": "intermediate",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 155879957,
+  "nodes": [
+    1682345934,
+    1682345932
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lanes": "1",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "excellent",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 156079535,
+  "nodes": [
+    60026811,
+    7569773854,
+    60026812
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Burgstraße",
+    "oneway": "no",
+    "parking:right": "no",
+    "parking:right:restriction": "no_parking",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 156079537,
+  "nodes": [
+    1682345932,
+    4014821133,
+    4014821131,
+    498317
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lanes": "1",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "placement": "left_of:1",
+    "sidewalk": "no",
+    "smoothness": "intermediate",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 156581641,
+  "nodes": [
+    1131553044,
+    10119394619,
+    885533632,
+    498319,
+    3511744211,
+    498318,
+    1682345916
+  ],
+  "tags": {
+    "bicycle:lanes": "|designated",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "advisory",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "parking:lane:right": "no_stopping",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "5",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 219126262,
+  "nodes": [
+    2283268775,
+    34580088,
+    34580089,
+    307003499,
+    34580090,
+    307003506,
+    307003509,
+    34580091,
+    307003510,
+    307003511,
+    34580092,
+    558614386,
+    268987009,
+    1682861555,
+    1131552962,
+    281115124,
+    1983451473,
+    4828663429,
+    4828663448,
+    34580093,
+    1739598744,
+    34580094,
+    34580095,
+    254695809,
+    34580096,
+    34580098,
+    307003512,
+    298691600,
+    1983451462,
+    268986898,
+    298691599,
+    298691598
+  ],
+  "tags": {
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "maxspeed": "70",
+    "network": "VVS",
+    "operator": "SSB AG",
+    "railway": "light_rail",
+    "railway:preferred_direction": "forward",
+    "railway:pzb": "no",
+    "ref": "400",
+    "voltage": "750",
+    "workrules": "DE:BOStrab"
+  }
+},
+{
+  "type": "way",
+  "id": 219126265,
+  "nodes": [
+    34580086,
+    1131553114,
+    34580087,
+    2283268775
+  ],
+  "tags": {
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "maxspeed": "40",
+    "network": "VVS",
+    "operator": "SSB AG",
+    "railway": "light_rail",
+    "railway:preferred_direction": "forward",
+    "railway:pzb": "no",
+    "ref": "400",
+    "voltage": "750",
+    "workrules": "DE:BOStrab"
+  }
+},
+{
+  "type": "way",
+  "id": 219126266,
+  "nodes": [
+    1680838026,
+    34578811,
+    307003467,
+    34578812,
+    1680891343,
+    5639178970,
+    34578813,
+    534437887,
+    5639178972,
+    307003468,
+    34578815,
+    34578816,
+    1131552292,
+    1983451450,
+    34578817,
+    1131552342,
+    1983451458,
+    307003470,
+    34578819,
+    1681211254,
+    34578820,
+    307003471,
+    307003472,
+    34578822,
+    34578823,
+    5715615073,
+    34578824,
+    1983451459,
+    340474118,
+    269256488,
+    254566687,
+    269256485,
+    5715657900,
+    34578825,
+    307003475,
+    34578826,
+    1131552134,
+    1682345893,
+    34580083,
+    4014821100,
+    945095670,
+    277280574,
+    4014821131,
+    1682345926,
+    4014821137,
+    34580085,
+    34580086
+  ],
+  "tags": {
+    "electrified": "contact_line",
+    "frequency": "0",
+    "gauge": "1435",
+    "maxspeed": "60",
+    "network": "VVS",
+    "operator": "SSB AG",
+    "railway": "light_rail",
+    "railway:preferred_direction": "forward",
+    "railway:pzb": "no",
+    "ref": "400",
+    "voltage": "750",
+    "workrules": "DE:BOStrab"
+  }
+},
+{
+  "type": "way",
+  "id": 233166507,
+  "nodes": [
+    34580972,
+    2415147788,
+    5714145570,
+    3511732338,
+    3511732335,
+    2415147785,
+    34580971
+  ],
+  "tags": {
+    "bicycle": "designated",
+    "foot": "designated",
+    "highway": "path",
+    "lcn": "yes",
+    "lit": "yes",
+    "oneway": "yes",
+    "segregated": "no",
+    "smoothness": "good",
+    "surface": "asphalt",
+    "traffic_sign": "DE:240",
+    "width": "3",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 398737038,
+  "nodes": [
+    4014821114,
+    60026811
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Burgstraße",
+    "parking:right": "no",
+    "parking:right:restriction": "no_stopping",
+    "sidewalk": "both",
+    "sidewalk:left:surface": "asphalt",
+    "sidewalk:right:surface": "paving_stones",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 398737041,
+  "nodes": [
+    1683825906,
+    5677054674,
+    4014821114
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Burgstraße",
+    "parking:lane:left": "parallel",
+    "parking:lane:right": "no_stopping",
+    "sidewalk": "both",
+    "sidewalk:left:surface": "asphalt",
+    "sidewalk:right:surface": "paving_stones",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 398737043,
+  "nodes": [
+    269256509,
+    60026861,
+    60026860,
+    1142722736,
+    60026859,
+    34580952
+  ],
+  "tags": {
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "maxweight": "1.5",
+    "name": "Lenzkircher Straße",
+    "oneway": "yes",
+    "parking:lane:both": "no_stopping",
+    "sidewalk": "no",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "width": "2.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 398737050,
+  "nodes": [
+    34580971,
+    3511744215,
+    69377956,
+    69377957,
+    8457145765,
+    69377958,
+    69377961,
+    69377962,
+    4014821145,
+    1148168885,
+    69377964,
+    69377965,
+    9744952482,
+    1148168801,
+    268986870
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "fixme": "check highway",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "maxweight": "3.5",
+    "name": "Schwarzwaldstraße",
+    "oneway": "yes",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone30",
+    "source:width": "ARCore",
+    "surface": "asphalt",
+    "traffic_sign": "DE:262[3.5]",
+    "width": "4.7",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 398737055,
+  "nodes": [
+    1148168885,
+    4014821152
+  ],
+  "tags": {
+    "highway": "footway",
+    "incline": "up",
+    "lit": "yes",
+    "smoothness": "intermediate",
+    "source:width": "ARCore",
+    "surface": "concrete",
+    "tracktype": "grade1",
+    "width": "2"
+  }
+},
+{
+  "type": "way",
+  "id": 398737057,
+  "nodes": [
+    4014821152,
+    4014821148,
+    252233752
+  ],
+  "tags": {
+    "handrail": "yes",
+    "highway": "steps",
+    "incline": "up",
+    "lit": "yes",
+    "ramp": "no",
+    "step_count": "49",
+    "surface": "concrete",
+    "tactile_paving": "no",
+    "width": "1"
+  }
+},
+{
+  "type": "way",
+  "id": 601347211,
+  "nodes": [
+    1688112267,
+    5677054677,
+    1131553044
+  ],
+  "tags": {
+    "bicycle:lanes": "|designated",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "advisory",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "parking:lane:right": "parallel",
+    "parking:lane:right:parallel": "on_kerb",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 601353696,
+  "nodes": [
+    498317,
+    4014821130,
+    1682345930
+  ],
+  "tags": {
+    "bicycle:lanes": "|designated",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "advisory",
+    "highway": "secondary",
+    "lane_markings": "no",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "overtaking:motorcar": "no",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "traffic_sign": "DE:277.1",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 601402555,
+  "nodes": [
+    1682345930,
+    2139346246,
+    254566659,
+    498316,
+    1739598663,
+    1739598666,
+    254566660,
+    1739598668,
+    10119394630,
+    498315
+  ],
+  "tags": {
+    "bicycle:lanes": "|designated",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "exclusive",
+    "cycleway:right:oneway": "yes",
+    "cycleway:right:surface": "asphalt",
+    "cycleway:right:traffic_sign": "DE:237",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 809592047,
+  "nodes": [
+    254486383,
+    7569773869,
+    34580879,
+    34580880,
+    7569773868,
+    1148169028,
+    7569773867,
+    34580881,
+    7569773871,
+    7569773872,
+    34580883,
+    7569773873,
+    34580884,
+    254487244
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lane_markings": "no",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Gallusstraße",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 809595658,
+  "nodes": [
+    60026812,
+    4014816985,
+    4014821117,
+    60026813,
+    6185560038,
+    1131552941,
+    12005730268,
+    6185560037,
+    60026814,
+    1142722686
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Burgstraße",
+    "oneway": "yes",
+    "parking:lane:both": "parallel",
+    "parking:lane:right:parallel": "on_kerb",
+    "sidewalk": "left",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 903749797,
+  "nodes": [
+    8393582828,
+    60026816
+  ],
+  "tags": {
+    "highway": "path",
+    "surface": "paving_stones"
+  }
+},
+{
+  "type": "way",
+  "id": 903749798,
+  "nodes": [
+    8393582829,
+    8393582828
+  ],
+  "tags": {
+    "handrail": "yes",
+    "highway": "steps",
+    "incline": "up",
+    "lit": "yes",
+    "ramp": "no",
+    "step_count": "26",
+    "surface": "paving_stones"
+  }
+},
+{
+  "type": "way",
+  "id": 903749799,
+  "nodes": [
+    254577802,
+    8393582831,
+    8393582829
+  ],
+  "tags": {
+    "highway": "path",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 969735348,
+  "nodes": [
+    69377967,
+    1144781287,
+    268986870
+  ],
+  "tags": {
+    "check_date:cycleway": "2026-08-01",
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lit": "yes",
+    "maxspeed": "30",
+    "name": "Schwarzwaldstraße",
+    "oneway": "no",
+    "sidewalk": "both",
+    "sidewalk:both:surface": "asphalt",
+    "smoothness": "good",
+    "source:maxspeed": "DE:zone:30",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 969749928,
+  "nodes": [
+    1682345934,
+    945090659,
+    34580971
+  ],
+  "tags": {
+    "cycleway:left": "no",
+    "cycleway:right": "separate",
+    "highway": "secondary",
+    "lanes": "1",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "separate",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "4",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 969749929,
+  "nodes": [
+    1682345916,
+    498317
+  ],
+  "tags": {
+    "bicycle:lanes": "|designated",
+    "cycleway:left": "no",
+    "cycleway:right": "lane",
+    "cycleway:right:lane": "advisory",
+    "highway": "secondary",
+    "lanes": "1",
+    "lcn": "yes",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "parking:lane:right": "no_stopping",
+    "priority_road": "designated",
+    "ref": "L 1192",
+    "sidewalk": "right",
+    "sidewalk:right:surface": "paving_stones",
+    "smoothness": "good",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "width": "5",
+    "width:lanes": "|1.5",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 969749930,
+  "nodes": [
+    1682345932,
+    1682345928,
+    1682345926,
+    1682345922,
+    1682345930
+  ],
+  "tags": {
+    "cycleway:both": "no",
+    "highway": "residential",
+    "lanes": "1",
+    "lit": "yes",
+    "maxspeed": "50",
+    "name": "Böblinger Straße",
+    "oneway": "yes",
+    "sidewalk": "no",
+    "smoothness": "excellent",
+    "source:maxspeed": "DE:urban",
+    "surface": "asphalt",
+    "zone:traffic": "DE:urban"
+  }
+},
+{
+  "type": "way",
+  "id": 1024289769,
+  "nodes": [
+    1148169028,
+    9445222773,
+    9445222772,
+    9737175614
+  ],
+  "tags": {
+    "highway": "service",
+    "service": "driveway",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 1059810541,
+  "nodes": [
+    9737175614,
+    9445222771,
+    9445222770
+  ],
+  "tags": {
+    "highway": "service",
+    "service": "driveway",
+    "surface": "grass"
+  }
+},
+{
+  "type": "way",
+  "id": 1079499858,
+  "nodes": [
+    5714132712,
+    10616690698,
+    9895507483,
+    9895507482,
+    10616690699,
+    558616410
+  ],
+  "tags": {
+    "access": "private",
+    "highway": "service",
+    "service": "driveway"
+  }
+},
+{
+  "type": "way",
+  "id": 1105862150,
+  "nodes": [
+    10119394619,
+    10119394618,
+    10119394617,
+    10119384216,
+    10119384215
+  ],
+  "tags": {
+    "highway": "service",
+    "smoothness": "good",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 1105862152,
+  "nodes": [
+    10119394630,
+    10119394629,
+    10119394628
+  ],
+  "tags": {
+    "highway": "service",
+    "service": "parking_aisle",
+    "surface": "paving_stones"
+  }
+},
+{
+  "type": "way",
+  "id": 1267715915,
+  "nodes": [
+    60026828,
+    60026842,
+    60026847,
+    60026848
+  ],
+  "tags": {
+    "highway": "service",
+    "maxspeed": "30",
+    "maxweight": "1.8",
+    "motor_vehicle": "agricultural",
+    "name": "Innerer Haldenberg",
+    "surface": "asphalt"
+  }
+},
+{
+  "type": "way",
+  "id": 1295608093,
+  "nodes": [
+    12005758370,
+    12005758369,
+    12005730268
+  ],
+  "tags": {
+    "highway": "service"
+  }
+},
+{
+  "type": "relation",
+  "id": 5990708,
+  "members": [
+    {
+      "type": "way",
+      "ref": 398737050,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 34580971,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 23738177,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction": "only_right_turn",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 5990709,
+  "members": [
+    {
+      "type": "way",
+      "ref": 8031099,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 498317,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 601353696,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction": "only_right_turn",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 8367282,
+  "members": [
+    {
+      "type": "way",
+      "ref": 156079537,
+      "role": "from"
+    },
+    {
+      "type": "way",
+      "ref": 8031099,
+      "role": "to"
+    },
+    {
+      "type": "node",
+      "ref": 498317,
+      "role": "via"
+    }
+  ],
+  "tags": {
+    "restriction:hgv": "only_straight_on",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 13046216,
+  "members": [
+    {
+      "type": "way",
+      "ref": 23301316,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 268986870,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 398737050,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction": "no_right_turn",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 13046217,
+  "members": [
+    {
+      "type": "way",
+      "ref": 969735348,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 268986870,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 23301316,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction": "no_right_turn",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 13046218,
+  "members": [
+    {
+      "type": "way",
+      "ref": 969735348,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 268986870,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 398737050,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction": "no_straight_on",
+    "type": "restriction"
+  }
+},
+{
+  "type": "relation",
+  "id": 13098561,
+  "members": [
+    {
+      "type": "way",
+      "ref": 969749929,
+      "role": "from"
+    },
+    {
+      "type": "node",
+      "ref": 498317,
+      "role": "via"
+    },
+    {
+      "type": "way",
+      "ref": 601353696,
+      "role": "to"
+    }
+  ],
+  "tags": {
+    "restriction:hgv": "only_straight_on",
+    "type": "restriction"
+  }
+}
+
+  ]
+}
