@@ -1456,7 +1456,13 @@ export class Simulation {
               if (tail) follow(dist + tail.pos - from, tail.v);
               const ghost = this.ghostTail(cur);
               if (ghost && ghost.pos >= from - 1) follow(dist + ghost.pos - from, ghost.v);
-              break;
+              // kurze Spur mit einer Weiterfahrt: dahinter weiter vorausschauen
+              const one = cur.lane.outs.length === 1 ? cur.lane.outs[0] : null;
+              if (!one || one.at - from > 12) break;
+              dist += one.at - from;
+              from = 0;
+              cur = one.conn;
+              continue;
             }
             dist += cur.length - from;
             from = cur.conn!.entryS;

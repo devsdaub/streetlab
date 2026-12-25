@@ -142,8 +142,14 @@ export function measure(net, data) {
       for (const c of sn.conns.filter((x) => x.from === ei.id && x.to === eo.id)) {
         const li = ei.lanes.find((l) => l.index === c.fromLane), lo = eo.lanes.find((l) => l.index === c.toLane);
         if (!li || !lo || li.cls !== 'car') continue;
-        const gap = Math.hypot(li.shape.at(-1)[0] - lo.shape[0][0], li.shape.at(-1)[1] - lo.shape[0][1]);
-        if (gap > LIMIT.offset) out.a.push(`Portal: Spur versetzt um ${gap.toFixed(2)} m: ${where}`);
+        // Spur → Fahrweg → Spur ohne Sprung und ohne Knick
+        const P = c.pts ?? [li.shape.at(-1), lo.shape[0]];
+        const gap = Math.max(Math.hypot(li.shape.at(-1)[0] - P[0][0], li.shape.at(-1)[1] - P[0][1]), Math.hypot(lo.shape[0][0] - P.at(-1)[0], lo.shape[0][1] - P.at(-1)[1]));
+        const L = cumOf(P).at(-1);
+        const jump = L < 0.5 ? L : 0;
+        const kink = L < 0.5 ? 0 : Math.max(angle(endDir(li.shape, false), endDir(P, true)), angle(endDir(lo.shape, true), endDir(P, false)));
+        if (Math.max(gap, jump) > LIMIT.offset) out.a.push(`Portal: Spur versetzt um ${Math.max(gap, jump).toFixed(2)} m: ${where}`);
+        if (kink > LIMIT.angle) out.a.push(`Portal: Spur knickt um ${kink.toFixed(0)}°: ${where}`);
       }
     }
   }
@@ -163,7 +169,7 @@ export function measure(net, data) {
   const where = (t) => `${roadName.get(t.conn.from.roadId)} → ${roadName.get(t.conn.to.lane.edge.roadId)}, ${t.conn.node.key}`;
   for (const { t, from, to } of conns) {
     // Übergang ohne Kreuzung (Portal, Verziehung): Spurende und Spuranfang liegen aufeinander
-    if (t.conn.node.kind === 'pass') {
+    if (t.conn.node.kind === 'pass' && t.length < 0.5) {
       const gap = Math.hypot(t.pts[0][0] - t.pts.at(-1)[0], t.pts[0][1] - t.pts.at(-1)[1]);
       if (gap > LIMIT.offset) out.b.push(`Übergang versetzt um ${gap.toFixed(2)} m (${t.id}: ${where(t)})`);
       continue;

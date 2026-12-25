@@ -75,6 +75,9 @@ export interface ConnDef {
   stop?: Vec;
   /** Vorfahrt der Zufahrt (Vorfahrt per Schild, Allweg-Stopp) */
   role?: ArmRole;
+  /** übersprungene kurze Spur vor bzw. hinter dem Knoten (Fahrweg folgt ihr; nur beim Aufbau) */
+  viaIn?: LaneDef;
+  viaOut?: LaneDef;
 }
 
 export interface Network {
@@ -263,8 +266,14 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
           const li = ei.lanes.filter((l) => l.cls === cls), lo = eo.lanes.filter((l) => l.cls === cls);
           if (!li.length || !lo.length) continue;
           li.forEach((l, i) => {
-            const j = Math.min(lo.length - 1, Math.round((i * (lo.length - 1)) / Math.max(1, li.length - 1)));
-            const p0 = l.shape[l.shape.length - 1], p1 = lo[j].shape[0];
+            const p0 = l.shape[l.shape.length - 1];
+            // Übergang: Spur zur nächstliegenden Spur (Spur für Spur), sonst nach Lage verteilt
+            let j = Math.min(lo.length - 1, Math.round((i * (lo.length - 1)) / Math.max(1, li.length - 1)));
+            if (n.kind === 'pass') {
+              const d = (q: LaneDef) => Math.hypot(q.shape[0][0] - p0[0], q.shape[0][1] - p0[1]);
+              j = lo.reduce((b, q, k) => (d(q) < d(lo[b]) ? k : b), 0);
+            }
+            const p1 = lo[j].shape[0];
             // Kreisverkehr: Straßenbahn quert die Insel, alle anderen fahren auf der Kreisfahrbahn
             const ring =
               n.junctionKind !== 'cross' && n.kind === 'junction' && cls !== 'tram'
@@ -279,8 +288,8 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   trimKinks(edges, nodes, conns);
   rerootShortExits(edges, nodes, conns);
   rerootShortArms(edges, nodes, conns);
-  fitToLanes(edges, conns);
   blendPasses(edges, nodes, conns);
+  fitToLanes(edges, conns);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
 }
 
@@ -340,7 +349,7 @@ function cubic(A: Vec, ta: Vec, h1: number, B: Vec, tb: Vec, h2: number, n: numb
 }
 
 /** Zielradius beim Abbiegen (m): rechts eng am Bord, links weiter */
-const TURN_R = { right: 9, left: 14 };
+const TURN_R = { right: 8, left: 12 };
 
 /**
  * Glatte Kurve von A (Richtung ta) nach B (Richtung tb). Abbiegen: Gerade, Bogen, Gerade — der
@@ -380,6 +389,17 @@ export function laneCurve(A: Vec, ta: Vec, B: Vec, tb: Vec): Vec[] {
   }
   const h = dist / 3;
   return cubic(A, ta, h, B, tb, h, Math.max(12, Math.min(40, Math.ceil(dist * 2))));
+}
+
+/** Summe der Richtungsänderungen entlang der Linie (Grad) */
+function turning(pts: Vec[]): number {
+  let sum = 0;
+  for (let i = 2; i < pts.length; i++) {
+    const u = [pts[i - 1][0] - pts[i - 2][0], pts[i - 1][1] - pts[i - 2][1]], v = [pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]];
+    const lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+    if (lu > 1e-3 && lv > 1e-3) sum += Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv))));
+  }
+  return (sum * 180) / Math.PI;
 }
 
 /**
@@ -424,71 +444,93 @@ function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
   for (const f of fit) {
     const s0 = f.s0 - (cut.get(f.li) ?? 0), s1 = f.s1 - (cut.get(f.lo) ?? 0);
     const A = poseAt(f.li.shape, Math.max(0, Math.min(f.li.length, s0))), B = poseAt(f.lo.shape, Math.max(0, Math.min(f.lo.length, s1)));
-    // Kehre (Spuren fast gegenläufig): entfällt, wenn die Spur noch anders weiterführt
-    if (A.t[0] * B.t[0] + A.t[1] * B.t[1] < Math.cos((165 * Math.PI) / 180) && left.get(f.li)! > 1) {
+    // übersprungene kurze Spur: erst ihr entlang bis zum Kreuzungsrand, dann der Bogen
+    let head: Vec[] = [], tail: Vec[] = [];
+    let [P, Q] = [A, B];
+    if (f.c.viaIn && f.c.viaIn.shape.length >= 2) {
+      const v = f.c.viaIn.shape, sv = sOn(v, f.c.pts![0]);
+      // Versatz zur Zufahrtsspur über die kurze Spur auslaufen lassen
+      const raw = cutLine(v, 0, sv), g: Vec = [A.p[0] - raw[0][0], A.p[1] - raw[0][1]];
+      let acc = 0;
+      head = raw.map((p, i) => {
+        if (i) acc += Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]);
+        const w = 1 - Math.min(1, acc / Math.max(sv, 0.1));
+        return [p[0] + g[0] * w * w * (3 - 2 * w), p[1] + g[1] * w * w * (3 - 2 * w)] as Vec;
+      });
+      P = poseAt(v, sv);
+    }
+    if (f.c.viaOut && f.c.viaOut.shape.length >= 2) {
+      const v = f.c.viaOut.shape, sv = sOn(v, f.c.pts![f.c.pts!.length - 1]);
+      const raw = cutLine(v, sv, length(v)), g: Vec = [B.p[0] - raw[raw.length - 1][0], B.p[1] - raw[raw.length - 1][1]];
+      const L = Math.max(length(raw), 0.1);
+      let acc = 0;
+      tail = raw.map((p, i) => {
+        if (i) acc += Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]);
+        const w = Math.min(1, acc / L);
+        return [p[0] + g[0] * w * w * (3 - 2 * w), p[1] + g[1] * w * w * (3 - 2 * w)] as Vec;
+      });
+      Q = poseAt(v, sv);
+    }
+    const pts = [...head.slice(0, -1), ...laneCurve(P.p, P.t, Q.p, Q.t), ...tail.slice(1)];
+    // Kehre oder Schleife: entfällt, wenn die Spur noch anders weiterführt
+    if ((A.t[0] * B.t[0] + A.t[1] * B.t[1] < Math.cos((165 * Math.PI) / 180) || turning(pts) > 200) && left.get(f.li)! > 1) {
       kehre.add(f.c);
       left.set(f.li, left.get(f.li)! - 1);
       continue;
     }
-    f.c.pts = laneCurve(A.p, A.t, B.p, B.t);
+    f.c.pts = pts;
     if (f.c.stop && sOn(f.li.shape, f.c.stop) > s0) f.c.stop = A.p;
   }
   for (let i = conns.length - 1; i >= 0; i--) if (kehre.has(conns[i])) conns.splice(i, 1);
+  for (const c of conns) delete c.viaIn, delete c.viaOut;
 }
 
 /**
- * Übergänge ohne Kreuzung (Querschnittswechsel, Bauwerksgrenze): seitlich versetzte Spuren laufen
- * über eine Verziehung ineinander, statt am Knoten zu springen.
+ * Übergänge ohne Kreuzung (Querschnittswechsel, Bauwerksgrenze): Sind die Spuren seitlich
+ * versetzt, enden sie vor dem Knoten und beginnen dahinter; dazwischen führt ein Fahrweg als
+ * S-Kurve (wie die gezeichnete Verziehung). Zusammenführungen regelt die Simulation wie überall.
  */
+/** Mindestlänge einer Spur für die Verziehung am Übergang (m) */
+const MIN_BLEND = 16;
+
 function blendPasses(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
   const edgeById = new Map(edges.map((e) => [e.id, e]));
   const passIds = new Set([...nodes.values()].filter((n) => n.kind === 'pass').map((n) => n.id));
   const laneOf = (e: string, i: number) => edgeById.get(e)?.lanes.find((l) => l.index === i);
-  const outs = new Map<LaneDef, number>(), ins = new Map<LaneDef, number>();
-  for (const c of conns) {
-    const li = laneOf(c.from, c.fromLane), lo = laneOf(c.to, c.toLane);
-    if (li) outs.set(li, (outs.get(li) ?? 0) + 1);
-    if (lo) ins.set(lo, (ins.get(lo) ?? 0) + 1);
-  }
-  /** Punkte im Abstand bis z vom Ende (end) bzw. Anfang um w(d)·g verschieben */
-  const shift = (l: LaneDef, atEnd: boolean, z: number, g: Vec, w: (d: number) => number) => {
-    const pts = atEnd ? l.shape.slice().reverse() : l.shape.slice();
-    const L = length(pts);
-    const zz = Math.min(z, L * 0.45);
-    if (zz < 0.5) return;
-    // Bereich fein abtasten
-    const fine: Vec[] = [];
-    for (let s = 0; s < zz; s += 1) fine.push(poseAt(pts, s).p);
-    const rest = cutLine(pts, zz, L);
-    const moved = fine.map((p, k) => {
-      const f = w(k / zz);
-      return [p[0] + g[0] * f, p[1] + g[1] * f] as Vec;
-    });
-    const out = [...moved, ...rest];
-    l.shape = atEnd ? out.reverse() : out;
-    l.length = length(l.shape);
-  };
-  const smooth = (t: number) => t * t * (3 - 2 * Math.min(1, Math.max(0, t)));
+  const list: { c: ConnDef; ei: EdgeDef; eo: EdgeDef; li: LaneDef; lo: LaneDef }[] = [];
+  const cutEnd = new Set<EdgeDef>(), cutStart = new Set<EdgeDef>();
+  const driven = (e: EdgeDef) => e.lanes.filter((l) => l.cls !== 'ped' && l.shape.length >= 2);
+  const shortest = (e: EdgeDef) => Math.min(...driven(e).map((l) => l.length));
   for (const c of conns) {
     if (c.explicit) continue;
     const ei = edgeById.get(c.from), eo = edgeById.get(c.to);
     if (!ei || !eo || !passIds.has(ei.to)) continue;
     const li = laneOf(c.from, c.fromLane), lo = laneOf(c.to, c.toLane);
     if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2) continue;
-    const a = li.shape[li.shape.length - 1], b = lo.shape[0];
-    const g: Vec = [b[0] - a[0], b[1] - a[1]];
-    const gap = Math.hypot(g[0], g[1]);
-    if (gap < 0.05) continue;
-    const z = 20;
-    const one = outs.get(li) === 1, only = ins.get(lo) === 1;
-    if (one && only) {
-      // beide Seiten je zur Hälfte: treffen sich am Knoten
-      shift(li, true, z / 2, g, (d) => 0.5 * smooth(1 - d));
-      shift(lo, false, z / 2, [-g[0], -g[1]], (d) => 0.5 * smooth(1 - d));
-    } else if (one) shift(li, true, z, g, (d) => smooth(1 - d));
-    else if (only) shift(lo, false, z, [-g[0], -g[1]], (d) => smooth(1 - d));
-    else continue;
-    c.pts = [li.shape[li.shape.length - 1], lo.shape[0]];
+    list.push({ c, ei, eo, li, lo });
+    const p = li.shape[li.shape.length - 1], q = lo.shape[0];
+    // kurze Kanten nicht: dort reicht der Platz nicht (und die Folgefahrt sieht nicht weit genug)
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05 || shortest(ei) < MIN_BLEND || shortest(eo) < MIN_BLEND) continue;
+    cutEnd.add(ei);
+    cutStart.add(eo);
+  }
+  if (!cutEnd.size) return;
+  // alle Spuren einer Kante gleich weit kürzen: Nachbarspuren bleiben parallel (Spurwechsel)
+  const Z = 8;
+  for (const e of cutEnd) {
+    const z = Math.min(Z, shortest(e) * 0.25);
+    for (const l of driven(e)) (l.shape = cutLine(l.shape, 0, l.length - z)), (l.length = length(l.shape));
+  }
+  for (const e of cutStart) {
+    const z = Math.min(Z, shortest(e) * 0.25);
+    for (const l of driven(e)) (l.shape = cutLine(l.shape, z, l.length)), (l.length = length(l.shape));
+  }
+  for (const { c, ei, eo, li, lo } of list) {
+    if (!cutEnd.has(ei) && !cutStart.has(eo)) continue;
+    const A = poseAt(li.shape, li.length), B = poseAt(lo.shape, 0);
+    c.pts = laneCurve(A.p, A.t, B.p, B.t);
+    // Simulation folgt dem Fahrweg (sonst gerade Sehne)
+    c.explicit = true;
   }
 }
 
@@ -558,6 +600,7 @@ function rerootShortExits(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: 
       if (beyond(lane.shape, c.pts[c.pts.length - 1]) < 0.5) continue;
       const next = autoFrom.get(`${c.to}|${c.toLane}`);
       if (!next) continue;
+      if (!c.viaOut) c.viaOut = lane;
       c.to = next.to;
       c.toLane = next.toLane;
       changed = true;
@@ -596,7 +639,7 @@ function rerootShortArms(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: C
       const feeders = autoTo.get(`${c.from}|${c.fromLane}`) ?? [];
       if (!feeders.length) continue;
       conns.splice(conns.indexOf(c), 1);
-      for (const f of feeders) conns.push({ ...c, from: f.from, fromLane: f.fromLane });
+      for (const f of feeders) conns.push({ ...c, from: f.from, fromLane: f.fromLane, viaIn: c.viaIn ?? lane });
       changed = true;
     }
     // Spuren, die keine Weiterfahrt mehr haben (alles umgeleitet), bekommen keinen Zufluss mehr
