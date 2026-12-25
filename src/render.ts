@@ -652,6 +652,20 @@ function uniformLength(c: Chain, atStart: boolean, share = Infinity) {
   return Math.min(d, share - TRANSITION / 2 - 2) - TRANSITION / 2 - 2;
 }
 
+/** Abstand vom Ende bis zum ersten Ebenenwechsel (Tunnelportal, Brückenende) */
+function levelRun(c: Chain, atStart: boolean): number {
+  const last = c.parts.length - 1;
+  if (atStart) {
+    const k = c.parts.findIndex((p) => p.seg.level !== c.parts[0].seg.level);
+    return k < 0 ? Infinity : c.bounds[k];
+  }
+  for (let k = last; k > 0; k--) if (c.parts[k - 1].seg.level !== c.parts[last].seg.level) return c.length - c.bounds[k];
+  return Infinity;
+}
+
+/** Zug ohne Ebenenwechsel */
+const oneLevel = (c: Chain) => c.parts.every((p) => p.seg.level === c.parts[0].seg.level);
+
 /** Arm eines Zugs an seinem Anfang bzw. Ende; share = Länge, die dem Knoten dort zusteht */
 function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length / 2 : c.length, node?: string, internal = false): ArmInput {
   const local = atStart ? c.center : c.center.slice().reverse();
@@ -665,8 +679,9 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     pts: slicePolyline(local, 0, 80).map(c.proj.inv),
     profile: atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1],
     atStart,
-    // beide Enden an Knoten: jeder Knoten darf höchstens seinen Anteil beanspruchen
-    maxTrim: Math.max(0.5, share - 0.5),
+    // beide Enden an Knoten: jeder Knoten darf höchstens seinen Anteil beanspruchen; die Fläche
+    // reicht nie über ein Tunnelportal oder Brückenende
+    maxTrim: Math.max(0.5, Math.min(share, levelRun(c, atStart)) - 0.5),
     both: !!(c.start && c.end),
     length: c.length,
     // Abbiegepfeile nicht bis in den Bogen
@@ -1436,7 +1451,8 @@ export class RoadRenderer {
       if (!isCand(k)) continue;
       for (const { c, atStart } of this.armsAt(k)) {
         const o = c.end;
-        if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || kindOf(k) !== kindOf(o)) continue;
+        // Knoten verschiedener Ebenen (über Portal oder Rampe verbunden) nie zusammenfassen
+        if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || kindOf(k) !== kindOf(o) || !oneLevel(c)) continue;
         if (shorter(c, CLUSTER_MAX) && c.length < Math.min(CLUSTER_MAX, this.need(k, c, junctions) + this.need(o, c, junctions) + 3)) links.push({ c, a: k, b: o });
       }
     }
