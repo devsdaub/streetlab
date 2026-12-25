@@ -19,7 +19,7 @@ import type { Store } from './store';
 export type Entry = EntryInfo & { name: string; lngLat: LngLat };
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 /** Verkehrslage und Rückstau, je unter und über den Brücken */
-const OVERLAY_LAYERS = ['sim-traffic', 'sim-traffic-up', 'sim-queue', 'sim-queue-up'];
+const OVERLAY_LAYERS = ['sim-traffic-down', 'sim-traffic', 'sim-traffic-up', 'sim-queue', 'sim-queue-up'];
 const COMPASS = ['Ost', 'Nordost', 'Nord', 'Nordwest', 'West', 'Südwest', 'Süd', 'Südost'];
 
 export class SimView {
@@ -363,10 +363,12 @@ export class SimView {
     src('sim-areas');
     if (!map.getLayer('sim-areas'))
       map.addLayer({ id: 'sim-areas', type: 'fill', source: 'sim-areas', paint: { 'fill-color': '#a78bfa', 'fill-opacity': 0.12, 'fill-outline-color': '#a78bfa' } }, before);
-    // Verkehrslage je Ebene: Gelände und Tunnel (gedämpft) unter den Brücken, Brücken darüber
+    // Verkehrslage je Ebene: Tunnel (gedämpft) unter dem Gelände, Gelände unter den Brücken, Brücken darüber
     const bridges = map.getLayer(BRIDGE_FIRST) ? BRIDGE_FIRST : before;
+    const ground = map.getLayer(GROUND_FIRST) ? GROUND_FIRST : bridges;
     for (const [id, filter, at] of [
-      ['sim-traffic', ['<=', ['get', 'lv'], 0], bridges],
+      ['sim-traffic-down', ['<', ['get', 'lv'], 0], ground],
+      ['sim-traffic', ['==', ['get', 'lv'], 0], bridges],
       ['sim-traffic-up', ['>', ['get', 'lv'], 0], before],
     ] as const)
       if (!map.getLayer(id))
