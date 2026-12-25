@@ -2,7 +2,7 @@
 // importieren, Darstellung, Spurnetz und Fahrwege der Simulation messen.
 // (a) Tunnelportal ohne Kreuzung, Spuren laufen durch  (b) Fahrwege beginnen/enden in der Spur
 // (c) keine Fahrwege über Insel, Mittelstreifen, Gehweg  (d) Fahrwege einer Zufahrt kreuzen sich nicht
-// (e) Kreuzungsfläche je Arm begrenzt  (f) keine Verbindung zwischen Ebenen
+// (e) Kreuzungsfläche innerhalb der Hülle der Armenden mit Eckbögen  (f) keine Verbindung zwischen Ebenen
 // Aufruf: node scripts/geometry-test.mjs [stelle…] [--list]
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -27,7 +27,9 @@ const AREAS = {
   b14: { data: b14Data, box: B14_BOX },
 };
 /** Grenzwerte */
-const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, idle: 40 };
+// over: Überstand über die Hülle (m²), höchstens 15 m² bzw. 10 % der Hülle — Raster 1 m und
+// Querungen am Rand machen einige m² aus, eine formlose Fläche liegt weit darüber
+const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, idle: 40, over: 15, overShare: 0.1 };
 
 // ---------------------------------------------------------------- Geometrie (Meter)
 const cumOf = (q) => q.reduce((c, p, i) => (c.push(i ? c[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0), c), []);
@@ -266,7 +268,7 @@ export function measure(net, data) {
   };
   const seen = new Set();
   const perArm = [];
-  let unusedSum = 0;
+  let unusedSum = 0, overSum = 0;
   for (const [k, info] of built.junctions ?? []) {
     if (seen.has(info.key)) continue;
     seen.add(info.key);
@@ -279,7 +281,18 @@ export function measure(net, data) {
       for (let x = bb[0] + 0.5; x < bb[2]; x += 1) for (let y = bb[1] + 0.5; y < bb[3]; y += 1) if (insideRing([x, y], r) && !used([x, y])) idle++;
     }
     unusedSum += idle;
-    if (idle > Math.max(LIMIT.idle, area * 0.25)) out.e.push(`Kreuzungsfläche mit ${idle} m² ohne Fahrweg (von ${Math.round(area)} m², ${info.arms.length} Arme, ${info.center.map((v) => v.toFixed(5))})`);
+    // Überstand: Asphalt außerhalb der Hülle der Fahrbahnenden mit Eckbögen (Bordstein bis zum Scheitel)
+    if (!info.hull) continue;
+    const hull = info.hull.map(L);
+    const hullArea = ringArea(hull);
+    let over = 0;
+    for (const r of polys.get(info.key) ?? []) {
+      let bb = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, y] of r) bb = [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)];
+      for (let x = bb[0] + 0.5; x < bb[2]; x += 1) for (let y = bb[1] + 0.5; y < bb[3]; y += 1) if (insideRing([x, y], r) && !insideRing([x, y], hull)) over++;
+    }
+    overSum += over;
+    if (over > Math.max(LIMIT.over, hullArea * LIMIT.overShare)) out.e.push(`Kreuzungsfläche ragt ${over} m² über die Hülle der Armenden (Hülle ${Math.round(hullArea)} m², Fläche ${Math.round(area)} m², ${info.arms.length} Arme, ${info.center.map((v) => v.toFixed(5))})`);
   }
   // (f) Ebenen: Verbindungsstücke eines Bereichs ohne Ebenenwechsel, keine Kreuzung zwischen Tunnel und Brücke
   const segOf = new Map(networkGraph(view.roads).segments.map((g) => [g.id, g]));
@@ -291,7 +304,7 @@ export function measure(net, data) {
     if ([...all].some((l) => l < 0) && [...all].some((l) => l > 0)) out.f.push(`Kreuzung verbindet Tunnel und Brücke (${at})`);
   }
   perArm.sort((a, b) => a - b);
-  return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0, idle: unusedSum } };
+  return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0, idle: unusedSum, over: overSum } };
 }
 
 /** zwei Kreuzungen 20 m auseinander, das Stück dazwischen mit Brücke: nie ein Bereich */
@@ -326,7 +339,7 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     for (const k in n) total[k] += n[k];
     const bad = Object.values(n).some((v) => v);
     if (bad) failed++;
-    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m², ungenutzt ${stats.idle} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
+    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m², ungenutzt ${stats.idle} m², Überstand ${stats.over} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
     for (const [k, v] of Object.entries(out)) for (const x of v.slice(0, list ? 400 : 3)) console.log(`   (${k}) ${x}`);
   }
   // erfundener Fall: Rampe zwischen zwei nahen Kreuzungen

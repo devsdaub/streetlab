@@ -139,6 +139,8 @@ export interface JunctionInfo {
   links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[]; mid?: LngLat[] }[];
   /** nicht befahrbare Flächen im Bereich (Gehweg, Grün, Insel) */
   walls?: LngLat[][];
+  /** Hülle der Fahrbahnenden der Arme mit Eckbögen */
+  hull?: LngLat[];
 }
 
 export interface JunctionResult {
@@ -566,6 +568,29 @@ export function buildJunction(
   };
   const anyCw = arms.some((a) => a.hasCw);
 
+  /** Hülle der Armenden: Fahrbahnkanten im Umlauf, dazwischen Eckbögen bis höchstens zum Scheitel */
+  const hullOf = (order: Arm[]): Vec[] => {
+    const hull: Vec[] = [];
+    for (const [i, A] of order.entries()) {
+      const B = order[(i + 1) % order.length];
+      const P = at(A, A.cL), Q = at(B, B.cR);
+      hull.push(at(A, A.cR), P);
+      if (order.length < 2) continue;
+      const dA = pointAt(A.local, A.trim).t, dB = pointAt(B.local, B.trim).t;
+      const x = intersectLines(P, dA, Q, dB);
+      if (!x || x[0] > 0 || x[1] > 0 || x[0] < -80 || x[1] < -80) continue;
+      const X = add(P, mul(dA, x[0]));
+      for (let k = 1; k < 6; k++) {
+        const u = k / 6, v = 1 - u;
+        hull.push([v * v * P[0] + 2 * v * u * X[0] + u * u * Q[0], v * v * P[1] + 2 * v * u * X[1] + u * u * Q[1]]);
+      }
+    }
+    return hull;
+  };
+  const armMid = (a: Arm) => at(a, (a.cL + a.cR) / 2);
+  const radial = hullOf(ext.slice().sort((x, y) => angleOf(armMid(x)) - angleOf(armMid(y))));
+  if (radial.length >= 3) res.info.hull = ring(radial);
+
   /** Ausrundung auf den tatsächlichen Rückschnitt begrenzen: Punkte jenseits davon würden die Ecke falten */
   const clip = (c: Corner, mid: Vec[]) => mid.filter((p) => ringPts.has(p) || (projS(c.a, p) <= c.a.trim + 0.01 && projS(c.b, p) <= c.b.trim + 0.01));
   /** Ecken am Außenrand der Fläche (bei mehreren Knoten nicht die Innenecken zwischen Verbindungsstücken) */
@@ -585,6 +610,7 @@ export function buildJunction(
       if (seen.has(e)) continue;
       const path: Vec[] = [];
       let cur = e, closed = false;
+      const walk: Arm[] = [];
       for (let guard = 0; guard <= 2 * arms.length; guard++) {
         let from = cur;
         const tw = twinOf.get(cur);
@@ -596,6 +622,7 @@ export function buildJunction(
           from = tw;
         } else {
           seen.add(cur);
+          walk.push(cur);
           path.push(at(cur, cur.cR), at(cur, cur.cL));
         }
         const c = cornerOf.get(from);
@@ -609,7 +636,8 @@ export function buildJunction(
         }
       }
       // Umlauf nicht geschlossen (verworrene Lage): Hülle statt einer offenen Fläche
-      push(res.surfaces, closed ? path : convexHull(path), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
+      if (closed && walk.length >= 2) res.info.hull = ring(hullOf(walk));
+      push(res.surfaces, closed ? path : radial.length >= 3 ? radial : convexHull(path), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
     }
   } else {
     const asphalt: Vec[] = [];
