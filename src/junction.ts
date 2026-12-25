@@ -913,6 +913,22 @@ export function buildJunction(
             Lm = Lm.filter((_, k) => ex[k] === ex[idx]);
             idx = Lm.indexOf(l);
           }
+          // geradeaus auf eine schmalere Ausfahrt: nur so viele Spuren wie dort ankommen (Spuren mit
+          // weiterer Richtung geben geradeaus ab, von außen nach innen); reine Geradeausspuren bleiben
+          if (m === 'straight' && Y.length === 1 && Lm.length > outLanes(Y[0], bike).length && !l.turn) {
+            const n = outLanes(Y[0], bike).length;
+            const pure = (q: ArmStrip) => {
+              const k = L.indexOf(q);
+              const a = allowedHere(q, k, L.length);
+              return a.size === 1 || !!q.turn;
+            };
+            const keep = new Set(Lm.filter(pure));
+            const mid = (Lm.length - 1) / 2;
+            for (const q of Lm.slice().sort((a, b) => Math.abs(Lm.indexOf(a) - mid) - Math.abs(Lm.indexOf(b) - mid))) if (keep.size < n) keep.add(q);
+            if (!keep.has(l)) continue;
+            Lm = Lm.filter((q) => keep.has(q));
+            idx = Lm.indexOf(l);
+          }
           for (const y of ext.filter((y) => moveOf(x, y) === m)) {
             if (only && y !== only) continue;
             const O = outLanes(y, bike);
