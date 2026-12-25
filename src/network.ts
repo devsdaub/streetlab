@@ -289,7 +289,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
   rerootShortExits(edges, nodes, conns);
   rerootShortArms(edges, nodes, conns);
   blendPasses(edges, nodes, conns);
-  fitToLanes(edges, conns);
+  fitToLanes(edges, nodes, conns);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
 }
 
@@ -406,13 +406,16 @@ function turning(pts: Vec[]): number {
  * Fahrwege durch Kreuzungen beginnen auf der Zufahrtsspur und enden auf der Zielspur, jeweils in
  * Spurrichtung (Spur und Fahrweg sind eine Linie).
  */
-function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
+function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
+  // Kreisverkehr: Weg auf der Kreisfahrbahn bleibt (ringPath)
+  const ring = new Set([...nodes.values()].filter((n) => n.ring && n.kind === 'junction').map((n) => n.id));
+  const toOf = new Map(edges.map((e) => [e.id, e.to]));
   const laneOf = new Map<string, LaneDef>();
   for (const e of edges) for (const l of e.lanes) laneOf.set(`${e.id}|${l.index}`, l);
   const fit: { c: ConnDef; li: LaneDef; lo: LaneDef; s0: number; s1: number }[] = [];
   for (const c of conns) {
     const li = laneOf.get(`${c.from}|${c.fromLane}`), lo = laneOf.get(`${c.to}|${c.toLane}`);
-    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2 || !c.explicit || !c.pts || c.pts.length < 2) continue;
+    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2 || !c.explicit || !c.pts || c.pts.length < 2 || ring.has(toOf.get(c.from) ?? '')) continue;
     fit.push({ c, li, lo, s0: sOn(li.shape, c.pts[0]), s1: sOn(lo.shape, c.pts[c.pts.length - 1]) });
   }
   // Spuren bleiben ganz (Spurwechsel und Folgefahrt rechnen mit parallelen Spuren); die Anzeige
