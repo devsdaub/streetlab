@@ -33,11 +33,12 @@ function touches(ring: LngLat[], [w, s, e, n]: BBox): boolean {
 }
 
 /** Kacheln am Lasso, von der Mitte nach außen */
-export function tilesFor(ring: LngLat[], grid: Grid): TileId[] {
+export function tilesFor(ring: LngLat[], grid: Grid, clip?: LngLat[] | null): TileId[] {
   const [w, s, e, n] = bboxOf(ring);
   const out: TileId[] = [];
+  // außerhalb der Grenze: nicht laden
   for (let i = Math.floor(w / grid.dLon); i * grid.dLon <= e; i++)
-    for (let j = Math.floor(s / grid.dLat); j * grid.dLat <= n; j++) if (touches(ring, tileBox(grid, [i, j]))) out.push([i, j]);
+    for (let j = Math.floor(s / grid.dLat); j * grid.dLat <= n; j++) if (touches(ring, tileBox(grid, [i, j])) && (!clip || touches(clip, tileBox(grid, [i, j])))) out.push([i, j]);
   const c: Vec = [(w + e) / 2 / grid.dLon - 0.5, (s + n) / 2 / grid.dLat - 0.5];
   return out.sort((x, y) => Math.hypot(x[0] - c[0], x[1] - c[1]) - Math.hypot(y[0] - c[0], y[1] - c[1]) || x[0] - y[0] || x[1] - y[1]);
 }
@@ -62,6 +63,7 @@ export class TileAssembler {
     private grid: Grid,
     tiles: TileId[],
     private reach = 2,
+    private clip: LngLat[] | null = null,
   ) {
     this.area = new Set(tiles.map(tk));
   }
@@ -140,7 +142,7 @@ export class TileAssembler {
       const n = this.nodes.get(id);
       if (n) elements.push(n);
     }
-    const res = osmToRoads({ elements }, this.ring, { grid: this.grid, final, skip: this.done });
+    const res = osmToRoads({ elements }, this.ring, { grid: this.grid, final, skip: this.done, ...(this.clip ? { clip: this.clip } : {}) });
     for (const k of res.keys ?? []) this.done.add(k);
     return res;
   }
@@ -151,7 +153,7 @@ export class TileAssembler {
 /** Wissen über alle Kacheln eines Imports */
 export interface ImportSession {
   /** Vorfahrt je Knotenschlüssel nach Armrichtung */
-  arms: Map<string, { deg: number; role: ArmRole }[]>;
+  arms: Map<string, { deg: number; role: ArmRole; inb?: boolean }[]>;
   /** Nahtstellen an Kachelgrenzen (Knotenschlüssel) */
   seams: Set<string>;
   /** übernommene Straßenzüge */
@@ -440,7 +442,7 @@ function sameAtNode(x: Corridor, y: Corridor, id: string): boolean {
 function applyRoles(net: Net, nodeId: string, session: ImportSession) {
   const n = net.nodes[nodeId];
   const st: JunctionSettings | undefined = n?.junction;
-  if (!st || st.control !== 'priority') return;
+  if (!st || st.kind !== 'cross') return;
   const list = session.arms.get(keyOf(n.pos));
   if (!list) return;
   const proj = localProjection(n.pos);
@@ -452,9 +454,12 @@ function applyRoles(net: Net, nodeId: string, session: ImportSession) {
       const next = end === 'a' ? pts[1] : pts[pts.length - 2];
       const q = proj.fwd(next);
       const deg = (Math.atan2(q[1], q[0]) * 180) / Math.PI;
+      // Zufahrt (Streifen zum Knoten hin) zuerst passend zuordnen
+      const prof = end === 'a' ? c.cross[0].profile : c.cross[c.cross.length - 1].profile;
+      const inb = prof.some((s) => (s.type === 'drive' || s.type === 'bus') && s.dir === (end === 'a' ? -1 : 1));
       let best: { d: number; role: ArmRole } | null = null;
       for (const x of list) {
-        const d = Math.abs(((x.deg - deg + 540) % 360) - 180);
+        const d = Math.abs(((x.deg - deg + 540) % 360) - 180) + (x.inb === undefined || x.inb === inb ? 0 : 30);
         if (d < 35 && (!best || d < best.d)) best = { d, role: x.role };
       }
       if (best) roles[armKey(c.id, end)] = best.role;

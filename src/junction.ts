@@ -18,10 +18,12 @@ import {
 import { fitToLane, mainSign, roundaboutArrow, sharkTeeth, stopSign, trafficLight, turnArrow, yieldSign, zebraSign, type Shape } from './glyphs';
 import {
   STRIP_TYPES,
+  armRuleOf,
   controlOf,
   leftEdge,
   type ArmRole,
   type JunctionSettings,
+  type SignRole,
   type LngLat,
   type MarkingStyle,
   type Strip,
@@ -131,7 +133,7 @@ export interface JunctionInfo {
   /** Segmente der Verbindungsstücke innerhalb des Bereichs (gehören zur Kreuzungsfläche) */
   inner: string[];
   /** äußere Arme (ohne Verbindungsstücke) mit ihrem Knoten */
-  arms: { armId: string; roadId: string; ang: number; node: string; role?: ArmRole }[];
+  arms: { armId: string; roadId: string; ang: number; node: string; role?: SignRole; rule?: ArmRole }[];
   /** Fahrstreifen-Enden am Kreuzungsrand (bike = Radstreifen) */
   lanes: { id: string; armId: string; kind: 'in' | 'out'; bike: boolean; pos: LngLat; stop?: LngLat }[];
   links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[] }[];
@@ -1069,15 +1071,18 @@ export function buildJunction(
     );
     return best as [Arm, Arm] | null;
   })();
-  const roleOf = (x: Arm): ArmRole | null => {
-    if (control === 'allstop') return 'stop';
-    if (control !== 'priority') return null;
-    return st.roles?.[x.armId] ?? (mainPair?.includes(x) ? 'main' : 'yield');
+  const ruleOf = (x: Arm): ArmRole => armRuleOf(st, x.armId, !!mainPair?.includes(x));
+  // Schilder-Rolle (ohne Ampel, rechts vor links)
+  const roleOf = (x: Arm): SignRole | null => {
+    const r = ruleOf(x);
+    return r === 'main' || r === 'yield' || r === 'stop' ? r : null;
   };
-  // Vorfahrt je Arm für die Simulation
+  // Regelung je Arm für die Simulation
   for (const a of res.info.arms) {
     const x = ext.find((y) => y.armId === a.armId);
-    const r = x && roleOf(x);
+    if (!x) continue;
+    a.rule = ruleOf(x);
+    const r = roleOf(x);
     if (r) a.role = r;
   }
   for (const x of ext) {
@@ -1107,13 +1112,15 @@ export function buildJunction(
     }
     if (ext.length < 3) continue;
     const role = roleOf(x);
+    const rule = ruleOf(x);
+    const solid = rule === 'signal' || rule === 'stop' || (rule === 'rbl' && control === 'stoplines' && !st.roles?.[x.armId]);
     const line = slicePolyline(x.local, lineAt, lineAt + 0.5);
     for (const g of groups) {
       const [l, r] = [g[0].l, g[g.length - 1].r];
       if (role === 'yield') {
         if (style === 'us') place(x, lineAt, 0, sharkTeeth(r, l), res.markings, 'stopline');
         else for (const poly of linePolygons([atS(x, lineAt + 0.25, r), atS(x, lineAt + 0.25, l)], 0.5, [0.5, 0.25])) push(res.markings, poly, WHITE, 0, 'stopline');
-      } else if ((control === 'stoplines' || control === 'signals' || role === 'stop') && line.length >= 2) {
+      } else if (solid && line.length >= 2) {
         push(res.markings, band(line, l, r), WHITE, 0, 'stopline');
       }
     }
@@ -1133,7 +1140,7 @@ export function buildJunction(
       }
     }
     // Schilder bzw. Ampel am rechten Fahrbahnrand der Zufahrt
-    const signs = control === 'signals' ? trafficLight() : role === 'main' ? mainSign() : role === 'yield' ? yieldSign() : role === 'stop' ? stopSign() : null;
+    const signs = rule === 'signal' ? trafficLight() : role === 'main' ? mainSign() : role === 'yield' ? yieldSign() : role === 'stop' ? stopSign() : null;
     if (signs) place(x, lineAt + 0.6, signOffset(x), signs, res.decor, 'sign');
   }
   armTag = undefined;

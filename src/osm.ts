@@ -19,7 +19,7 @@ export interface OsmImport {
   roads: Road[];
   junctions: Record<string, JunctionSettings>;
   /** Vorfahrt je Knoten nach Armrichtung (Grad) */
-  arms?: Record<string, { deg: number; role: ArmRole }[]>;
+  arms?: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]>;
   /** Nahtstellen an Kachelgrenzen (Knotenschlüssel) */
   seams?: string[];
   /** Teilschlüssel je Straße */
@@ -40,7 +40,7 @@ export function overpassQuery([w, s, e, n]: BBox): string {
   return (
     `[out:json][timeout:60];(way["highway"~"^(${CLASSES.join('|')})$"]${b};` +
     `node["natural"="tree"]${b};way["natural"="tree_row"]${b};` +
-    `node["highway"~"^(traffic_signals|mini_roundabout|crossing)$"]${b};);out body;>;out skel qt;`
+    `node["highway"~"^(traffic_signals|mini_roundabout|crossing|give_way|stop)$"]${b};node["traffic_calming"="island"]${b};way["area:highway"="traffic_island"]${b};);out body;>;out skel qt;`
   );
 }
 
@@ -58,9 +58,11 @@ const isOneway = (t: Tags, hw: string) =>
 
 /** Fahrstreifen [in Wegrichtung, dagegen] */
 function laneCounts(t: Tags, hw: string): [number, number] {
-  const n = num(t.lanes), f = num(t['lanes:forward']), b = num(t['lanes:backward']);
+  // ohne lanes: Zahl der Pfeilangaben
+  const cnt = (k: string) => (t[k] ? t[k].split('|').length : undefined);
+  const n = num(t.lanes), f = num(t['lanes:forward']) ?? (n === undefined ? cnt('turn:lanes:forward') : undefined), b = num(t['lanes:backward']) ?? (n === undefined ? cnt('turn:lanes:backward') : undefined);
   if (isOneway(t, hw)) {
-    const k = Math.max(1, Math.round(f ?? b ?? n ?? (baseClass(hw) === 'motorway' || baseClass(hw) === 'trunk' ? 2 : 1)));
+    const k = Math.max(1, Math.round(f ?? b ?? n ?? cnt('turn:lanes') ?? (baseClass(hw) === 'motorway' || baseClass(hw) === 'trunk' ? 2 : 1)));
     return t.oneway === '-1' ? [0, k] : [k, 0];
   }
   if (f !== undefined && b !== undefined) return [Math.max(1, f), Math.max(1, b)];
@@ -231,6 +233,156 @@ const structureKey = (t: Tags) => {
   return s ? `${s.kind}${s.layer}` : '';
 };
 
+
+// ---- Regelung je Zufahrt aus Ampel-, Vorfahrt- und Stoppknoten ----------------
+
+/** Regelung, die ein Knoten-Tag einer Zufahrt gibt */
+type ControlRule = 'signal' | 'yield' | 'stop';
+/** Fund: Kreuzungsknoten, Richtung zur Zufahrt (Grad, mathematisch), Abstand */
+export interface ControlHit {
+  junction: number;
+  at: LngLat;
+  deg: number;
+  rule: ControlRule;
+  dist: number;
+  /** Ampel ohne Richtung bzw. auf dem Kreuzungsknoten: ganze Kreuzung */
+  wide?: boolean;
+}
+
+const COMPASS: Record<string, number> = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
+/** Gradzahl oder Himmelsrichtung, sonst undefined */
+const compassOf = (v?: string) => (v === undefined ? undefined : v in COMPASS ? COMPASS[v] : /^\d+(\.\d+)?$/.test(v) ? parseFloat(v) % 360 : undefined);
+const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+/** Zufahrt höchstens so weit vor der Kreuzung (m) */
+export const CONTROL_REACH = 45;
+
+/**
+ * Ampel/Vorfahrt gewähren/Stopp der Zufahrt zuordnen: vom Knoten in Fahrtrichtung
+ * (`traffic_signals:direction`/`direction`, Gradzahl gegen den Wegazimut) bis zur nächsten
+ * Kreuzung (≤ 45 m) laufen.
+ */
+export function controlHits(nodes: Map<number, { id: number; lat: number; lon: number; tags?: Record<string, string> }>, ways: { id: number; nodes: number[]; tags?: Record<string, string> }[], fwd: (p: LngLat) => Vec): ControlHit[] {
+  const pos = (id: number): Vec => {
+    const n = nodes.get(id)!;
+    return fwd([n.lon, n.lat]);
+  };
+  const nb = new Map<number, Set<number>>();
+  const onWays = new Map<number, { w: (typeof ways)[number]; i: number }[]>();
+  for (const w of ways)
+    w.nodes.forEach((id, i) => {
+      const s = nb.get(id) ?? nb.set(id, new Set()).get(id)!;
+      if (i > 0 && w.nodes[i - 1] !== id) s.add(w.nodes[i - 1]);
+      if (i < w.nodes.length - 1 && w.nodes[i + 1] !== id) s.add(w.nodes[i + 1]);
+      (onWays.get(id) ?? onWays.set(id, []).get(id)!).push({ w, i });
+    });
+  const deg = (id: number) => nb.get(id)?.size ?? 0;
+  /** Kompass-Azimut von a nach b */
+  const azimuth = (a: number, b: number) => {
+    const [p, q] = [pos(a), pos(b)];
+    return ((Math.atan2(q[0] - p[0], q[1] - p[1]) * 180) / Math.PI + 360) % 360;
+  };
+  const owDir = (t: Record<string, string>) => (t.oneway === '-1' ? -1 : ['yes', '1', 'true'].includes(t.oneway) || t.junction === 'roundabout' || t.highway === 'motorway' || t.highway === 'motorway_link' ? 1 : 0);
+  /** Lauf bis zur Kreuzung: Kreuzungsknoten, Punkt 15 m davor, Länge */
+  const walk = (w: (typeof ways)[number], i: number, d: 1 | -1) => {
+    const path: number[] = [w.nodes[i]];
+    let dist = 0;
+    for (let guard = 0; guard < 200; guard++) {
+      let j = i + d;
+      if (j < 0 || j >= w.nodes.length) {
+        // Weg endet: am Durchgangsknoten weiter
+        const here = w.nodes[i];
+        if (deg(here) !== 2) return null;
+        const next = (onWays.get(here) ?? []).find((x) => x.w !== w);
+        if (!next) return null;
+        w = next.w;
+        i = next.i;
+        d = next.i === 0 ? 1 : -1;
+        j = i + d;
+        if (j < 0 || j >= w.nodes.length) return null;
+      }
+      const a = w.nodes[i], b = w.nodes[j];
+      const [p, q] = [pos(a), pos(b)];
+      dist += Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (dist > CONTROL_REACH) return null;
+      path.push(b);
+      i = j;
+      if (deg(b) >= 3) {
+        // Bezugspunkt 15 m vor der Kreuzung (bzw. der Knoten selbst)
+        let back = pos(path[0]), rest = 15;
+        for (let k = path.length - 1; k > 0; k--) {
+          const [u, v] = [pos(path[k]), pos(path[k - 1])];
+          const l = Math.hypot(v[0] - u[0], v[1] - u[1]);
+          if (l >= rest) {
+            back = [u[0] + ((v[0] - u[0]) * rest) / l, u[1] + ((v[1] - u[1]) * rest) / l];
+            break;
+          }
+          rest -= l;
+        }
+        const c = pos(b);
+        return { junction: b, deg: (Math.atan2(back[1] - c[1], back[0] - c[0]) * 180) / Math.PI, dist };
+      }
+    }
+    return null;
+  };
+  const out: ControlHit[] = [];
+  for (const n of [...nodes.values()].sort((a, b) => a.id - b.id)) {
+    const t = n.tags;
+    const hw = t?.highway;
+    if (hw !== 'traffic_signals' && hw !== 'give_way' && hw !== 'stop') continue;
+    const list = onWays.get(n.id);
+    if (!list?.length) continue; // neben der Straße bzw. Rad-/Fußweg
+    const rule: ControlRule = hw === 'traffic_signals' ? 'signal' : hw === 'give_way' ? 'yield' : 'stop';
+    const at: LngLat = [n.lon, n.lat];
+    const raw = (hw === 'traffic_signals' ? t!['traffic_signals:direction'] : undefined) ?? t!.direction;
+    const compass = compassOf(raw);
+    if (deg(n.id) >= 3) {
+      // auf dem Kreuzungsknoten: Ampel für alle, Schild nur mit Gradzahl
+      if (rule === 'signal') out.push({ junction: n.id, at, deg: 0, rule, dist: 0, wide: true });
+      else if (compass !== undefined) {
+        let best: { id: number; d: number } | null = null;
+        for (const m of nb.get(n.id)!) {
+          const travel = azimuth(m, n.id);
+          const d = Math.min(angDiff(travel, compass + 180), angDiff(travel, compass) + 10);
+          if (d < 50 && (!best || d < best.d)) best = { id: m, d };
+        }
+        if (best) {
+          const [c, q] = [pos(n.id), pos(best.id)];
+          out.push({ junction: n.id, at, deg: (Math.atan2(q[1] - c[1], q[0] - c[0]) * 180) / Math.PI, rule, dist: 0 });
+        }
+      }
+      continue;
+    }
+    const { w, i } = list[0];
+    const ow = owDir(w.tags ?? {});
+    /** Fahrtrichtung entlang w: Kompass-Azimut */
+    const travelAz = (d: 1 | -1) => (w.nodes[i + d] !== undefined ? azimuth(n.id, w.nodes[i + d]) : (azimuth(w.nodes[i - d], n.id) + 360) % 360);
+    let dirs: (1 | -1)[];
+    let wide = false;
+    if (raw === 'forward') dirs = [1];
+    else if (raw === 'backward') dirs = [-1];
+    else if (compass !== undefined) {
+      if (ow) dirs = [ow as 1 | -1];
+      else {
+        // Schild blickt dem Verkehr entgegen; sonst Fahrtrichtung
+        const facing = ([1, -1] as const).filter((d) => angDiff(travelAz(d), compass + 180) < 50);
+        dirs = facing.length ? [...facing] : ([1, -1] as const).filter((d) => angDiff(travelAz(d), compass) < 50);
+      }
+    } else if (ow) dirs = [ow as 1 | -1];
+    else {
+      dirs = [1, -1];
+      wide = rule === 'signal';
+    }
+    // gegen die Einbahnrichtung: nur Bus/Rad, für Kfz ohne Wirkung
+    if (ow) dirs = dirs.filter((d) => d === ow);
+    const crossingSignal = t!.crossing === 'traffic_signals' || t!.crossing === 'marked';
+    const hits = dirs.map((d) => walk(w, i, d)).filter((h): h is NonNullable<typeof h> => !!h && (!crossingSignal || h.dist < 15));
+    // ohne Richtung: nur die nächste Kreuzung, dort ganz signalisiert
+    if (wide && hits.length > 1) hits.sort((a, b) => a.dist - b.dist).splice(1);
+    for (const h of hits) out.push({ ...h, at, rule, ...(wide ? { wide: true } : {}) });
+  }
+  return out;
+}
+
 // ---- Umrechnung ---------------------------------------------------------------
 
 type Id = number | string;
@@ -298,6 +450,18 @@ export interface ConvertOpts {
   final?: (dep: BBox) => boolean;
   /** schon übernommene Teile (Schlüssel aus `keys`) */
   skip?: Set<string>;
+  /** zusätzliche Grenze (z. B. Stadtgebiet): nur Straßen innerhalb von Bereich und Grenze */
+  clip?: LngLat[];
+}
+
+/** Punkt im Vieleck (gerade-ungerade) */
+export function insidePolygon(ring: LngLat[], [x, y]: LngLat): boolean {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
 }
 
 /** Rand um jede Kachel bei der Abfrage (m) */
@@ -317,6 +481,8 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
   const bbox = bboxOf(ring);
   const grid = opts.grid;
+  const clip = opts.clip && opts.clip.length >= 3 ? opts.clip : null;
+  const clipBox = clip ? bboxOf(clip) : null;
   const nodes = new Map<number, OsmNode>();
   const wayById = new Map<number, OsmWay>();
   for (const e of data.elements) {
@@ -416,21 +582,20 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   }
 
   // ---- Wege auf den Ausschnitt zuschneiden ----
-  const inside = ([x, y]: LngLat) => {
+  const inside = (p: LngLat) => {
+    const [x, y] = p;
     if (x < bbox[0] || x > bbox[2] || y < bbox[1] || y > bbox[3]) return false;
-    let c = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i], [xj, yj] = ring[j];
-      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-    }
-    return c;
+    if (clip && (x < clipBox![0] || x > clipBox![2] || y < clipBox![1] || y > clipBox![3] || !insidePolygon(clip, p))) return false;
+    return insidePolygon(ring, p);
   };
+  const edges = clip ? [ring, clip] : [ring];
   /** Parameter (0…1, aufsteigend), an denen die Strecke a–b den Rand schneidet */
   const cuts = (a: LngLat, b: LngLat): number[] => {
     const d = [b[0] - a[0], b[1] - a[1]];
     const out: number[] = [];
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [c, e] = [ring[j], ring[i]];
+    for (const rg of edges)
+    for (let i = 0, j = rg.length - 1; i < rg.length; j = i++) {
+      const [c, e] = [rg[j], rg[i]];
       const f = [e[0] - c[0], e[1] - c[1]];
       const den = d[0] * f[1] - d[1] * f[0];
       if (Math.abs(den) < 1e-18) continue;
@@ -472,7 +637,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       } else if (prev) {
         // beide Enden draußen, die Strecke läuft aber quer durch den Bereich
         const c = cuts(prev, p);
-        for (let k = 0; k + 1 < c.length; k += 2) raw.push({ tags: w.tags!, ids: [edge(lerp(prev, p, c[k])), edge(lerp(prev, p, c[k + 1]))], ways: [w.id] });
+        for (let k = 0; k + 1 < c.length; k++) if (inside(lerp(prev, p, (c[k] + c[k + 1]) / 2))) raw.push({ tags: w.tags!, ids: [edge(lerp(prev, p, c[k])), edge(lerp(prev, p, c[k + 1]))], ways: [w.id] });
       }
     });
     flush();
@@ -941,7 +1106,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
 
   // ---- Kreuzungen: Regelung aus Ampeln, Klassen und Querungen ----
   const rankOf = new Map(roads.map((r, i) => [r.id, (RANK[baseClass(parts[i].p.tags.highway)] ?? 1) + (parts[i].p.tags.priority_road === 'designated' ? 0.5 : 0)]));
-  type ArmInfo = { arm: string; rank: number; deg: number };
+  type ArmInfo = { arm: string; rank: number; deg: number; inb: boolean };
   const arms = new Map<string, ArmInfo[]>();
   const bearing = (from: LngLat, to: LngLat) => {
     const [a, b] = [proj.fwd(from), proj.fwd(to)];
@@ -955,8 +1120,10 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       const k = nodeKey(pt);
       if (lifted && i > 0 && i < r.points.length - 1 && !endKeys.has(k)) return;
       const list = arms.get(k) ?? [];
-      if (i < r.points.length - 1) list.push({ arm: `${r.id}:f`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i + 1]) });
-      if (i > 0) list.push({ arm: `${r.id}:b`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i - 1]) });
+      // Zufahrt: Fahrstreifen zum Knoten hin
+      const toward = (d: 1 | -1) => r.profile.some((s) => (s.type === 'drive' || s.type === 'bus') && s.dir === d);
+      if (i < r.points.length - 1) list.push({ arm: `${r.id}:f`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i + 1]), inb: toward(-1) });
+      if (i > 0) list.push({ arm: `${r.id}:b`, rank: rankOf.get(r.id)!, deg: bearing(pt, r.points[i - 1]), inb: toward(1) });
       arms.set(k, list);
     });
   });
@@ -980,17 +1147,36 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
         }
     return best;
   };
-  const signalled = new Set<string>();
   const crossingAt = new Map<string, Crossing>();
+  // Regelung je Zufahrt: Fund → Kreuzung und Arm
+  const wideSig = new Set<string>();
+  const ruleAt = new Map<string, Map<string, { rule: ControlRule; dist: number }>>();
+  for (const h of controlHits(nodes, roadWays, proj.fwd)) {
+    const c = nearest(proj.fwd(nodes.get(h.junction) ? [nodes.get(h.junction)!.lon, nodes.get(h.junction)!.lat] : h.at), 20);
+    if (!c) continue;
+    if (h.wide) {
+      wideSig.add(c.k);
+      continue;
+    }
+    // passender Arm: Zufahrt in Richtung des Funds
+    let best: ArmInfo | null = null, bd = 45;
+    for (const x of c.a) {
+      const d = angDiff(x.deg, h.deg);
+      if (x.inb && d < bd) (bd = d), (best = x);
+    }
+    if (!best) continue;
+    const m = ruleAt.get(c.k) ?? ruleAt.set(c.k, new Map()).get(c.k)!;
+    const old = m.get(best.arm);
+    // am selben Mast (≤ 8 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
+    const better = !old || (Math.abs(h.dist - old.dist) <= 8 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
+    if (better) m.set(best.arm, { rule: h.rule, dist: h.dist });
+  }
   // Knoten in fester Reihenfolge
   for (const n of [...nodes.values()].sort((a, b) => a.id - b.id)) {
     const hw = n.tags?.highway;
     if (!hw) continue;
     const q = proj.fwd([n.lon, n.lat]);
-    if (hw === 'traffic_signals') {
-      const c = nearest(q, 30);
-      if (c) signalled.add(c.k);
-    } else if (hw === 'crossing') {
+    if (hw === 'crossing') {
       const c = nearest(q, 20);
       const kind = n.tags!.crossing;
       if (c) crossingAt.set(c.k, kind === 'traffic_signals' ? 'furt' : kind === 'zebra' || n.tags!.crossing_ref === 'zebra' ? 'zebra' : crossingAt.get(c.k) ?? 'none');
@@ -999,22 +1185,107 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       if (c) junctions[c.k] = { ...defaultJunction(), kind: 'mini', control: 'none', rbRadius: 10, rbLane: 6.5 };
     }
   }
-  const armRoles: Record<string, { deg: number; role: ArmRole }[]> = {};
-  for (const { k, a } of crossings) {
+  const armRoles: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]> = {};
+  // Verbindungsstück zu einer anderen Ampelkreuzung (≤ 30 m): gehört zum Ampelbereich
+  const sigKeys = new Set([...wideSig, ...[...ruleAt].filter(([, m]) => [...m.values()].some((f) => f.rule === 'signal')).map(([k]) => k)]);
+  const roadById = new Map(roads.map((r) => [r.id, r]));
+  const linksSignal = (k: string, arm: string) => {
+    const r = roadById.get(arm.slice(0, -2));
+    if (!r) return false;
+    const d = arm.endsWith(':f') ? 1 : -1;
+    let i = r.points.findIndex((p) => nodeKey(p) === k), s = 0;
+    for (; i >= 0 && i + d >= 0 && i + d < r.points.length; i += d) {
+      const [p, q] = [proj.fwd(r.points[i]), proj.fwd(r.points[i + d])];
+      s += Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (s > 30) return false;
+      const nk = nodeKey(r.points[i + d]);
+      if ((arms.get(nk)?.length ?? 0) >= 3) return sigKeys.has(nk);
+    }
+    return false;
+  };
+  // höchster Rang einer Ampelzufahrt je Knoten; im Umkreis von 35 m (Kreuzungsbereich)
+  const sigRank = crossings.flatMap((c) => {
+    const m = ruleAt.get(c.k);
+    const r = Math.max(-1, ...c.a.filter((x) => m?.get(x.arm)?.rule === 'signal').map((x) => x.rank));
+    return r >= 0 ? [{ p: c.p, r }] : [];
+  });
+  const sigTopNear = (p: Vec) => Math.max(-1, ...sigRank.filter((x) => Math.hypot(x.p[0] - p[0], x.p[1] - p[1]) < 35).map((x) => x.r));
+  // Nachbarknoten eines Ampelknotens (Verbindung < 25 m): gehört zum Ampelbereich
+  const nearSig = new Set<string>();
+  for (const r of roads) {
+    let last: { k: string; s: number } | null = null, s = 0;
+    r.points.forEach((pt, i) => {
+      if (i) s += Math.hypot(...(proj.fwd(pt).map((v, j) => v - proj.fwd(r.points[i - 1])[j]) as Vec));
+      const k = nodeKey(pt);
+      if ((arms.get(k)?.length ?? 0) < 3) return;
+      if (last && s - last.s < 25) {
+        if (sigKeys.has(last.k)) nearSig.add(k);
+        if (sigKeys.has(k)) nearSig.add(last.k);
+      }
+      last = { k, s };
+    });
+  }
+  for (const { k, a, p } of crossings) {
     if (junctions[k]) continue;
     const top = Math.max(...a.map((x) => x.rank)), low = Math.min(...a.map((x) => x.rank));
     const st: JunctionSettings = { ...defaultJunction(), radius: top >= 3 ? 8 : 6, crossing: crossingAt.get(k) ?? 'none' };
-    if (signalled.has(k)) {
+    const found = ruleAt.get(k) ?? new Map<string, { rule: ControlRule; dist: number }>();
+    const own = (x: ArmInfo) => found.get(x.arm)?.rule;
+    let roles: Record<string, ArmRole> | null = null;
+    const wide = wideSig.has(k);
+    if (wide || nearSig.has(k) || [...found.values()].some((f) => f.rule === 'signal')) {
       st.control = 'signals';
       if (st.crossing === 'none') st.crossing = 'furt';
+      // Ampeln je Zufahrt erfasst: Zufahrt ohne Ampel, aber niederrangig = Vorfahrt gewähren
+      const sigTop = sigTopNear(p);
+      const rule = (x: ArmInfo): ArmRole => own(x) ?? (!wide && x.inb && x.rank < sigTop && !linksSignal(k, x.arm) ? 'yield' : 'signal');
+      if (a.some((x) => rule(x) !== 'signal')) roles = Object.fromEntries(a.map((x) => [x.arm, rule(x)]));
+    } else if (found.size) {
+      // Schilder: übrige Arme mit höchstem Rang = Vorfahrt
+      st.control = 'priority';
+      // nur Zufahrten zählen; reine Ausfahrten haben Vorfahrt
+      const freeTop = Math.max(-1, ...a.filter((x) => !own(x) && x.inb).map((x) => x.rank));
+      roles = Object.fromEntries(a.map((x) => [x.arm, own(x) ?? (!x.inb || x.rank >= freeTop ? 'main' : 'yield')]));
     } else if (top > low) {
       st.control = 'priority';
-      const role = (x: ArmInfo): ArmRole => (x.rank === top ? 'main' : 'yield');
-      // mit Raster: Vorfahrt nach Armrichtung
-      if (grid) armRoles[k] = a.map((x) => ({ deg: x.deg, role: role(x) }));
-      else st.roles = Object.fromEntries(a.map((x) => [x.arm, role(x)]));
+      roles = Object.fromEntries(a.map((x) => [x.arm, x.rank === top ? 'main' : 'yield']));
     } else st.control = top <= 1 ? 'none' : 'stoplines';
+    if (roles) {
+      // mit Raster: Regelung nach Armrichtung
+      if (grid) armRoles[k] = a.map((x) => ({ deg: x.deg, role: roles![x.arm], inb: x.inb }));
+      else st.roles = roles;
+    }
     junctions[k] = st;
+  }
+
+  // ---- Inseln: Querungsinsel, Fahrbahnteiler, Inselfläche auf der Fahrbahnmitte ----
+  {
+    const spots: Vec[] = [];
+    for (const n of nodes.values()) {
+      const t = n.tags;
+      if (t && ((t.highway === 'crossing' && t['crossing:island'] === 'yes') || t.traffic_calming === 'island')) spots.push(proj.fwd([n.lon, n.lat]));
+    }
+    for (const w of ways) {
+      if (w.tags?.['area:highway'] !== 'traffic_island' || !w.nodes.every((id) => nodes.has(id))) continue;
+      const q = w.nodes.slice(0, -1).map((id) => proj.fwd([nodes.get(id)!.lon, nodes.get(id)!.lat]));
+      if (q.length) spots.push([q.reduce((s, p) => s + p[0], 0) / q.length, q.reduce((s, p) => s + p[1], 0) / q.length]);
+    }
+    const local = roads.map((r) => r.points.map(proj.fwd));
+    for (const c of spots) {
+      let best: { i: number; d: number } | null = null;
+      local.forEach((q, i) => {
+        // nur Straßen mit beiden Fahrtrichtungen
+        if (!roads[i].profile.some((s) => s.dir === -1 && s.type === 'drive') || !roads[i].profile.some((s) => s.dir === 1 && s.type === 'drive')) return;
+        for (let k = 1; k < q.length; k++) {
+          const [a, b] = [q[k - 1], q[k]];
+          const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-9;
+          const u = Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / (l * l)));
+          const d = Math.hypot(a[0] + dx * u - c[0], a[1] + dy * u - c[1]);
+          if (d < 3 && (!best || d < best.d)) best = { i, d };
+        }
+      });
+      if (best) (roads[(best as { i: number }).i].islands ??= []).push({ p: proj.inv(c), section: 0 });
+    }
   }
 
   // ---- Ausgabe: eigene Teile und ihre Knoten ----
@@ -1029,7 +1300,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   const keys = new Set(own.flatMap((r) => r.points.map(nodeKey)));
   const outJ: Record<string, JunctionSettings> = {};
   for (const [k, st] of Object.entries(junctions)) if (keys.has(k)) outJ[k] = st;
-  const outArms: Record<string, { deg: number; role: ArmRole }[]> = {};
+  const outArms: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]> = {};
   for (const [k, list] of Object.entries(armRoles)) if (keys.has(k)) outArms[k] = list;
   // mit Raster: Baumstreifen der Teile
   const ownTrees = grid ? own.reduce((n, r) => n + r.profile.filter((s) => s.planting === 'trees').length, 0) : treePts.length;

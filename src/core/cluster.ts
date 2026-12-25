@@ -26,9 +26,15 @@ export function clusterSettings(members: string[], lead: string, get: (id: strin
   const others = members.filter((m) => m !== lead);
   if (!base && others.every((m) => !get(m))) return undefined;
   const st = { ...(base ?? get(others.find((m) => get(m))!)!) };
+  const lc = controlOf(st);
   for (const field of ['roles', 'armCrossing', 'connections'] as const) {
     const rec: Record<string, any> = {};
-    for (const m of [...others, lead]) Object.assign(rec, get(m)?.[field]);
+    for (const m of [...others, lead]) {
+      const own = get(m)?.[field];
+      // Ampelbereich: Arm-Regelung eines Knotens mit anderer Regelung gilt nicht
+      if (field === 'roles' && lc === 'signals' && get(m) && controlOf(get(m)!) !== lc) continue;
+      Object.assign(rec, own);
+    }
     if (Object.keys(rec).length) (st as any)[field] = rec;
     else delete st[field];
   }

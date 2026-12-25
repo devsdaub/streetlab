@@ -3,4 +3,5 @@ dist
 scripts/_*.mjs
 *.log
 scripts/.build
+scripts/.build-control
 .vite-*

@@ -82,6 +82,8 @@ export function movements(net: Network): Map<string, Movement[]> {
   const out = new Map<string, Movement[]>();
   const seen = new Set<string>();
   for (const c of net.conns) {
+    // Zufahrt ohne Ampel: nicht im Signalplan
+    if (c.unsignalled) continue;
     const from = edgeById.get(c.from), to = edgeById.get(c.to);
     const lf = from?.lanes.find((l) => l.index === c.fromLane), lt = to?.lanes.find((l) => l.index === c.toLane);
     if (!from || !to || !lf || !lt || lf.shape.length < 2 || lt.shape.length < 2) continue;

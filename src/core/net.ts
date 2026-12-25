@@ -55,6 +55,8 @@ export interface Corridor {
   structures?: Span[];
   /** Kfz-Sperren (Poller), Lagen 0…1 */
   filters?: number[];
+  /** Inseln in der Fahrbahnmitte, Lagen 0…1 */
+  islands?: number[];
   /** Straßenart (OSM-Klasse); fehlt = aus dem Querschnitt geschätzt */
   cls?: RoadClass;
   /** DTV (Kfz/24 h, beide Richtungen; Richtungsfahrbahn: ihre), z. B. aus der Verkehrszählung */
@@ -525,6 +527,11 @@ export function deriveRoad(net: Net, c: Corridor): DerivedRoad {
       const s = at * base.length;
       return { p: placeAt(at), section: secStart.filter((x) => x <= s + 1e-6).length };
     });
+  if (c.islands?.length)
+    road.islands = c.islands.map((at) => {
+      const s = at * base.length;
+      return { p: placeAt(at), section: secStart.filter((x) => x <= s + 1e-6).length };
+    });
   const [na, nb] = [net.nodes[c.a], net.nodes[c.b]];
   const caps = { ...(capOf(c, na) !== 'round' ? { a: capOf(c, na) } : {}), ...(capOf(c, nb) !== 'round' ? { b: capOf(c, nb) } : {}) };
   if (caps.a || caps.b) road.caps = caps;
@@ -698,7 +705,8 @@ export function fromProject(p: LegacyRoads): Net {
       const b = node(pts[pts.length - 1], keyOf(r, i1), k === cuts.length - 2 ? r.osm?.b : undefined, k === cuts.length - 2 ? r.ends?.b : undefined);
       mapArm(a, `${r.id}:f`, armKey(id, 'a'));
       mapArm(b, `${r.id}:b`, armKey(id, 'b'));
-      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}), ...(structures ? { structures } : {}), ...(r.cls ? { cls: r.cls } : {}), ...(r.dtv ? { dtv: r.dtv } : {}), ...(r.svz ? { svz: r.svz } : {}), ...(r.ref ? { ref: r.ref } : {}) };
+      const islands = islandsOn(pts, r.islands);
+      net.corridors[id] = { id, name: r.name, a, b, shape: pts.slice(1, -1).map((q) => [q[0], q[1]]), cross, smooth: r.smooth, ...(r.speed ? { speed: r.speed } : {}), ...(r.osm?.ways?.length ? { osm: [...r.osm.ways] } : {}), ...(structures ? { structures } : {}), ...(r.cls ? { cls: r.cls } : {}), ...(r.dtv ? { dtv: r.dtv } : {}), ...(r.svz ? { svz: r.svz } : {}), ...(r.ref ? { ref: r.ref } : {}), ...(islands.length ? { islands } : {}) };
     }
   }
   for (const n of Object.values(net.nodes)) if (n.junction) remapArms(n.junction, (k) => armMap.get(n.id)?.get(k));
@@ -900,10 +908,35 @@ export function setEndRole(net: Net, nodeId: string, role: EndRole | undefined) 
 }
 
 /** Sperrliste sortiert setzen (leer = Feld entfällt) */
-function setFilterList(c: Corridor, list: number[]) {
+function setFilterList(c: Corridor, list: number[], field: 'filters' | 'islands' = 'filters') {
   const clean = [...new Set(list.filter((f) => Number.isFinite(f)).map((f) => Math.min(1, Math.max(0, f))))].sort((a, b) => a - b);
-  if (clean.length) c.filters = clean;
-  else delete c.filters;
+  if (clean.length) c[field] = clean;
+  else delete c[field];
+}
+
+/** Lagen (0…1) der Inseln, die auf dieser Linie liegen (≤ 3 m daneben) */
+function islandsOn(pts: LngLat[], list?: { p: LngLat }[]): number[] {
+  if (!list?.length || pts.length < 2) return [];
+  const kx = 111320 * Math.cos((pts[0][1] * Math.PI) / 180), ky = 111320;
+  const q = pts.map((p) => [p[0] * kx, p[1] * ky]);
+  let total = 0;
+  const cum = [0];
+  for (let i = 1; i < q.length; i++) cum.push((total += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1])));
+  const out: number[] = [];
+  for (const { p } of list) {
+    const c = [p[0] * kx, p[1] * ky];
+    let best = { d: Infinity, s: 0 };
+    for (let i = 1; i < q.length; i++) {
+      const [a, b] = [q[i - 1], q[i]];
+      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1e-9;
+      const u = Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / (l * l)));
+      const d = Math.hypot(a[0] + dx * u - c[0], a[1] + dy * u - c[1]);
+      if (d < best.d) best = { d, s: cum[i - 1] + u * l };
+    }
+    // nicht am Ende (Kreuzungsfläche)
+    if (best.d <= 3 && total > 0 && best.s > 4 && best.s < total - 4) out.push(best.s / total);
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
 }
 
 /** Abschnitt (Ereignis k) des Straßenzugs: Lage von–bis */
@@ -1009,6 +1042,8 @@ export function splitCorridor(net: Net, cid: string, at: number): string {
   else delete net.corridors[secondId].structures;
   setFilterList(c, (c.filters ?? []).filter((f) => f < cut).map((f) => f / cut));
   setFilterList(net.corridors[secondId], (net.corridors[secondId].filters ?? []).filter((f) => f >= cut).map((f) => (f - cut) / (1 - cut)));
+  setFilterList(c, (c.islands ?? []).filter((f) => f < cut).map((f) => f / cut), 'islands');
+  setFilterList(net.corridors[secondId], (net.corridors[secondId].islands ?? []).filter((f) => f >= cut).map((f) => (f - cut) / (1 - cut)), 'islands');
   moveArm(net, far, armKey(cid, 'b'), armKey(secondId, 'b'));
   return nodeId;
 }
@@ -1058,6 +1093,7 @@ export function reverseCorridor(net: Net, cid: string) {
   c.cross = events;
   if (c.structures) c.structures = cleanSpans(c.structures.map((x) => ({ ...x, from: 1 - x.to, to: 1 - x.from })))!;
   if (c.filters) setFilterList(c, c.filters.map((f) => 1 - f));
+  if (c.islands) setFilterList(c, c.islands.map((f) => 1 - f), 'islands');
   // Arm „a“ lag am alten Anfang und heißt jetzt „b“ (und umgekehrt)
   if (a === b) swapArms(net, a, armKey(cid, 'a'), armKey(cid, 'b'));
   else {
@@ -1119,6 +1155,7 @@ export function joinAt(net: Net, nodeId: string, xId: string, yId: string, drop:
   if (spans) x.structures = spans;
   else delete x.structures;
   setFilterList(x, [...(x.filters ?? []).map((f) => f * cut), ...(y.filters ?? []).map((f) => cut + f * (1 - cut))]);
+  setFilterList(x, [...(x.islands ?? []).map((f) => f * cut), ...(y.islands ?? []).map((f) => cut + f * (1 - cut))], 'islands');
   x.smooth = x.smooth && y.smooth;
   if (!x.cls && y.cls) x.cls = y.cls;
   if (!x.dtv && y.dtv) {
