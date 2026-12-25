@@ -14,3 +14,12 @@ Landes- und Kreisstraßen mit DTV 2024 und Schwerverkehr (DTVSV).
   (Abschnitt von/nach), DTV2024, DTVSV.
 
 Gemeindestraßen und Ortsdurchfahrten in Stadtkreisen (z. B. Stuttgart) sind nicht enthalten.
+
+## stuttgart-grenze.geojson
+
+Stadtgrenze Stuttgart (Stadtkreis) als Polygon: OSM-Relation 62375 (`boundary=administrative`,
+`admin_level=6`), ein Ring, mit Douglas-Peucker (20 m) auf 481 Punkte vereinfacht.
+
+- Quelle: © OpenStreetMap-Mitwirkende, https://www.openstreetmap.org/relation/62375
+- Lizenz: Open Database License (ODbL), https://opendatacommons.org/licenses/odbl/
+- Stand: 25.12.2026 (Overpass-Abruf). Begrenzt den OSM-Import auf das Stadtgebiet.

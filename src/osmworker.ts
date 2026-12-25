@@ -4,7 +4,7 @@ import type { LngLat } from './model';
 import { TileAssembler } from './osmtiles';
 
 export type WorkerIn =
-  | { type: 'start'; ring: LngLat[]; grid: Grid; tiles: TileId[] }
+  | { type: 'start'; ring: LngLat[]; grid: Grid; tiles: TileId[]; clip?: LngLat[] | null }
   | { type: 'tile'; tile: TileId; text: string }
   | { type: 'finish' };
 
@@ -15,7 +15,7 @@ ctx.onmessage = (e) => {
   const m = e.data;
   const t0 = performance.now();
   try {
-    if (m.type === 'start') asm = new TileAssembler(m.ring, m.grid, m.tiles);
+    if (m.type === 'start') asm = new TileAssembler(m.ring, m.grid, m.tiles, 2, m.clip ?? null);
     else if (m.type === 'tile') ctx.postMessage({ type: 'result', tile: m.tile, res: asm!.add(m.tile, JSON.parse(m.text)), ms: performance.now() - t0 });
     else if (m.type === 'finish') ctx.postMessage({ type: 'result', final: true, res: asm!.finish(), ms: performance.now() - t0 });
   } catch (err) {

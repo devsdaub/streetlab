@@ -7,19 +7,22 @@ import type { Feature, LineString, Polygon } from 'geojson';
 import type { Editor } from './editor';
 import { EMPTY, setData } from './map';
 import type { LngLat } from './model';
-import { gridAt, tileBox, TILE_MARGIN, type Grid, type OsmImport, type TileId } from './osm';
+import { gridAt, insidePolygon, tileBox, TILE_MARGIN, type Grid, type OsmImport, type TileId } from './osm';
 import { cacheTile, cachedTile } from './osmcache';
 import { fetchOverpass } from './osmfetch';
 import { mergeTile, newSession, tidyTiles, tilesFor, type ImportSession } from './osmtiles';
 import type { Store } from './store';
-import { button, h } from './ui';
+import { button, h, toggle } from './ui';
 
 /** ab dieser Kachelzahl ein Hinweis auf die Dauer */
 const MANY_TILES = 16;
 /** Karte höchstens so oft neu aufbauen (ms) */
 const COMMIT_EVERY = 2500;
 /** Abfrage-Kennung im Zwischenspeicher */
-const QUERY_VERSION = `q1-${TILE_MARGIN}`;
+const QUERY_VERSION = `q2-${TILE_MARGIN}`;
+/** Stadtgrenze Stuttgart (OSM-Relation 62375) */
+const CITY_FILE = 'data/stuttgart-grenze.geojson';
+const CITY_SOURCE = 'city-limit';
 
 type TileState = 'wait' | 'load' | 'calc' | 'done' | 'error';
 
@@ -66,6 +69,9 @@ export class OsmImporter {
   private lastRing: LngLat[] | null = null;
   private job: Job | null = null;
   private progress: { bar: HTMLElement; text: HTMLElement; head: HTMLElement } | null = null;
+  /** Stadtgrenze (geladen) und ob der Import darauf begrenzt wird */
+  city: LngLat[] | null = null;
+  private cityOnly = true;
 
   constructor(
     private map: MapLibre,
@@ -76,6 +82,33 @@ export class OsmImporter {
     // am ganzen Fenster verfolgen: über Werkzeugleiste oder Panel bekommt die Karte keine Ereignisse
     window.addEventListener('mousemove', (e) => this.move(e));
     window.addEventListener('mouseup', () => this.up());
+    void this.loadCity();
+  }
+
+  /** Stadtgrenze laden und dezent zeigen */
+  private async loadCity() {
+    try {
+      const gj = await (await fetch(`${import.meta.env.BASE_URL}${CITY_FILE}`)).json();
+      const ring = gj?.features?.[0]?.geometry?.coordinates?.[0] as LngLat[] | undefined;
+      if (!ring || ring.length < 4) return;
+      this.city = ring;
+      const show = () => {
+        if (this.map.getSource(CITY_SOURCE)) return;
+        this.map.addSource(CITY_SOURCE, { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring } } });
+        const before = this.map.getLayer('draft-import-fill') ? 'draft-import-fill' : undefined;
+        this.map.addLayer({ id: 'city-limit', type: 'line', source: CITY_SOURCE, paint: { 'line-color': '#c084fc', 'line-width': 1.5, 'line-opacity': 0.55, 'line-dasharray': [4, 3] } }, before);
+      };
+      if (this.map.isStyleLoaded()) show();
+      else this.map.once('load', show);
+      this.map.on('styledata', () => this.map.isStyleLoaded() && show());
+    } catch {
+      /* ohne Grenze */
+    }
+  }
+
+  /** Grenze, auf die der Import begrenzt wird (Lasso-Mitte im Stadtgebiet) */
+  private clipFor(ring: LngLat[]): LngLat[] | null {
+    return this.cityOnly && this.city && insidePolygon(this.city, centerOf(ring)) ? this.city : null;
   }
 
   /** Fensterkoordinaten → Punkt in der Karte */
@@ -148,7 +181,8 @@ export class OsmImporter {
     const ring = this.ring!;
     const km2 = areaM2(ring) / 1e6;
     const size = km2 >= 0.1 ? `${km2.toFixed(2).replace('.', ',')} km²` : `${Math.round(km2 * 1e6).toLocaleString('de-DE')} m²`;
-    const n = tilesFor(ring, gridAt(centerOf(ring)[1])).length;
+    const clip = this.city && insidePolygon(this.city, centerOf(ring)) ? this.city : null;
+    const n = tilesFor(ring, gridAt(centerOf(ring)[1]), this.clipFor(ring)).length;
     // grob: eine Kachel braucht mit Pause etwa 3–5 s
     const minutes = Math.max(1, Math.round((n * 4) / 60));
     this.progress = null;
@@ -164,6 +198,12 @@ export class OsmImporter {
         ),
         n >= MANY_TILES
           ? h('div', { class: 'me-sub', 'data-hint': 'large' }, `Großer Bereich: ${n} Kacheln, das Laden dauert etwa ${minutes} Minuten. Fertige Kacheln erscheinen sofort, Abbrechen ist jederzeit möglich.`)
+          : null,
+        clip
+          ? toggle('Nur Stadtgebiet Stuttgart', this.cityOnly, (v) => {
+              this.cityOnly = v;
+              this.showDialog(extra);
+            }, 'osm-city')
           : null,
         extra,
         h(
@@ -233,7 +273,8 @@ export class OsmImporter {
     if (!this.ring || this.job) return;
     const ring = (this.lastRing = this.ring);
     const grid = gridAt(centerOf(ring)[1]);
-    const tiles = tilesFor(ring, grid);
+    const clip = this.clipFor(ring);
+    const tiles = tilesFor(ring, grid, clip);
     const worker = new Worker(new URL('./osmworker.ts', import.meta.url), { type: 'module' });
     const job: Job = (this.job = {
       abort: new AbortController(),
@@ -283,7 +324,7 @@ export class OsmImporter {
       console.error('Hintergrund-Rechner', e.message);
       if (this.job === job) this.fail(job, finished);
     };
-    worker.postMessage({ type: 'start', ring, grid, tiles });
+    worker.postMessage({ type: 'start', ring, grid, tiles, clip });
     this.showProgress();
     this.update();
 
