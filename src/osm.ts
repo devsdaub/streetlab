@@ -1167,8 +1167,8 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     if (!best) continue;
     const m = ruleAt.get(c.k) ?? ruleAt.set(c.k, new Map()).get(c.k)!;
     const old = m.get(best.arm);
-    // Ampel vor Schild (Schild gilt nur bei ausgeschalteter Ampel), sonst näher an der Kreuzung
-    const better = !old || (h.rule === 'signal') !== (old.rule === 'signal') ? h.rule === 'signal' || !old : h.dist < old.dist;
+    // am selben Mast (≤ 5 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
+    const better = !old || (Math.abs(h.dist - old.dist) <= 5 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
     if (better) m.set(best.arm, { rule: h.rule, dist: h.dist });
   }
   // Knoten in fester Reihenfolge
