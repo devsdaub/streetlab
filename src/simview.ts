@@ -209,6 +209,10 @@ export class SimView {
     if (this.running) return;
     this.running = true;
     this.last = performance.now();
+    // Messung neu beginnen, bis dahin Wunschwert
+    this.effective = this.speed;
+    this.effAt = this.last;
+    this.simDone = 0;
     this.owed = 0;
     this.raf = requestAnimationFrame(this.loop);
     this.onChange();

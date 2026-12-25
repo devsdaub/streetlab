@@ -34,6 +34,7 @@ export function simPanel(sim: SimView, store: Store, getBuilt: () => Built): HTM
   const ffBusy = sim.progress !== null;
   const stats = h('div', { class: 'sim-stats', id: 'sim-stats' }, sim.active ? '' : 'Noch nicht gestartet.');
   const clock = h('div', { class: 'sim-clock', id: 'sim-clock' });
+  fillClock(clock, sim);
   const charts = h('div', { class: 'sim-charts', id: 'sim-charts' });
   const queues = h('div', { class: 'sim-list', id: 'sim-queues' });
   const ff = (secs: number) => () => void sim.fastForward(secs);
@@ -184,7 +185,7 @@ export function importCounts(sim: SimView, store: Store, getBuilt: () => Built, 
   for (const [id, counts] of Object.entries(res.counts)) entries[id] = { ...entries[id], counts };
   sim.update({ entries });
   const n = Object.keys(res.counts).length;
-  const parts = [`${rows.length} Werte für ${n} Zufahrt${n === 1 ? '' : 'en'} übernommen`];
+  const parts = [`${res.matched} Werte für ${n} Zufahrt${n === 1 ? '' : 'en'} übernommen`];
   if (res.unmatched.length) parts.push(`nicht gefunden: ${res.unmatched.slice(0, 4).join(', ')}`);
   if (res.ambiguous.length) parts.push(`mehrdeutig (alle Enden): ${res.ambiguous.slice(0, 3).join(', ')}`);
   if (errors.length) parts.push(`${errors.length} Zeilen fehlerhaft (${errors[0]})`);
@@ -251,17 +252,20 @@ function spark(values: number[], color: string): SVGSVGElement {
   return svg;
 }
 
+/** Uhr: Kennzahlen-Zeit, sonst Startzeit */
+function fillClock(clock: HTMLElement, sim: SimView) {
+  const st = sim.settings();
+  const t = sim.stats?.clock ?? st.start;
+  clock.replaceChildren(h('b', {}, fmtClock(t)), h('span', { class: 'muted' }, ` ${PROFILE_LABELS[st.profile]}`));
+  if (sim.running && sim.speed > 1 && sim.effective < sim.speed * 0.8)
+    clock.append(h('span', { class: 'sim-throttle', title: 'Der Rechner schafft den Zeitraffer nicht ganz' }, ` erreicht ${sim.effective.toFixed(0)}×`));
+}
+
 /** Kennzahlen, Diagramme und Rückstaus aktualisieren, ohne die Seitenleiste neu aufzubauen */
 export function showSimStats(sim: SimView) {
   const s = sim.stats;
   const clock = document.getElementById('sim-clock');
-  if (clock) {
-    const st = sim.settings();
-    const t = s?.clock ?? st.start;
-    clock.replaceChildren(h('b', {}, fmtClock(t)), h('span', { class: 'muted' }, ` ${PROFILE_LABELS[st.profile]}`));
-    if (sim.running && sim.speed > 1 && sim.effective < sim.speed * 0.8)
-      clock.append(h('span', { class: 'sim-throttle', title: 'Der Rechner schafft den Zeitraffer nicht ganz' }, ` erreicht ${sim.effective.toFixed(0)}×`));
-  }
+  if (clock) fillClock(clock, sim);
   const ffBar = document.getElementById('sim-ff');
   if (ffBar) ffBar.style.width = `${Math.round((sim.progress ?? 0) * 100)}%`;
   const el = document.getElementById('sim-stats');

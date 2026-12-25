@@ -178,8 +178,9 @@ export interface EntryRef {
  * Zählwerte den Zufahrten zuordnen: über Zufahrts-ID, Straßenname (alle offenen Enden dieser
  * Straße) oder Koordinate (nächstes offenes Ende im Umkreis von 150 m).
  */
-export function assignCounts(rows: CountRow[], entries: EntryRef[]): { counts: Record<string, (number | null)[]>; unmatched: string[]; ambiguous: string[] } {
+export function assignCounts(rows: CountRow[], entries: EntryRef[]): { counts: Record<string, (number | null)[]>; unmatched: string[]; ambiguous: string[]; matched: number } {
   const counts: Record<string, (number | null)[]> = {};
+  let matched = 0;
   const unmatched = new Set<string>(), ambiguous = new Set<string>();
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
   const dist = (a: [number, number], b: [number, number]) => {
@@ -206,12 +207,13 @@ export function assignCounts(rows: CountRow[], entries: EntryRef[]): { counts: R
       continue;
     }
     if (hits.length > 1) ambiguous.add(label);
+    matched++;
     for (const e of hits) {
       const c = (counts[e.id] ??= Array(24).fill(null));
       c[r.stunde] = (c[r.stunde] ?? 0) + r.kfz;
     }
   }
-  return { counts, unmatched: [...unmatched], ambiguous: [...ambiguous] };
+  return { counts, unmatched: [...unmatched], ambiguous: [...ambiguous], matched };
 }
 
 /** Gespeicherte Einstellungen der Simulation (project.sim) */
