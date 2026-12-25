@@ -404,45 +404,24 @@ function turning(pts: Vec[]): number {
 
 /**
  * Fahrwege durch Kreuzungen beginnen auf der Zufahrtsspur und enden auf der Zielspur, jeweils in
- * Spurrichtung; die Spuren enden bzw. beginnen dort (Spur und Fahrweg sind eine Linie).
+ * Spurrichtung (Spur und Fahrweg sind eine Linie).
  */
 function fitToLanes(edges: EdgeDef[], conns: ConnDef[]) {
   const laneOf = new Map<string, LaneDef>();
   for (const e of edges) for (const l of e.lanes) laneOf.set(`${e.id}|${l.index}`, l);
   const fit: { c: ConnDef; li: LaneDef; lo: LaneDef; s0: number; s1: number }[] = [];
-  const autoOut = new Set<LaneDef>(), autoIn = new Set<LaneDef>();
   for (const c of conns) {
     const li = laneOf.get(`${c.from}|${c.fromLane}`), lo = laneOf.get(`${c.to}|${c.toLane}`);
-    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2) continue;
-    if (!c.explicit || !c.pts || c.pts.length < 2) {
-      autoOut.add(li);
-      autoIn.add(lo);
-      continue;
-    }
+    if (!li || !lo || li.shape.length < 2 || lo.shape.length < 2 || !c.explicit || !c.pts || c.pts.length < 2) continue;
     fit.push({ c, li, lo, s0: sOn(li.shape, c.pts[0]), s1: sOn(lo.shape, c.pts[c.pts.length - 1]) });
   }
-  // Spuren kürzen: Ende am spätesten Abzweig, Anfang am frühesten Zulauf
-  const endAt = new Map<LaneDef, number>(), startAt = new Map<LaneDef, number>();
-  for (const f of fit) {
-    endAt.set(f.li, Math.max(endAt.get(f.li) ?? 0, f.s0));
-    startAt.set(f.lo, Math.min(startAt.get(f.lo) ?? Infinity, f.s1));
-  }
-  const cut = new Map<LaneDef, number>();
-  for (const l of new Set([...endAt.keys(), ...startAt.keys()])) {
-    const s0 = autoIn.has(l) ? 0 : startAt.get(l) ?? 0;
-    const s1 = autoOut.has(l) ? l.length : endAt.get(l) ?? l.length;
-    if (s1 - s0 < 1) continue;
-    if (s0 > 0.01 || s1 < l.length - 0.01) {
-      l.shape = cutLine(l.shape, s0, s1);
-      cut.set(l, s0);
-      l.length = length(l.shape);
-    }
-  }
+  // Spuren bleiben ganz (Spurwechsel und Folgefahrt rechnen mit parallelen Spuren); die Anzeige
+  // zeichnet sie nur bis zum Abzweig
   const kehre = new Set<ConnDef>();
   const left = new Map<LaneDef, number>();
   for (const f of fit) left.set(f.li, (left.get(f.li) ?? 0) + 1);
   for (const f of fit) {
-    const s0 = f.s0 - (cut.get(f.li) ?? 0), s1 = f.s1 - (cut.get(f.lo) ?? 0);
+    const { s0, s1 } = f;
     const A = poseAt(f.li.shape, Math.max(0, Math.min(f.li.length, s0))), B = poseAt(f.lo.shape, Math.max(0, Math.min(f.lo.length, s1)));
     // übersprungene kurze Spur: erst ihr entlang bis zum Kreuzungsrand, dann der Bogen
     let head: Vec[] = [], tail: Vec[] = [];

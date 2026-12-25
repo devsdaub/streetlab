@@ -442,10 +442,25 @@ export class SimView {
       const n = nodeById.get(id);
       return n?.kind === 'junction' ? { c: n.pos, r: n.ring ? n.ring + 7 : 9 } : null;
     };
+    // Spur nur so weit zeichnen, wie Fahrzeuge darauf fahren: bis zum letzten Abzweig, ab dem ersten Zulauf
+    const span = new Map<string, [number, number]>();
+    const edgeOf = new Map(net.edges.map((x) => [x.id, x]));
+    for (const c of net.conns) {
+      if (!c.explicit || !c.pts || c.pts.length < 2) continue;
+      for (const [edge, lane, p, end] of [[c.from, c.fromLane, c.pts[0], true], [c.to, c.toLane, c.pts[c.pts.length - 1], false]] as const) {
+        const sh = edgeOf.get(edge)?.lanes.find((l) => l.index === lane)?.shape;
+        if (!sh) continue;
+        const k = `${edge}|${lane}`, f = along(sh, p) / Math.max(lenOf(sh), 0.01);
+        const cur = span.get(k) ?? [0, 1];
+        span.set(k, end ? [cur[0], cur[1] === 1 ? f : Math.max(cur[1], f)] : [cur[0] === 0 ? f : Math.min(cur[0], f), cur[1]]);
+      }
+    }
     this.edgeLines = net.edges.map((e, i) => {
       const car = e.lanes.filter((l) => l.cls === 'car');
       const lane = car[Math.floor(car.length / 2)] ?? e.lanes.find((l) => l.cls !== 'ped') ?? e.lanes[0];
-      const shape = trim(lane?.shape ?? [], cut(e.from), cut(e.to));
+      const [f0, f1] = (lane && span.get(`${e.id}|${lane.index}`)) || [0, 1];
+      const L = lenOf(lane?.shape ?? []);
+      const shape = trim(f0 > 0 || f1 < 1 ? slice(lane!.shape, f0 * L, f1 * L) : lane?.shape ?? [], cut(e.from), cut(e.to));
       return { f: { type: 'Feature', properties: { i, level: 1, count: 0, lv: e.level ?? 0 }, geometry: { type: 'LineString', coordinates: shape.map(net.toLngLat) } }, shape };
     });
     this.markerAt.clear();
@@ -521,6 +536,43 @@ function signatureOf(net: Network): string {
 }
 
 /** Linie ohne die Teile innerhalb der Kreise am Anfang und Ende */
+const lenOf = (q: Vec[]) => q.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0), 0);
+
+/** Bogenlänge des nächsten Punkts auf der Linie */
+function along(q: Vec[], p: Vec): number {
+  let best = 0, bd = Infinity, acc = 0;
+  for (let i = 1; i < q.length; i++) {
+    const [a, b] = [q[i - 1], q[i]];
+    const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+    if (l > 1e-9) {
+      const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (l * l)));
+      const d = Math.hypot(a[0] + dx * u - p[0], a[1] + dy * u - p[1]);
+      if (d < bd) [bd, best] = [d, acc + u * l];
+    }
+    acc += l;
+  }
+  return best;
+}
+
+/** Linie zwischen den Bogenlängen s0 und s1 */
+function slice(q: Vec[], s0: number, s1: number): Vec[] {
+  const out: Vec[] = [];
+  let acc = 0;
+  for (let i = 1; i < q.length; i++) {
+    const [a, b] = [q[i - 1], q[i]];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const at = (s: number): Vec => [a[0] + ((b[0] - a[0]) * (s - acc)) / (l || 1), a[1] + ((b[1] - a[1]) * (s - acc)) / (l || 1)];
+    if (!out.length && acc + l >= s0) out.push(at(s0));
+    if (out.length && acc + l < s1) out.push(b);
+    if (acc + l >= s1) {
+      out.push(at(s1));
+      break;
+    }
+    acc += l;
+  }
+  return out.length >= 2 ? out : q;
+}
+
 function trim(shape: Vec[], a: { c: Vec; r: number } | null, b: { c: Vec; r: number } | null): Vec[] {
   const inside = (p: Vec, k: { c: Vec; r: number } | null) => !!k && Math.hypot(p[0] - k.c[0], p[1] - k.c[1]) < k.r;
   const cross = (p: Vec, q: Vec, k: { c: Vec; r: number }): Vec => {
