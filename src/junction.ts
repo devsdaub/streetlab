@@ -1094,6 +1094,16 @@ export function buildJunction(
     }
     const B = laneEnd(k.to, k.outL);
     pts.push(...bez(P, tp, B.p, B.t).slice(1));
+    // Umweg oder Schleife über die Stücke: dann direkt
+    let turn = 0, len = 0;
+    for (let i = 1; i < pts.length; i++) {
+      len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (i < 2) continue;
+      const a0 = angleOf(pts[i - 1], pts[i - 2]), a1 = angleOf(pts[i], pts[i - 1]);
+      turn += Math.abs(shortSweep(a0, a1));
+    }
+    const A0 = laneEnd(k.from, k.inL).p;
+    if (turn > 200 * DEG || len > 2.5 * Math.hypot(B.p[0] - A0[0], B.p[1] - A0[1]) + 15) return null;
     return { pts, mid };
   };
   for (const k of links) {

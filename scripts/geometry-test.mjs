@@ -354,6 +354,52 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     total.f += out.f.length;
     console.log(`${bad ? 'FEHLER' : 'ok    '} rampe: zwei Kreuzungen mit Brücke dazwischen bleiben getrennt (${areas} Bereiche) · f${out.f.length}`);
   }
+  // Fahrverhalten am Knoten (Vaihingen): keine Vollbremsung wegen fehlendem Platz, keine schnellen
+  // Pflichtwechsel kurz vor der Haltlinie
+  if (!picks.length || picks.includes('fahren')) {
+    const net = importArea(siteData('vaihingen'), SITES.vaihingen.box);
+    const view = N.toRoads(net);
+    const built = new RoadRenderer().build(view.roads, view.junctions);
+    const sim = new Simulation(buildNetwork(view, built.junctions));
+    sim.flow = 500;
+    const prev = new Map(), lc = new Map();
+    let hard = 0, fast = 0;
+    for (let i = 0; i < 6000; i++) {
+      sim.step(0.1);
+      for (const v of sim.vehicles) {
+        const p = prev.get(v.id);
+        if (p !== undefined && p > 3 && v.v === 0 && v.why === 'room') hard++;
+        prev.set(v.id, v.v);
+        const now = !!v.lcFrom;
+        if (now && !lc.get(v.id) && v.track.lane && v.v > 9 && (v.exit ? v.exit.stop : v.track.length) - v.s < 25) fast++;
+        lc.set(v.id, now);
+      }
+    }
+    const bad = hard > 0 || fast > 5;
+    if (bad) failed++;
+    console.log(`${bad ? 'FEHLER' : 'ok    '} fahren: Vaihingen 10 min — Vollbremsungen wegen Platz ${hard}, schnelle Spurwechsel vor der Haltlinie ${fast} (höchstens 5)`);
+  }
+  // Abbiegestreifen ohne turn:lanes (Stuttgart-Mitte): linker Streifen nur links, wenn geradeaus schmaler
+  if (!picks.length || picks.includes('abbieger')) {
+    const net = importArea(AREAS.stuttgart.data(), AREAS.stuttgart.box);
+    const view = N.toRoads(net);
+    const built = new RoadRenderer().build(view.roads, view.junctions);
+    let only = 0;
+    for (const info of new Map([...built.junctions.values()].map((i) => [i.key, i])).values()) {
+      const by = new Map();
+      for (const l of info.links) if (!l.bike) by.set(l.from, [...(by.get(l.from) ?? []), l.move]);
+      const arms = new Map();
+      for (const l of info.lanes) if (l.kind === 'in' && !l.bike) arms.set(l.armId, [...(arms.get(l.armId) ?? []), l.id]);
+      for (const ids of arms.values()) {
+        const mv = ids.map((id) => by.get(id) ?? []);
+        if (mv.some((m) => m.length && m.every((x) => x === 'left')) && mv.some((m) => m.includes('straight'))) only++;
+      }
+    }
+    // 10 Zufahrten haben Pfeile aus turn:lanes, mindestens eine kommt aus der Regel dazu
+    const bad = only < 11;
+    if (bad) failed++;
+    console.log(`${bad ? 'FEHLER' : 'ok    '} abbieger: Stuttgart-Mitte ${only} Zufahrten mit eigenem Linksabbieger (10 aus turn:lanes, Rest aus der Regel)`);
+  }
   console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f}`);
   process.exitCode = failed ? 1 : 0;
 }
