@@ -274,15 +274,15 @@ export interface EntryInfo {
 
 const B = 2.5;
 const LOOK = 80;
-/** Gründe, die nicht mehr zum Anhalten zwingen, wenn es dafür zu spät ist */
+/** zu spät zum Anhalten: weiterfahren */
 const LATE = new Set(['room', 'merge']);
-/** dasselbe hinter der Haltlinie (schon entschieden): auch Einfädeln */
+/** dasselbe hinter der Haltlinie */
 const LATE_AFTER = new Set(['room', 'merge']);
 /** größte Verzögerung für spät erkannte Hindernisse (m/s²) */
 const B_LATE = 5;
 /** Tempo (m/s) für Pflichtwechsel an der Haltlinie */
 const LC_SLOW = 4;
-/** je Meter vor der Haltlinie mehr Tempo für den Pflichtwechsel (m/s) */
+/** Pflichtwechsel: Tempo je Meter (m/s) */
 const LC_RISE = 0.2;
 /** nach so langem Warten (s) ohne Platz hinter dem Knoten: freie andere Ausfahrt */
 const GIVE_UP = 15;
@@ -1461,7 +1461,7 @@ export class Simulation {
         // Heck eines Spurwechslers auf nächster Spur
         const ghost = next?.lane ? this.ghostTail(next) : null;
         if (ghost && ghost.pos >= entry - 1) follow(rest + ghost.pos - entry, ghost.v);
-        // Einfädelpunkt besetzt (Fahrzeug steht über der Einmündung): rechtzeitig davor halten
+        // Einmündung besetzt: rechtzeitig halten
         const stuck = next?.lane ? stuckAt(next, entry) : undefined;
         if (stuck && stuck !== lead) follow(Math.max(0.1, rest - 1), stuck);
         if (lead) follow(rest + (lead.s - entry) - lead.len, lead);
@@ -1679,7 +1679,7 @@ export class Simulation {
    * Einfädeln: Zielspur am Einfädelpunkt frei und kein gleichrangiges Fahrzeug kommt zugleich an.
    * Höherrangige regelt die Zeitlücke (mustYield), parallele Streifen der Reißverschluss.
    */
-  /** Einfädeln gesperrt, weil am Einfädelpunkt jemand steht (kein Zeitlückenfall: nie durchfahren) */
+  /** Einmündung besetzt: nie durchfahren */
   private mergeStuck(v: Vehicle, conn: Track, why: string): boolean {
     if (why !== 'merge') return false;
     const entry = conn.conn!.entryS;
@@ -2273,7 +2273,7 @@ export class Simulation {
         if (v.s < end) return;
         if (!v.exit) return this.remove(v, true);
         const why = v.cleared === v.exit ? this.blockedBy(v, v.exit.conn, 0, true) : this.blockedBy(v, v.exit.conn, 0);
-        // über der Linie und zu schnell zum Anhalten: weiter statt Sprung auf 0
+        // zu schnell zum Anhalten: weiter
         if (why && !(v.v >= 3 && v.cleared === v.exit && LATE_AFTER.has(why) && !this.mergeStuck(v, v.exit.conn, why))) {
           // Einfahrt gesperrt: an der Haltelinie stehen bleiben
           v.s = end - 0.01;
@@ -2557,7 +2557,7 @@ function onWay(u: Vehicle, target: number, k: number): boolean {
 }
 
 /** erstes Fahrzeug einer Strecke ab Lage s (Liste ist nach Lage sortiert) */
-/** langsames Fahrzeug, das über der Einmündung bei s steht (vorn schon davor oder knapp dahinter) */
+/** langsames Fahrzeug über der Einmündung */
 function stuckAt(t: Track, s: number): Vehicle | undefined {
   for (const x of t.vehicles) if (x.v < 3 && x.s > s - 6 && x.s < s - 1 && x.s - x.len < s + 2) return x;
   return undefined;

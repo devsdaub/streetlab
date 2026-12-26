@@ -41,7 +41,7 @@ const CURB = '#ece4d8';
 const ACUTE_TRIM = 15;
 /** Länge einer Fußgängerquerung in Fahrtrichtung (m) */
 const CROSSING_LEN = 4;
-/** Eckradius je Straßenart (m); eine Ecke nimmt das Mittel ihrer beiden Arme */
+/** Eckradius je Straßenart (m), Mittel */
 const CLASS_RADIUS: Record<RoadClass, number> = { motorway: 12, trunk: 12, primary: 10, secondary: 8, tertiary: 7, unclassified: 6, residential: 5, living_street: 4, service: 4 };
 const cornerRadius = (a?: RoadClass, b?: RoadClass) => (a && b ? (CLASS_RADIUS[a] + CLASS_RADIUS[b]) / 2 : 0);
 
@@ -75,7 +75,7 @@ export interface ArmInput {
   internal?: boolean;
   /** Länge ab Knoten, die diesem Knoten zusteht (Rest gehört dem Knoten am anderen Ende) */
   share?: number;
-  /** Straßenart (OSM), für den Eckradius */
+  /** Straßenart für den Eckradius */
   cls?: RoadClass;
 }
 
@@ -574,10 +574,10 @@ export function buildJunction(
   };
   const anyCw = arms.some((a) => a.hasCw);
 
-  /** Eckbogen der Hülle von der linken Kante von A zur rechten von B, höchstens bis zum Scheitel */
+  /** Eckbogen der Hülle bis zum Scheitel */
   const hullCorner = (A: Arm, B: Arm): Vec[] => {
     const P = at(A, A.cL), Q = at(B, B.cR);
-    // Scheitel auf den Armgeraden, wie die Ausrundung (gekrümmte Arme knicken sonst nach innen)
+    // Scheitel auf den Armgeraden
     const x = intersectLines(add(A.o, mul(A.n, A.cL)), A.d, add(B.o, mul(B.n, B.cR)), B.d);
     if (!x || x[0] > A.trim || x[1] > B.trim || x[0] < A.trim - 80 || x[1] < B.trim - 80) return [];
     const X = add(A.o, add(mul(A.d, x[0]), mul(A.n, A.cL)));
@@ -619,7 +619,7 @@ export function buildJunction(
     for (const e of ext) {
       if (seen.has(e)) continue;
       const path: Vec[] = [];
-      /** Hülle entlang des Umlaufs: Verbindungsstücke an ihrer Kante, Ecken bis zum Scheitel */
+      /** Hülle entlang des Umlaufs */
       const hullPath: Vec[] = [];
       let cur = e, closed = false;
       const walk: Arm[] = [];

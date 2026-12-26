@@ -28,7 +28,7 @@ export class Quality {
   private fast = 0;
   private lastChange = 0;
   private raf = 0;
-  /** Kachelquellen der Grundkarte (GeoJSON-Quellen laden bei laufender Simulation ständig nach) */
+  /** Kachelquellen der Grundkarte */
   private tileSources: string[] = [];
 
   constructor(

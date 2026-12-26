@@ -1212,7 +1212,7 @@ const URGENT_MAX = 400;
 /** Zahl der Pakete, auf die die Darstellung verteilt wird */
 export const RENDER_CHUNKS = 16;
 /** Paket nach Lage (Zellen von etwa 250 m), damit Änderungen nur wenige Pakete berühren */
-/** Restflächen: Suchweite um die Kreuzungsmitte (m), Rang unter allen Flächen, Raster (Grad) */
+/** Restflächen: Suchweite (m), Rang, Raster (Grad) */
 const GAP_REACH = 45;
 const GAP_FAR = 150;
 const GAP_RANK = -40;
@@ -1309,7 +1309,7 @@ export class RoadRenderer {
   private draining = false;
   /** außerhalb von build geänderte Einträge (kommen mit dem nächsten build) */
   private late = new Set<string>();
-  /** Restflächen je Kreuzungsbereich: Rechteck, Raster, offene; Flächen-Umriss je Eintrag */
+  /** Restflächen je Bereich, Umrisse je Eintrag */
   private gapBox = new Map<string, Box>();
   private gapCells = new Map<string, Set<string>>();
   private staleG = new Set<string>();
@@ -2050,7 +2050,7 @@ export class RoadRenderer {
       while (this.queue.length && performance.now() < deadline) n += this.process(this.queue.pop()!);
       this.draining = false;
     }
-    // Restflächen erst, wenn der Ausschnitt steht
+    // Restflächen erst bei fertigem Ausschnitt
     if (!this.queue?.length) this.updateGaps(deadline);
     this.dropSignsOnRoad();
     this.evict();
@@ -2465,7 +2465,7 @@ export class RoadRenderer {
     this.recheck.clear();
   }
 
-  /** Flächen-Umriss eines Eintrags nachführen, betroffene Restflächen vormerken */
+  /** Umriss nachführen, Restflächen vormerken */
   private trackGaps(key: string, item: Omit<RenderItem, 'key'> | null) {
     const old = this.itemBox.get(key);
     if (old) {
@@ -2494,14 +2494,14 @@ export class RoadRenderer {
     for (const c of gridCells(b)) for (const k of this.gapCells.get(c) ?? []) if (overlaps(this.gapBox.get(k)!, b)) this.staleGap(k);
   }
 
-  /** veraltete Restflächen sofort weg (könnten unter geänderten Flächen hervorschauen) */
+  /** veraltete Restfläche sofort entfernen */
   private staleGap(k: string) {
     if (this.staleG.has(k)) return;
     this.staleG.add(k);
     this.setItem(`g:${k}`, null);
   }
 
-  /** Suchrechteck eines Kreuzungsbereichs anmelden */
+  /** Suchrechteck anmelden */
   private registerGap(k: string) {
     const p = this.centerOfKey(k);
     const old = this.gapBox.get(k);
@@ -2514,7 +2514,7 @@ export class RoadRenderer {
     for (const c of gridCells(b)) (this.gapCells.get(c) ?? this.gapCells.set(c, new Set()).get(c)!).add(k);
   }
 
-  /** Restflächen um geänderte Kreuzungsbereiche neu bestimmen */
+  /** Restflächen neu bestimmen */
   private updateGaps(deadline: number) {
     for (const k of this.staleG) {
       if (performance.now() >= deadline) return;
@@ -2543,7 +2543,7 @@ export class RoadRenderer {
           }
         return rings;
       };
-      // eine Lücke gehört dem nächsten Bereich, in dessen Rechteck sie hineinreicht
+      // Lücke gehört dem nächsten Bereich
       const mine = (b: [number, number, number, number], at: Vec, hit: (b: [number, number, number, number]) => boolean) => {
         const gb = [...proj.inv([b[0], b[1]]), ...proj.inv([b[2], b[3]])] as Box;
         let owner = '', best = Infinity;
@@ -2562,7 +2562,7 @@ export class RoadRenderer {
       };
       const R = GAP_REACH;
       let found = findGaps(ringsIn(box), [-R, -R, R, R], mine);
-      // lange Lücke (Mittelstreifen) am Rand abgeschnitten: zu dieser Seite weiter suchen
+      // angeschnitten: zu dieser Seite weitersuchen
       const lb: Vec = [-R, -R], ub: Vec = [R, R], F = GAP_FAR;
       for (let it = 0; it < 3 && found.cut; it++) {
         const c = found.cut, old = [...lb, ...ub].join();

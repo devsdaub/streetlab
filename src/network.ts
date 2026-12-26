@@ -467,7 +467,7 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
   // Spuren bleiben ganz (Spurwechsel und Folgefahrt rechnen mit parallelen Spuren); die Anzeige
   // zeichnet sie nur bis zum Abzweig
   const kehre = new Set<ConnDef>();
-  /** gebaute Bögen je Fahrweg (für das Entflechten derselben Zufahrt) */
+  /** Bögen je Fahrweg zum Entflechten */
   const shaped: { f: (typeof fit)[number]; make: (rs: number, hs: number) => Vec[]; ws?: Wall[] }[] = [];
   const left = new Map<LaneDef, number>();
   for (const f of fit) left.set(f.li, (left.get(f.li) ?? 0) + 1);
@@ -496,12 +496,12 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
       let acc = 0;
       tail = raw.map((p, i) => {
         if (i) acc += Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]);
-        // letzter Punkt immer auf der Zielspur (auch wenn das Stück fast null lang ist)
+        // letzter Punkt auf der Zielspur
         const w = i === raw.length - 1 ? 1 : Math.min(1, acc / L);
         return [p[0] + g[0] * w * w * (3 - 2 * w), p[1] + g[1] * w * w * (3 - 2 * w)] as Vec;
       });
       Q = poseAt(v, sv);
-      // Stück fast null lang, Zielspur beginnt erst dahinter (Verziehung): Bogen bis auf die Spur
+      // Stück leer: Bogen bis zur Zielspur
       if (length(raw) < 0.5 && Math.hypot(B.p[0] - Q.p[0], B.p[1] - Q.p[1]) > 0.5) tail = laneCurve(Q.p, Q.t, B.p, B.t);
     }
     const M = f.c.mid && f.c.mid.length >= 2 ? f.c.mid : null;
@@ -539,7 +539,7 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
   for (const c of conns) delete c.viaIn, delete c.viaOut, delete c.mid;
 }
 
-/** echte Kreuzung zweier Wege abseits der ersten/letzten 1,5 m */
+/** Wege kreuzen sich (ohne Enden) */
 function crossing(P: Vec[], Q: Vec[]): boolean {
   const cp = [0], cq = [0];
   for (let i = 1; i < P.length; i++) cp.push(cp[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
@@ -559,7 +559,7 @@ function crossing(P: Vec[], Q: Vec[]): boolean {
   return false;
 }
 
-/** Fahrwege verschiedener Spuren einer Zufahrt kreuzen sich: anderen Bogen für einen der beiden */
+/** kreuzende Wege einer Zufahrt entflechten */
 function untangle(list: { f: { c: ConnDef; li: LaneDef }; make: (rs: number, hs: number) => Vec[]; ws?: Wall[] }[]) {
   const byFrom = new Map<string, typeof list>();
   for (const x of list) byFrom.set(x.f.c.from, [...(byFrom.get(x.f.c.from) ?? []), x]);
@@ -569,7 +569,7 @@ function untangle(list: { f: { c: ConnDef; li: LaneDef }; make: (rs: number, hs:
       for (let j = i + 1; j < group.length; j++) {
         const [X, Y] = [group[i], group[j]];
         if (X.f.li === Y.f.li || !crossing(X.f.c.pts!, Y.f.c.pts!)) continue;
-        // erst Y, dann X neu formen; nur wenn keiner mehr über Gehweg oder Insel führt als vorher
+        // nicht mehr über Gehweg als vorher
         let done = false;
         for (const [mov, fix] of [[Y, X], [X, Y]] as const) {
           const before = mov.ws ? wallHit(mov.f.c.pts!, mov.ws) : 0;

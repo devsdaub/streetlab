@@ -1,17 +1,13 @@
-/**
- * Restflächen zwischen Kreuzungen: kleine, ringsum von Fahrbahn- und Kreuzungsflächen umschlossene
- * Lücken (meist Verkehrsinseln, die OSM nicht als Fläche kennt) als Insel mit Bordstein füllen.
- * Rechnet auf einem Raster in Metern: unbedeckte Zellen, die den Rand nicht berühren.
- */
+/** Umschlossene Restflächen als Insel füllen */
 import type { Vec } from './geometry';
 
 /** Rasterweite (m) */
 const CELL = 0.25;
-/** größte gefüllte Lücke (m²) — darüber ist es ein Baublock */
+/** größte gefüllte Lücke (m²) */
 export const GAP_MAX = 500;
 /** kleinste Lücke (m²) */
 export const GAP_MIN = 1.5;
-/** mittlere Breite (m), darunter ein Schlitz */
+/** mittlere Mindestbreite (m) */
 export const MIN_WIDTH = 1.3;
 /** ab dieser Fläche Grün statt Pflaster (m²) */
 const GREEN_FROM = 40;
@@ -33,7 +29,7 @@ export interface Gap {
 
 type Box4 = [number, number, number, number];
 
-/** Raster: bedeckte Zellen, Fugen bis 1 m geschlossen (Bedeckung um close Zellen erweitert) */
+/** Raster bedeckter Zellen, Fugen geschlossen */
 function grid(rings: Vec[][], box: Box4, cell: number, close: number) {
   const [x0, y0] = [box[0], box[1]];
   const W = Math.max(1, Math.ceil((box[2] - x0) / cell)), H = Math.max(1, Math.ceil((box[3] - y0) / cell));
@@ -56,7 +52,7 @@ function grid(rings: Vec[][], box: Box4, cell: number, close: number) {
 }
 type Grid = ReturnType<typeof grid>;
 
-/** Zusammenhängende freie Zellen; Zellen nur bis max gesammelt; Seiten: 1 W, 2 O, 4 S, 8 N */
+/** freie Zellgruppen; Seiten 1 W, 2 O, 4 S, 8 N */
 function components(g: Grid, max: number, fn: (cells: number[] | null, n: number, sides: number, edge: number) => void) {
   const { cov, lab, W, H } = g;
   const stack: number[] = [];
@@ -89,10 +85,7 @@ function components(g: Grid, max: number, fn: (cells: number[] | null, n: number
   }
 }
 
-/**
- * Lücken im Rechteck box (lokale Meter), bedeckt von rings. Grob suchen (0,5 m), fein zeichnen
- * (0,25 m). cut: Seiten, an denen eine kleine Lücke angeschnitten ist (z. B. Mittelstreifen).
- */
+/** Lücken im Rechteck; cut = angeschnittene Seiten */
 export function findGaps(rings: Vec[][], box: Box4, want: (box: Box4, center: Vec, hit: (b: Box4) => boolean) => boolean = () => true, maxArea = GAP_MAX): { gaps: Gap[]; cut: number } {
   const C0 = 0.5;
   const g = grid(rings, box, C0, 1);
@@ -104,7 +97,7 @@ export function findGaps(rings: Vec[][], box: Box4, want: (box: Box4, center: Ve
     const area = spread(new Set(cells), g.W, g.H).size * C0 * C0;
     if (area < GAP_MIN || area > maxArea) return;
     if (sides) {
-      // schmal angeschnitten oder ein Streifen (Mittelstreifen), nicht die Ecke eines Blocks
+      // Streifen angeschnitten, kein Blockeck
       if (edge * C0 < 8 || stripe(cells, g)) cut |= sides;
       return;
     }
@@ -113,14 +106,14 @@ export function findGaps(rings: Vec[][], box: Box4, want: (box: Box4, center: Ve
       const i = c % g.W, j = (c - i) / g.W;
       (i0 = Math.min(i0, i)), (j0 = Math.min(j0, j)), (i1 = Math.max(i1, i)), (j1 = Math.max(j1, j)), (sx += i), (sy += j);
     }
-    // wer zeichnet, entscheidet der Aufrufer (grob genügt)
+    // Zuständigkeit prüft der Aufrufer
     const hit = (b: Box4) =>
       cells.some((c) => {
         const x = g.x0 + ((c % g.W) + 0.5) * C0, y = g.y0 + (Math.floor(c / g.W) + 0.5) * C0;
         return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
       });
     if (!want([g.x0 + i0 * C0, g.y0 + j0 * C0, g.x0 + (i1 + 1) * C0, g.y0 + (j1 + 1) * C0], [g.x0 + (sx / cells.length + 0.5) * C0, g.y0 + (sy / cells.length + 0.5) * C0], hit)) return;
-    // fein nur innerhalb der groben Lücke samt Rand (keine Lecks durch Fugen)
+    // fein nur innerhalb der groben Lücke
     cand.push({ sub: [g.x0 + i0 * C0 - 1.5, g.y0 + j0 * C0 - 1.5, g.x0 + (i1 + 1) * C0 + 1.5, g.y0 + (j1 + 1) * C0 + 1.5], allow: spread(spread(new Set(cells), g.W, g.H), g.W, g.H) });
   });
   const bbs = cand.length ? rings.map((r) => r.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity])) : [];
@@ -147,15 +140,15 @@ export function findGaps(rings: Vec[][], box: Box4, want: (box: Box4, center: Ve
         (bx0 = Math.min(bx0, i)), (by0 = Math.min(by0, j)), (bx1 = Math.max(bx1, i)), (by1 = Math.max(by1, j));
       }
       const pt = (i: number, j: number): Vec => [x0 + i * CELL, y0 + j * CELL];
-      // Bordstein knapp unter die Nachbarflächen (keine Fuge; tiefer lägen Haltlinien darauf), Füllung eine Zelle eingerückt
+      // Bordstein knapp unter Nachbarflächen
       const outer = contours(wide, W, pt).sort((a, b) => ringArea(b) - ringArea(a))[0];
       const curb = outer && grow(outer, CELL * 0.5);
       const fill = contours(own, W, pt).filter((r) => ringArea(r) > 0.3);
-      // schmale Schlitze bleiben, sonst Inseln in Stücken
+      // schmale Schlitze bleiben offen
       if (!outer || (2 * ringArea(outer)) / perimeter(outer) < MIN_WIDTH) return;
       const green = area >= GREEN_FROM;
       const center: Vec = [x0 + (sx / cells.length + 0.5) * CELL, y0 + (sy / cells.length + 0.5) * CELL];
-      // dieselbe Lücke aus zwei Kandidaten nur einmal
+      // doppelte Kandidaten nur einmal
       if (out.some((o) => Math.hypot(o.center[0] - center[0], o.center[1] - center[1]) < 0.3 && Math.abs(o.area - area) < 0.5)) return;
       out.push({
         curb,
@@ -196,7 +189,7 @@ function spread(set: Set<number>, W: number, H: number): Set<number> {
   return out;
 }
 
-/** Ring ins Raster: Kanten je Zeile einsortiert (lange Ringe kosten nur ihre Kanten) */
+/** Ring ins Raster, Kanten je Zeile */
 function fillRing(m: Uint8Array, W: number, H: number, r: Vec[], x0: number, y0: number, CELL: number) {
   const rows = new Map<number, number[]>();
   for (let i = 0, k = r.length - 1; i < r.length; k = i++) {
@@ -225,9 +218,9 @@ const perimeter = (r: Vec[]) => r.reduce((a, p, i) => a + Math.hypot(p[0] - r[(i
 /** vorzeichenbehaftet: Außenrand positiv */
 const ringArea = (r: Vec[]) => (r.reduce((a, p, i) => a + (i ? r[i - 1][0] * p[1] - p[0] * r[i - 1][1] : 0), 0) + (r.at(-1)![0] * r[0][1] - r[0][0] * r.at(-1)![1])) / 2;
 
-/** Außenränder einer Zellmenge, geglättet */
+/** geglättete Ränder einer Zellmenge */
 function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec): Vec[][] {
-  // Kanten mit der Menge links, an Ecken links abbiegen (diagonale Zellen bleiben getrennt)
+  // Menge links, an Ecken links abbiegen
   const next = new Map<number, number[]>();
   const V = W + 1;
   const edge = (b: number, a: number) => (next.get(a) ?? next.set(a, []).get(a)!).push(b);
@@ -251,7 +244,7 @@ function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec
         if (outs.length > 1 && prev >= 0) {
           const [pi, pj] = xy(prev), [ci, cj] = xy(cur);
           const d = [ci - pi, cj - pj];
-          // links abbiegen bevorzugen (y nach oben: links = (-dy, dx))
+          // links abbiegen bevorzugen
           k = outs.findIndex((o) => {
             const [oi, oj] = xy(o);
             return oi - ci === -d[1] && oj - cj === d[0];
@@ -270,14 +263,14 @@ function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec
   return rings;
 }
 
-/** Ring (Außenrand, gegen den Uhrzeigersinn) um d nach außen versetzen */
+/** Außenrand um d nach außen */
 function grow(r: Vec[], d: number): Vec[] {
   const n = r.length;
   return r.map((p, i) => {
     const a = r[(i + n - 1) % n], b = r[(i + 1) % n];
     const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]];
     const l1 = Math.hypot(e1[0], e1[1]) || 1, l2 = Math.hypot(e2[0], e2[1]) || 1;
-    // Normale nach außen (rechts der Laufrichtung), gemittelt; Gehrung begrenzt
+    // gemittelte Außennormale, Gehrung begrenzt
     const nx = e1[1] / l1 + e2[1] / l2, ny = -e1[0] / l1 - e2[0] / l2;
     const ln = Math.hypot(nx, ny) || 1;
     const k = Math.min(2, 2 / ln);
@@ -310,7 +303,7 @@ function simplify(r: Vec[], tol: number): Vec[] {
   return [...A.slice(0, -1), ...B.slice(0, -1)];
 }
 
-/** Chaikin, zweimal: Treppen werden zu Rundungen */
+/** Chaikin, zweimal */
 function smooth(r: Vec[]): Vec[] {
   let q = r;
   for (let it = 0; it < 2 && q.length >= 3; it++) {
