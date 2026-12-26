@@ -467,6 +467,8 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
   // Spuren bleiben ganz (Spurwechsel und Folgefahrt rechnen mit parallelen Spuren); die Anzeige
   // zeichnet sie nur bis zum Abzweig
   const kehre = new Set<ConnDef>();
+  /** gebaute Bögen je Fahrweg (für das Entflechten derselben Zufahrt) */
+  const shaped: { f: (typeof fit)[number]; make: (rs: number, hs: number) => Vec[]; ws?: Wall[] }[] = [];
   const left = new Map<LaneDef, number>();
   for (const f of fit) left.set(f.li, (left.get(f.li) ?? 0) + 1);
   for (const f of fit) {
@@ -494,10 +496,13 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
       let acc = 0;
       tail = raw.map((p, i) => {
         if (i) acc += Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]);
-        const w = Math.min(1, acc / L);
+        // letzter Punkt immer auf der Zielspur (auch wenn das Stück fast null lang ist)
+        const w = i === raw.length - 1 ? 1 : Math.min(1, acc / L);
         return [p[0] + g[0] * w * w * (3 - 2 * w), p[1] + g[1] * w * w * (3 - 2 * w)] as Vec;
       });
       Q = poseAt(v, sv);
+      // Stück fast null lang, Zielspur beginnt erst dahinter (Verziehung): Bogen bis auf die Spur
+      if (length(raw) < 0.5 && Math.hypot(B.p[0] - Q.p[0], B.p[1] - Q.p[1]) > 0.5) tail = laneCurve(Q.p, Q.t, B.p, B.t);
     }
     const M = f.c.mid && f.c.mid.length >= 2 ? f.c.mid : null;
     const dirOf = (p: Vec, q: Vec): Vec => {
@@ -526,10 +531,58 @@ function fitToLanes(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDe
       continue;
     }
     f.c.pts = pts;
+    shaped.push({ f, make, ws });
     if (f.c.stop && sOn(f.li.shape, f.c.stop) > s0) f.c.stop = A.p;
   }
+  untangle(shaped);
   for (let i = conns.length - 1; i >= 0; i--) if (kehre.has(conns[i])) conns.splice(i, 1);
   for (const c of conns) delete c.viaIn, delete c.viaOut, delete c.mid;
+}
+
+/** echte Kreuzung zweier Wege abseits der ersten/letzten 1,5 m */
+function crossing(P: Vec[], Q: Vec[]): boolean {
+  const cp = [0], cq = [0];
+  for (let i = 1; i < P.length; i++) cp.push(cp[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  for (let i = 1; i < Q.length; i++) cq.push(cq[i - 1] + Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]));
+  const [LP, LQ] = [cp[cp.length - 1], cq[cq.length - 1]];
+  for (let i = 1; i < P.length; i++)
+    for (let j = 1; j < Q.length; j++) {
+      const [a, b, c, d] = [P[i - 1], P[i], Q[j - 1], Q[j]];
+      const r = [b[0] - a[0], b[1] - a[1]], q = [d[0] - c[0], d[1] - c[1]];
+      const den = r[0] * q[1] - r[1] * q[0];
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+      if (t <= 0 || t >= 1 || u <= 0 || u >= 1) continue;
+      const sp = cp[i - 1] + t * (cp[i] - cp[i - 1]), sq = cq[j - 1] + u * (cq[j] - cq[j - 1]);
+      if (sp > 1.5 && sp < LP - 1.5 && sq > 1.5 && sq < LQ - 1.5) return true;
+    }
+  return false;
+}
+
+/** Fahrwege verschiedener Spuren einer Zufahrt kreuzen sich: anderen Bogen für einen der beiden */
+function untangle(list: { f: { c: ConnDef; li: LaneDef }; make: (rs: number, hs: number) => Vec[]; ws?: Wall[] }[]) {
+  const byFrom = new Map<string, typeof list>();
+  for (const x of list) byFrom.set(x.f.c.from, [...(byFrom.get(x.f.c.from) ?? []), x]);
+  const tries: [number, number][] = [[1, 1 / 3], ...CURVE_TRIES];
+  for (const group of byFrom.values())
+    for (let i = 0; i < group.length; i++)
+      for (let j = i + 1; j < group.length; j++) {
+        const [X, Y] = [group[i], group[j]];
+        if (X.f.li === Y.f.li || !crossing(X.f.c.pts!, Y.f.c.pts!)) continue;
+        // erst Y, dann X neu formen; nur wenn keiner mehr über Gehweg oder Insel führt als vorher
+        let done = false;
+        for (const [mov, fix] of [[Y, X], [X, Y]] as const) {
+          const before = mov.ws ? wallHit(mov.f.c.pts!, mov.ws) : 0;
+          for (const [rs, hs] of tries) {
+            const q = mov.make(rs, hs);
+            if (crossing(q, fix.f.c.pts!) || (mov.ws && wallHit(q, mov.ws) > before + 0.25) || group.some((o) => o !== mov && o !== fix && o.f.li !== mov.f.li && crossing(q, o.f.c.pts!) && !crossing(mov.f.c.pts!, o.f.c.pts!))) continue;
+            mov.f.c.pts = q;
+            done = true;
+            break;
+          }
+          if (done) break;
+        }
+      }
 }
 
 /**
