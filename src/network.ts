@@ -275,6 +275,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     (insOf.get(e.to) ?? insOf.set(e.to, []).get(e.to)!).push(e);
     (outsOf.get(e.from) ?? outsOf.set(e.from, []).get(e.from)!).push(e);
   }
+  const keyOfId = new Map([...nodes.values()].map((n) => [n.id, n.key]));
   for (const n of nodes.values()) {
     if (n.kind === 'end' || handled.has(n.key)) continue;
     const ins = insOf.get(n.id) ?? [], outs = outsOf.get(n.id) ?? [];
@@ -284,14 +285,22 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
         for (const cls of ['car', 'bike', 'tram'] as LaneClass[]) {
           const li = ei.lanes.filter((l) => l.cls === cls), lo = eo.lanes.filter((l) => l.cls === cls);
           if (!li.length || !lo.length) continue;
+          const gap = (a: LaneDef, q: LaneDef) => Math.hypot(q.shape[0][0] - a.shape[a.shape.length - 1][0], q.shape[0][1] - a.shape[a.shape.length - 1][1]);
+          const near = li.map((l) => lo.reduce((b, q, k) => (gap(l, q) < gap(l, lo[b]) ? k : b), 0));
+          // Aufweitung: nie zwei Spuren auf eine, Versatz mit dem kürzesten Weg
+          let shift = -1;
+          if (n.kind === 'pass' && lo.length >= li.length && new Set(near).size < near.length) {
+            let best = Infinity;
+            for (let k = 0; k + li.length <= lo.length; k++) {
+              const cost = li.reduce((s, l, i) => s + gap(l, lo[i + k]), 0);
+              if (cost < best) (best = cost), (shift = k);
+            }
+          }
           li.forEach((l, i) => {
             const p0 = l.shape[l.shape.length - 1];
             // Übergang: Spur zur nächstliegenden Spur (Spur für Spur), sonst nach Lage verteilt
             let j = Math.min(lo.length - 1, Math.round((i * (lo.length - 1)) / Math.max(1, li.length - 1)));
-            if (n.kind === 'pass') {
-              const d = (q: LaneDef) => Math.hypot(q.shape[0][0] - p0[0], q.shape[0][1] - p0[1]);
-              j = lo.reduce((b, q, k) => (d(q) < d(lo[b]) ? k : b), 0);
-            }
+            if (n.kind === 'pass') j = shift >= 0 ? i + shift : near[i];
             const p1 = lo[j].shape[0];
             // Kreisverkehr: Straßenbahn quert die Insel, alle anderen fahren auf der Kreisfahrbahn
             const ring =
@@ -300,6 +309,17 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
                 : null;
             conns.push({ from: ei.id, fromLane: l.index, to: eo.id, toLane: lo[j].index, pts: ring ?? [p0, p1], explicit: !!ring });
           });
+          // Aufweitung vor einer Kreuzung: neue Spur von der Nachbarspur aus befahrbar (Gabel)
+          if (n.kind === 'pass' && cls === 'car' && nodes.get(keyOfId.get(eo.to) ?? '')?.kind === 'junction') {
+            const fed = new Set(conns.filter((c) => c.from === ei.id && c.to === eo.id).map((c) => c.toLane));
+            for (const q of lo) {
+              if (fed.has(q.index) || q.type === 'bus') continue;
+              const p1 = q.shape[0];
+              const d = (l: LaneDef) => Math.hypot(l.shape[l.shape.length - 1][0] - p1[0], l.shape[l.shape.length - 1][1] - p1[1]);
+              const l = li.reduce((b, x) => (d(x) < d(b) ? x : b), li[0]);
+              if (d(l) <= 1.3 * q.width) conns.push({ from: ei.id, fromLane: l.index, to: eo.id, toLane: q.index, pts: [l.shape[l.shape.length - 1], p1], explicit: false });
+            }
+          }
         }
       }
     }
