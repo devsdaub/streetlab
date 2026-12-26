@@ -8,7 +8,7 @@
  * abgeleitet.
  */
 import { localProjection, smoothWithIndex, type Vec } from '../geometry';
-import { defaultJunction, normStructure, uid, type EndCap, type EndMark, type EndRole, type JunctionSettings, type LngLat, type Road, type RoadClass, type RoadStructure, type Section, type Strip, type Structure } from '../model';
+import { defaultJunction, normStructure, uid, type EndCap, type NodeGroup, type EndMark, type EndRole, type JunctionSettings, type LngLat, type Road, type RoadClass, type RoadStructure, type Section, type Strip, type Structure } from '../model';
 
 export interface NetNode {
   id: string;
@@ -25,6 +25,10 @@ export interface NetNode {
   cut?: boolean;
   /** offenes Ende: von Hand Zufahrt oder Sackgasse */
   role?: EndRole;
+  /** Kreuzung, zu der der Knoten fest gehört (Import oder Nutzer); fehlt = wird erkannt */
+  kreuzung?: string;
+  /** Fläche innerhalb der Kreuzung (Knoten mit gleicher Fläche bilden eine Fläche) */
+  flaeche?: string;
 }
 
 /** Ab Lage `at` (Anteil 0…1 der Länge) gilt `profile` */
@@ -364,6 +368,7 @@ function checkCorridor(net: Net, c: Corridor, errs: string[]) {
 function checkNode(net: Net, n: NetNode, errs: string[], ends: number) {
   if (!ends) errs.push(`Knoten ${n.id} ohne Straßenzug`);
   if (!Number.isFinite(n.pos[0]) || !Number.isFinite(n.pos[1])) errs.push(`Knoten ${n.id}: ungültige Lage`);
+  if (n.flaeche && !n.kreuzung) errs.push(`Knoten ${n.id}: Fläche ohne Kreuzung`);
   const st = n.junction;
   for (const rec of [st?.roles, st?.armCrossing, st?.stopAt]) {
     for (const key of Object.keys(rec ?? {})) {
@@ -383,8 +388,14 @@ export function checkNet(net: Net): string[] {
     for (const k of [c.a, c.b]) ends.set(k, (ends.get(k) ?? 0) + 1);
   }
   const seen = new Map<string, string>();
+  const flaecheOf = new Map<string, string>();
   for (const n of Object.values(net.nodes)) {
     checkNode(net, n, errs, ends.get(n.id) ?? 0);
+    if (n.flaeche && n.kreuzung) {
+      const k = flaecheOf.get(n.flaeche);
+      if (k && k !== n.kreuzung) errs.push(`Knoten ${n.id}: Fläche ${n.flaeche} in zwei Kreuzungen`);
+      flaecheOf.set(n.flaeche, n.kreuzung);
+    }
     const k = posKey(n.pos);
     if (seen.has(k)) errs.push(`Knoten ${n.id} und ${seen.get(k)} liegen übereinander`);
     seen.set(k, n.id);
@@ -568,22 +579,24 @@ function endMark(n: NetNode): EndMark | undefined {
 }
 
 /** Einstellungen und Zuordnungen eines Knotens im Darstellungsformat (Schlüssel = Knoten-ID) */
-export function deriveNode(n: NetNode): { junction?: JunctionSettings; links: Record<string, string> } {
+export function deriveNode(n: NetNode): { junction?: JunctionSettings; links: Record<string, string>; group?: NodeGroup } {
   const links: Record<string, string> = {};
   for (const [from, to] of Object.entries(n.links ?? {})) links[`${n.id}|${from}`] = to;
-  return { ...(n.junction ? { junction: { ...n.junction } } : {}), links };
+  return { ...(n.junction ? { junction: { ...n.junction } } : {}), links, ...(n.kreuzung ? { group: { k: n.kreuzung, ...(n.flaeche ? { f: n.flaeche } : {}) } } : {}) };
 }
 
 /** Knoteneinstellungen und Zuordnungen an Durchgangsknoten, nach Knoten-ID */
-export function deriveNodes(net: Net): { junctions: Record<string, JunctionSettings>; stripLinks: Record<string, string> } {
+export function deriveNodes(net: Net): { junctions: Record<string, JunctionSettings>; stripLinks: Record<string, string>; groups: Record<string, NodeGroup> } {
   const junctions: Record<string, JunctionSettings> = {};
   const stripLinks: Record<string, string> = {};
+  const groups: Record<string, NodeGroup> = {};
   for (const n of Object.values(net.nodes)) {
     const d = deriveNode(n);
     if (d.junction) junctions[n.id] = d.junction;
+    if (d.group) groups[n.id] = d.group;
     Object.assign(stripLinks, d.links);
   }
-  return { junctions, stripLinks };
+  return { junctions, stripLinks, groups };
 }
 
 /** Alle Straßen, Knoteneinstellungen und Streifen-Zuordnungen im Darstellungsformat */
@@ -591,19 +604,21 @@ export function toRoads(net: Net): {
   roads: Road[];
   junctions: Record<string, JunctionSettings>;
   stripLinks: Record<string, string>;
+  /** feste Kreuzungszugehörigkeit je Knoten */
+  groups: Record<string, NodeGroup>;
   /** je Straße: was jeder ihrer Punkte im Netz ist */
   refs: Record<string, PointRef[]>;
 } {
   const roads: Road[] = [];
   const refs: Record<string, PointRef[]> = {};
-  const { junctions, stripLinks } = deriveNodes(net);
+  const { junctions, stripLinks, groups } = deriveNodes(net);
   for (const c of Object.values(net.corridors)) {
     const d = deriveRoad(net, c);
     roads.push(d.road);
     refs[c.id] = d.refs;
     Object.assign(stripLinks, d.links);
   }
-  return { roads, junctions, stripLinks, refs };
+  return { roads, junctions, stripLinks, groups, refs };
 }
 
 // ---- Umrechnung: Straßen im alten Format → Netz ------------------------------------
@@ -1192,6 +1207,34 @@ function mergeSettings(into: NetNode, from: NetNode) {
   if (from.osm && !into.osm) into.osm = from.osm;
   if (from.cut !== undefined && into.cut === undefined) into.cut = from.cut;
   if (from.role && !into.role) into.role = from.role;
+  if (from.kreuzung && !into.kreuzung) {
+    into.kreuzung = from.kreuzung;
+    if (from.flaeche) into.flaeche = from.flaeche;
+  }
+}
+
+/**
+ * Kreuzungen festhalten: je Gruppe (Flächen aus Knoten) eine Kreuzung; die bisherige Zugehörigkeit
+ * dieser Knoten entfällt. Ein einzelner Knoten bleibt ohne Angabe (wird erkannt), außer `single`.
+ */
+export function setKreuzungen(net: Net, groups: string[][][], single = false) {
+  for (const parts of groups) {
+    const live = parts.map((p) => p.filter((id) => net.nodes[id])).filter((p) => p.length);
+    if (!live.length) continue;
+    const k = single || live.length > 1 || live[0].length > 1 ? uid() : undefined;
+    for (const part of live) {
+      const f = part.length > 1 ? uid() : undefined;
+      for (const id of part) {
+        const n = net.nodes[id];
+        if (n.kreuzung === k && n.flaeche === f) continue;
+        touchNode(net, id);
+        if (k) n.kreuzung = k;
+        else delete n.kreuzung;
+        if (f) n.flaeche = f;
+        else delete n.flaeche;
+      }
+    }
+  }
 }
 
 /** Knoten `drop` auf Knoten `keep` legen (Einrasten eines Endes auf einem anderen Knoten) */

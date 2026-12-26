@@ -231,6 +231,8 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
       'lane-ends': geo(),
       'width-handles': geo(),
       'stop-handles': geo(),
+      'fahrweg-lines': geo(),
+      'fahrweg-handles': geo(),
       sim: geo(),
       'import-box': geo(),
       'import-tiles': geo(),
@@ -387,6 +389,30 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
           'circle-radius': 5,
           'circle-color': '#ffffff',
           'circle-stroke-color': '#5b8def',
+          'circle-stroke-width': 2,
+        },
+      },
+      {
+        // Fahrwege der gewählten Fahrweg-Kreuzung: greifen und ziehen verschiebt ein Teilstück
+        id: 'fahrweg-lines',
+        type: 'line',
+        source: 'fahrweg-lines',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['case', ['==', ['get', 'active'], true], '#f59e0b', ['==', ['get', 'edited'], true], '#c084fc', '#38bdf8'],
+          'line-width': ['interpolate', ['exponential', 2], ['zoom'], 16, ['case', ['==', ['get', 'active'], true], 3, 2], 21, ['case', ['==', ['get', 'active'], true], 9, 6]],
+          'line-opacity': ['case', ['==', ['get', 'dim'], true], 0.35, 0.9],
+        },
+      },
+      {
+        // Verschiebungen (weiß) und Haltlinien (schwarz) der Fahrwege
+        id: 'fahrweg-handles',
+        type: 'circle',
+        source: 'fahrweg-handles',
+        paint: {
+          'circle-radius': ['case', ['==', ['get', 'kind'], 'stop'], 6, 5],
+          'circle-color': ['case', ['==', ['get', 'kind'], 'stop'], '#111111', '#ffffff'],
+          'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'stop'], '#ffffff', '#c084fc'],
           'circle-stroke-width': 2,
         },
       },

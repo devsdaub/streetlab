@@ -202,6 +202,8 @@ export interface Project {
   traffic?: boolean;
   /** abgeleitet: Einstellungen je Knotenpunkt, Schlüssel = Knoten-ID */
   junctions?: Record<string, JunctionSettings>;
+  /** feste Kreuzungszugehörigkeit je Knoten (abgeleitet aus dem Netz) */
+  groups?: Record<string, NodeGroup>;
   /** Straßennetz mit Knoten-IDs — die Wahrheit */
   net?: import('./core/net').Net;
   /** Verkehrssimulation: Nachfrage, Zufahrten, Gebiete, Signalprogramme */
@@ -256,6 +258,44 @@ export interface JunctionSettings {
   rbLanes?: 1 | 2;
   /** Durchgangsknoten mit Querschnittswechsel: Länge der Verziehung (m) */
   transition?: number;
+  /** Fahrweg-Kreuzung (Prototyp): steht gleich an allen Knoten der Kreuzung */
+  fahrweg?: FahrwegSettings;
+}
+
+/** Regelung eines Fahrwegs */
+export type FahrwegRule = 'signal' | 'main' | 'yield' | 'stop' | 'none';
+
+export const FAHRWEG_RULE_LABELS: Record<FahrwegRule, string> = {
+  signal: 'Ampel',
+  main: 'Vorfahrt',
+  yield: 'Vorfahrt gewähren',
+  stop: 'Stopp',
+  none: 'Keine Regelung',
+};
+
+/** Verschobenes Teilstück: Lage als Anteil 0…1 des Fahrwegs, Versatz (m, Ost/Nord), Reichweite (m) */
+export interface FahrwegBend {
+  at: number;
+  dx: number;
+  dy: number;
+  reach: number;
+}
+
+/** Einstellungen einer Fahrbeziehung (alle ihre Spuren) */
+export interface FahrwegMove {
+  bends?: FahrwegBend[];
+  rule?: FahrwegRule;
+  /** Haltlinie: Lage als Anteil 0…1 des Fahrwegs */
+  stop?: number;
+}
+
+/** Fahrweg-Kreuzung: Darstellung aus den Fahrwegen, Bearbeitung je Fahrbeziehung */
+export interface FahrwegSettings {
+  on: boolean;
+  /** Kreuzung ohne Ampel: Ampeln der Fahrwege gelten nicht */
+  noSignals?: boolean;
+  /** je Fahrbeziehung, Schlüssel „Zufahrtsarm>Ausfahrtsarm“ */
+  moves?: Record<string, FahrwegMove>;
 }
 
 export const defaultJunction = (): JunctionSettings => ({
@@ -356,6 +396,12 @@ export const LINE_LABELS: Record<LineStyle, string> = {
   solid: 'durchgezogen',
   wide: 'Breitstrich',
 };
+
+/** feste Kreuzungszugehörigkeit eines Knotens: Kreuzung k, Fläche f (fehlt = eigene Fläche) */
+export interface NodeGroup {
+  k: string;
+  f?: string;
+}
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 

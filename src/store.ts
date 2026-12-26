@@ -361,6 +361,7 @@ export class Store {
     this.linkKeys.clear();
     this.refs = {};
     this.project.junctions = {};
+    this.project.groups = {};
     this.project.stripLinks = {};
     for (const c of Object.values(net.corridors)) this.deriveCorridor(c.id);
     for (const n of Object.values(net.nodes)) this.deriveNodeView(n.id);
@@ -397,12 +398,16 @@ export class Store {
     const junctions = (this.project.junctions ??= {});
     if (!n) {
       delete junctions[id];
+      if (this.project.groups) delete this.project.groups[id];
       this.setLinks(`n:${id}`, {});
       return;
     }
     const d = deriveNode(n);
     if (d.junction) junctions[id] = d.junction;
     else delete junctions[id];
+    const groups = (this.project.groups ??= {});
+    if (d.group) groups[id] = d.group;
+    else delete groups[id];
     this.setLinks(`n:${id}`, d.links);
   }
 

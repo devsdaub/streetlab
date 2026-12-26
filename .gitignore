@@ -6,4 +6,5 @@ scripts/.build
 scripts/.build-control
 scripts/.build-kreuzung
 scripts/.build-fahrweg
+scripts/.build-fahrweg-app
 .vite-*

@@ -337,3 +337,25 @@ Quellen: [Vissim-Konfliktflächen](https://cgi.ptvgroup.com/vision-help/VISSIM_2
 [A/B Street Kreuzungsgeometrie](https://a-b-street.github.io/docs/tech/map/importing/geometry.html),
 [osm2streets](https://github.com/a-b-street/osm2streets),
 [SUMO-Liste zu Verbindungsformen](https://www.eclipse.org/lists/sumo-user/msg04000.html).
+
+### 6.5 Editor in der App (Prototyp, Schritte B3/B4 klein)
+
+Im Inspektor einer Kreuzung: Gruppe **„Fahrwege (Prototyp)“**.
+
+- **Fahrwege zeichnen**: die Kreuzung (Anlage bzw. Bereich) wird aus ihren Fahrwegen gezeichnet
+  (Fläche, Inseln, Spurlinien, Leitlinien, Pfeile, Halt-/Wartelinien, Schilder, Ampeln); andere
+  Kreuzungen bleiben wie bisher. Beim Einschalten wird die Zugehörigkeit der Knoten festgehalten
+  (`NetNode.kreuzung`/`flaeche`); Zufahrten werden bis an die Fahrwege zurückgeschnitten, Züge
+  innen nicht gezeichnet.
+- **Teilstück ziehen**: blaue Linie greifen und ziehen; nur dieses Stück verbiegt sich (weich,
+  ±15 m, mit Alt ±30 m), alle Spuren der Fahrbeziehung gehen mit, alles andere bleibt. Weißer
+  Punkt: weiter ziehen; Doppelklick setzt das Stück zurück. Rückgängig wie gewohnt.
+- **Regelung je Fahrbeziehung** (Auswahl im Inspektor): Ampel, Vorfahrt, Vorfahrt gewähren,
+  Stopp, keine; ohne Angabe aus OSM bzw. den Einstellungen der Knoten. **Haltlinie**: schwarzer
+  Punkt, entlang des Fahrwegs ziehen. **Kreuzung ohne Ampel**: Ampeln gelten nicht.
+- Gespeichert in `JunctionSettings.fahrweg` (gleich an allen Knoten der Kreuzung): `on`,
+  `noSignals`, `moves["Zufahrtsarm>Ausfahrtsarm"] = { bends: [{ at, dx, dy, reach }], rule, stop }`.
+- Nicht enthalten: Simulation (fährt noch auf dem alten Spurnetz), Fahrwege neu verbinden oder
+  löschen, einzelne Spur einer Fahrbeziehung getrennt verschieben, automatische Umstellung aller
+  Kreuzungen. Mittelstreifen, die nicht ringsum geschlossen sind, zeigen den Untergrund.
+- Prüfungen: `node scripts/fahrweg-test.mjs` (ohne Browser), `PORT=… node scripts/e2e/run.mjs fahrweg`.

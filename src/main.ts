@@ -118,7 +118,7 @@ map.on('load', () => {
   let pending = false;
   /** Einträge, die gerade gezogen werden: sie stehen nur in der Ebene „active“ (null = keine Bearbeitung) */
   let active: Set<string> | null = null;
-  const opts = () => ({ style: store.project.markingStyle ?? 'de', traffic: !!store.project.traffic, links: store.project.stripLinks });
+  const opts = () => ({ style: store.project.markingStyle ?? 'de', traffic: !!store.project.traffic, links: store.project.stripLinks, groups: store.project.groups });
   /** je Eintrag: Feature-IDs je Kartenquelle, wie sie gerade darin stehen */
   const shown = new Map<string, Map<string, (string | number)[]>>();
   /** Quelle eines Features: Gelände im Paket des Eintrags, Brücken und Tunnel in ihrer Ebene */
@@ -232,6 +232,8 @@ map.on('load', () => {
     updateSource(map, 'overview', add, remove);
   };
 
+  /** Kreuzungsdaten der gewählten Kreuzung beim letzten Bild */
+  let lastSelInfo: unknown;
   /** Netz seit dem letzten Bild geändert (Simulation, Hilfslinien nachführen) */
   let netDirty = false;
   /** seit dem letzten Bild geänderte Straßen und Knoten (null = alles neu vergleichen) */
@@ -271,6 +273,12 @@ map.on('load', () => {
         overlayDue = false;
         editor.refreshOverlays();
         mapEditor.refresh();
+      }
+      // Kreuzungsdaten der Auswahl neu gerechnet (z. B. Fahrwege): Inspektor nachziehen
+      const selInfo = editor.selectedNode ? built.junctions?.get(editor.selectedNode) : undefined;
+      if (selInfo !== lastSelInfo) {
+        lastSelInfo = selInfo;
+        if (!active && selInfo) panel.render();
       }
       // Rest im nächsten Bild
       if (!active && roads.backlog) renderRoads(false);

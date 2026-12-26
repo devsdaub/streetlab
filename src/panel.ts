@@ -19,6 +19,7 @@ import {
   armRuleOf,
   controlOf,
   defaultJunction,
+  FAHRWEG_RULE_LABELS,
   makeStrip,
   presetProfile,
   reverseProfile,
@@ -26,6 +27,7 @@ import {
   type Control,
   type Crossing,
   type EndCap,
+  type FahrwegRule,
   type JunctionKind,
   type JunctionSettings,
   type MarkingStyle,
@@ -694,6 +696,7 @@ export class Panel {
               'Gilt für alle Zufahrten; einzelne Zufahrten unten abweichend.',
             ),
           ),
+      rb ? null : this.fahrwegGroup(key, info),
       rb ? null : this.anlageGroup(key, info),
       !rb && anySignal && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, anl?.key ?? info?.key ?? key) : null,
       group(
@@ -799,6 +802,78 @@ export class Panel {
         ),
       ),
     ];
+  }
+
+  /**
+   * Fahrweg-Kreuzung (Prototyp): Darstellung aus den Fahrwegen ein/aus, Kreuzung ohne Ampel,
+   * Regelung je Fahrbeziehung, Zurücksetzen. Ziehen der Fahrwege und Haltlinien in der Karte.
+   */
+  private fahrwegGroup(key: string, info: JunctionInfo | undefined): HTMLElement | null {
+    if (!info) return null;
+    const fw = info.fahrweg;
+    const nodes = fw?.nodes ?? info.anlage?.nodes ?? info.nodes;
+    const fs = this.editor.fahrwegSettings(nodes);
+    const ruleOptions = (auto: FahrwegRule) => [
+      { value: '', label: `${FAHRWEG_RULE_LABELS[auto]} (automatisch)` },
+      ...(Object.entries(FAHRWEG_RULE_LABELS) as [FahrwegRule, string][]).map(([value, label]) => ({ value, label })),
+    ];
+    return group(
+      'Fahrwege (Prototyp)',
+      toggle('Fahrwege zeichnen', !!fw, (v) => this.editor.enableFahrweg(key, v), 'fahrweg-on'),
+      fw
+        ? toggle(
+            'Kreuzung ohne Ampel',
+            !!fs?.noSignals,
+            (v) =>
+              this.editor.editFahrweg(fw.nodes, (x) => {
+                if (v) x.noSignals = true;
+                else delete x.noSignals;
+              }),
+            'fahrweg-nosignals',
+          )
+        : null,
+      fw ? h('p', { class: 'muted small', 'data-info': 'fahrweg' }, 'Linie greifen und ziehen: Teilstück verschieben (mit Alt weiter auslaufend). Weißer Punkt: weiter ziehen, Doppelklick setzt das Stück zurück. Schwarzer Punkt: Haltlinie ziehen.') : null,
+      fw
+        ? h(
+            'div',
+            { class: 'arms' },
+            ...fw.moves.map((m) =>
+              h(
+                'div',
+                { class: 'arm', 'data-move': m.key, onmouseenter: () => this.editor.focusFahrweg(m.key), onmouseleave: () => this.editor.focusFahrweg(null) },
+                h('div', { class: 'arm-name' }, `${m.label}${m.lanes > 1 ? ` · ${m.lanes} Spuren` : ''}`),
+                h(
+                  'div',
+                  { class: 'arm-controls' },
+                  select(
+                    ruleOptions(m.auto),
+                    (fs?.moves?.[m.key]?.rule ?? '') as FahrwegRule | '',
+                    (v) =>
+                      this.editor.editFahrwegMove(fw.nodes, m.key, (x) => {
+                        if (v) x.rule = v as FahrwegRule;
+                        else delete x.rule;
+                      }),
+                    'fahrweg-rule',
+                  ),
+                  m.edited
+                    ? button(
+                        'Zurücksetzen',
+                        () =>
+                          this.editor.editFahrwegMove(fw.nodes, m.key, (x) => {
+                            delete x.bends;
+                            delete x.rule;
+                            delete x.stop;
+                          }),
+                        { kind: 'ghost', action: 'fahrweg-reset' },
+                      )
+                    : null,
+                ),
+              ),
+            ),
+          )
+        : null,
+      fw && fs?.moves ? button('Alle Fahrwege zurücksetzen', () => this.editor.editFahrweg(fw.nodes, (x) => delete x.moves), { kind: 'ghost', action: 'fahrweg-reset-all' }) : null,
+    );
   }
 
   /**

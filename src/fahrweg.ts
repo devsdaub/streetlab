@@ -4,8 +4,11 @@
  * Vereinigung der Spur- und Fahrwegbänder mit Inseln aus den umschlossenen Lücken. Noch nicht in
  * der App verdrahtet.
  */
-import { pointAt, slicePolyline, type Vec } from './geometry';
-import type { Strip, Turn } from './model';
+import type { Feature, Polygon } from 'geojson';
+import { contours, ringArea } from './gaps';
+import { linePolygons, offsetPolyline, pointAt, slicePolyline, type Vec } from './geometry';
+import { fitToLane, mainSign, stopSign, trafficLight, turnArrow, WHITE, yieldSign, type Shape } from './glyphs';
+import { armRuleOf, defaultJunction, type FahrwegBend, type FahrwegRule, type FahrwegSettings, type JunctionSettings, type LngLat, type Strip, type Turn } from './model';
 import { laneCurve, type EdgeDef, type LaneDef, type Network, type NodeDef } from './network';
 
 export type Move = 'left' | 'straight' | 'right';
@@ -22,7 +25,16 @@ export interface Fahrweg {
   /** Mittellinie (m), beginnt auf der Zufahrtsspur, endet auf der Ausfahrtsspur */
   pts: Vec[];
   width: number;
+  /** Arme (`Straßenzug:a|b`) der Zufahrt und der Ausfahrt an ihrem Kreuzungsknoten */
+  fromArm: string;
+  toArm: string;
 }
+
+/** Arm einer Kante an ihrem Ende (Zufahrt) bzw. Anfang (Ausfahrt) */
+const armIn = (e: EdgeDef) => `${e.roadId}:${e.forward ? 'b' : 'a'}`;
+const armOut = (e: EdgeDef) => `${e.roadId}:${e.forward ? 'a' : 'b'}`;
+/** Schlüssel einer Fahrbeziehung */
+export const moveKeyOf = (f: Fahrweg) => `${f.fromArm}>${f.toArm}`;
 
 const TURN_MOVES: Record<Turn, Move[]> = {
   straight: ['straight'],
@@ -114,7 +126,7 @@ export function fahrwegeDurch(net: Network, inside: Set<string>, stripOf: (id: s
         const down = walkPass(core[core.length - 1], lead, out, nodeById, true);
         const pts = joinLanes([...up, ...core, ...down], up.length, up.length + core.length - 1, lead);
         const x = path[path.length - 1];
-        const f: Fahrweg = { from: a.id, fromLane: l.index, to: x.id, toLane: core[core.length - 1].lane.index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width };
+        const f: Fahrweg = { from: a.id, fromLane: l.index, to: x.id, toLane: core[core.length - 1].lane.index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width, fromArm: armIn(a), toArm: armOut(x) };
         fahrwege.push(f);
         group.push({ f, inLane: l, outLane: core[core.length - 1].lane });
       });
@@ -620,4 +632,281 @@ export function nearestOn(pts: Vec[], q: Vec): { s: number; d: number } {
     acc += Math.sqrt(ll);
   }
   return best;
+}
+
+// ---- Fahrweg-Kreuzung in der App ------------------------------------------------------
+
+/** Teilstücke verschieben: weicher Buckel (Kosinus) um die Lage jeder Verschiebung */
+export function bendLine(pts: Vec[], bends: FahrwegBend[] | undefined): Vec[] {
+  if (!bends?.length) return pts;
+  const L = lengthOf(pts);
+  const n = Math.max(2, Math.ceil(L) + 1);
+  return Array.from({ length: n }, (_, i) => {
+    const s = (i * L) / (n - 1);
+    const p = pointAt(pts, s).p;
+    let x = p[0], y = p[1];
+    for (const b of bends) {
+      const u = (s - b.at * L) / Math.max(1, b.reach);
+      if (Math.abs(u) >= 1) continue;
+      const w = 0.5 * (1 + Math.cos(Math.PI * u));
+      x += b.dx * w;
+      y += b.dy * w;
+    }
+    return [x, y] as Vec;
+  });
+}
+
+/** Fahrweg für den Editor (Länge/Breite) */
+export interface FahrwegPath {
+  move: string;
+  lane: number;
+  width: number;
+  /** wie gezeichnet (mit Verschiebungen) und ohne */
+  pts: LngLat[];
+  auto: LngLat[];
+  /** Haltlinie (Lage) bzw. keine */
+  stop?: LngLat;
+}
+
+/** Fahrbeziehung für Editor und Inspektor */
+export interface FahrwegMoveInfo {
+  key: string;
+  label: string;
+  lanes: number;
+  rule: FahrwegRule;
+  /** Regelung ohne eigene Angabe (aus OSM bzw. den Einstellungen der Knoten) */
+  auto: FahrwegRule;
+  /** Haltlinie als Anteil 0…1 (wie gezeichnet) */
+  stop: number;
+  edited: boolean;
+}
+
+export interface FahrwegBuild {
+  surfaces: Feature<Polygon>[];
+  markings: Feature<Polygon>[];
+  decor: Feature<Polygon>[];
+  paths: FahrwegPath[];
+  moves: FahrwegMoveInfo[];
+  /** Inseln (Fläche m², Art) — für Prüfungen */
+  islands: { area: number; kind: 'green' | 'paved' }[];
+}
+
+const COLORS = { asphalt: '#3f4145', green: '#5f7046', paved: '#b9b3a8', curb: '#ece4d8' };
+const LEAD = 45;
+
+/**
+ * Fahrweg-Kreuzung bauen: Fahrwege durch die Knoten `inside` (Spurnetz ohne Bereiche), eigene
+ * Verschiebungen und Regelung je Fahrbeziehung, Fläche aus den Bändern (Raster, Ränder geglättet),
+ * Spurlinien, Leitlinien, Halt- und Wartelinien, Pfeile, Schilder und Ampeln. Ausgabe in
+ * Länge/Breite, Eigenschaft `node` = Schlüssel der Kreuzung (Auswahl in der Karte).
+ */
+export function buildFahrwegKreuzung(
+  net: Network,
+  inside: Set<string>,
+  stripOf: (id: string) => Strip | undefined,
+  fs: FahrwegSettings,
+  junctions: Record<string, JunctionSettings>,
+  key: string,
+  nameOf: (roadId: string) => string,
+  cell = Number((globalThis as { FW_CELL?: number }).FW_CELL ?? 0.2),
+): FahrwegBuild {
+  const { fahrwege, approaches, exits } = fahrwegeDurch(net, inside, stripOf, LEAD);
+  const edgeById = new Map(net.edges.map((e) => [e.id, e]));
+  const nodeById = new Map([...net.nodes.values()].map((x) => [x.id, x]));
+  const ll = (p: Vec) => net.toLngLat(p);
+  const out: FahrwegBuild = { surfaces: [], markings: [], decor: [], paths: [], moves: [], islands: [] };
+  if (!fahrwege.length) return out;
+  const push = (list: Feature<Polygon>[], ring: Vec[], color: string, rank: number, kind: string, extra: Record<string, unknown> = {}) => {
+    if (ring.length < 3) return;
+    const r = ring.map(ll);
+    list.push({ type: 'Feature', properties: { node: key, color, rank, kind, ...extra }, geometry: { type: 'Polygon', coordinates: [[...r, r[0]]] } });
+  };
+
+  // ohne Verschiebung: Ende der Zufahrt und Anfang der Ausfahrt, Haltlinie und Regel aus den Knoten
+  const laneOf = (eid: string, idx: number) => edgeById.get(eid)!.lanes.find((l) => l.index === idx)!;
+  const auto = fahrwege.map((f) => {
+    const L = lengthOf(f.pts);
+    const sIn = nearestOn(f.pts, laneOf(f.from, f.fromLane).shape.at(-1)!).s;
+    const sOut = nearestOn(f.pts, laneOf(f.to, f.toLane).shape[0]).s;
+    // erste Haltlinie entlang des Wegs (OSM-Ampel bzw. Schild am Knoten dahinter)
+    let stop = Math.max(0, sIn - 1), rule: FahrwegRule | null = null;
+    for (const eid of [f.from, ...f.via]) {
+      const e = edgeById.get(eid)!;
+      const node = nodeById.get(e.to);
+      const st = node ? junctions[node.key] : undefined;
+      const arm = armIn(e);
+      const d = st?.stopAt?.[arm];
+      if (d === undefined) continue;
+      const lane = e.lanes.find((l) => l.cls === 'car')!;
+      const p = pointAt(lane.shape, Math.max(0, lane.length - d)).p;
+      stop = nearestOn(f.pts, p).s;
+      rule = ruleOf(armRuleOf({ ...defaultJunction(), ...st }, arm, false));
+      break;
+    }
+    if (!rule) {
+      const n0 = nodeById.get(edgeById.get(f.from)!.to);
+      rule = ruleOf(armRuleOf({ ...defaultJunction(), ...(n0 ? junctions[n0.key] : {}) }, f.fromArm, false));
+    }
+    return { L, sIn, sOut, stop, rule };
+  });
+
+  // Fahrbeziehungen: Verschiebungen anwenden, Regel und Haltlinie bestimmen
+  const groups = new Map<string, number[]>();
+  fahrwege.forEach((f, i) => (groups.get(moveKeyOf(f)) ?? groups.set(moveKeyOf(f), []).get(moveKeyOf(f))!).push(i));
+  const bent = fahrwege.map((f) => bendLine(f.pts, fs.moves?.[moveKeyOf(f)]?.bends));
+  const center = (() => {
+    const ps = [...inside].map((id) => nodeById.get(id)?.pos).filter((p): p is Vec => !!p);
+    return [ps.reduce((a, p) => a + p[0], 0) / ps.length, ps.reduce((a, p) => a + p[1], 0) / ps.length] as Vec;
+  })();
+  const compass = (p: Vec) => {
+    const a = (Math.atan2(p[1] - center[1], p[0] - center[0]) * 180) / Math.PI;
+    return a > 45 && a < 135 ? 'Nord' : a >= 135 || a < -135 ? 'West' : a > -45 && a <= 45 ? 'Ost' : 'Süd';
+  };
+  const ruleOfMove = new Map<string, FahrwegRule>();
+  const stopOf = new Map<number, number>();
+  for (const [mk, idx] of groups) {
+    idx.sort((a, b) => fahrwege[a].fromLane - fahrwege[b].fromLane);
+    const own = fs.moves?.[mk];
+    const a0 = auto[idx[0]];
+    const autoRule = a0.rule;
+    let rule = own?.rule ?? autoRule;
+    if (fs.noSignals && rule === 'signal') rule = 'none';
+    ruleOfMove.set(mk, rule);
+    // Haltlinie: Anteil auf der ersten Spur, die anderen Spuren auf gleicher Höhe
+    const ref = bent[idx[0]];
+    const frac = own?.stop ?? a0.stop / a0.L;
+    const refP = pointAt(ref, frac * lengthOf(ref)).p;
+    for (const i of idx) stopOf.set(i, nearestOn(bent[i], refP).s);
+    const f0 = fahrwege[idx[0]];
+    // Himmelsrichtung: woher der Fahrweg kommt und wohin er führt (Fahrtrichtung an den Enden)
+    const t0 = dirStart(f0.pts), t1 = dirEnd(f0.pts);
+    const ap: Vec = [center[0] - t0[0] * 50, center[1] - t0[1] * 50], ex: Vec = [center[0] + t1[0] * 50, center[1] + t1[1] * 50];
+    out.moves.push({
+      key: mk,
+      label: `${nameOf(edgeById.get(f0.from)!.roadId) || 'Zufahrt'} (${compass(ap)}) → ${nameOf(edgeById.get(f0.to)!.roadId) || 'Ausfahrt'} (${compass(ex)})`,
+      lanes: idx.length,
+      rule,
+      auto: autoRule,
+      stop: frac,
+      edited: !!own && (!!own.bends?.length || own.rule !== undefined || own.stop !== undefined),
+    });
+  }
+  out.moves.sort((a, b) => a.label.localeCompare(b.label));
+
+  // Fläche aus den Bändern
+  const bands = fahrwege.map((f, i) => ({ pts: bent[i], width: f.width + 0.1, flat: true }));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const b of bands) for (const p of b.pts) (x0 = Math.min(x0, p[0])), (y0 = Math.min(y0, p[1])), (x1 = Math.max(x1, p[0])), (y1 = Math.max(y1, p[1]));
+  const box: [number, number, number, number] = [x0 - 6, y0 - 6, x1 + 6, y1 + 6];
+  const R = bandRaster(bands, box, cell);
+  out.islands = R.islands.map(({ area, kind }) => ({ area, kind }));
+  const ringsOf = (keep: (c: number) => boolean) => {
+    const set = new Set<number>();
+    for (let i = 0; i < R.cls.length; i++) if (keep(R.cls[i])) set.add(i);
+    return contours(set, R.W, (i, j) => [R.x0 + i * cell, R.y0 + j * cell], cell * 0.6).filter((r) => ringArea(r) > 0.5);
+  };
+  for (const r of ringsOf((c) => c > 0)) push(out.surfaces, r, COLORS.curb, 4, 'curb');
+  for (const r of ringsOf((c) => c >= 1 && c <= 4)) push(out.surfaces, r, COLORS.asphalt, 5, 'asphalt');
+  for (const r of ringsOf((c) => c >= 2 && c <= 4)) push(out.surfaces, r, COLORS.curb, 6, 'island');
+  for (const r of ringsOf((c) => c === 2)) push(out.surfaces, r, COLORS.green, 7, 'island');
+  for (const r of ringsOf((c) => c === 3)) push(out.surfaces, r, COLORS.paved, 7, 'island');
+
+  // Spurlinien, Leitlinien, Halt- und Wartelinien, Pfeile
+  const inner = (i: number, s: number) => {
+    const a = auto[i], L = lengthOf(bent[i]);
+    return s > (a.sIn / a.L) * L + 0.5 && s < (a.sOut / a.L) * L - 0.5;
+  };
+  const line = (pts: Vec[], w: number, dash?: [number, number]) => {
+    for (const poly of linePolygons(pts, w, dash)) push(out.markings, poly, WHITE, 0, 'line');
+  };
+  bent.forEach((pts, i) => {
+    const f = fahrwege[i], L = lengthOf(pts);
+    const s0 = stopOf.get(i)!;
+    let run: Vec[] = [], solid = false;
+    const flush = () => {
+      if (run.length > 6) line(run, 0.13, solid ? undefined : [3, 3]);
+      run = [];
+    };
+    for (let at = 0; at <= L; at += 0.5) {
+      if (inner(i, at)) {
+        flush();
+        continue;
+      }
+      const { p, t } = pointAt(pts, at);
+      const nrm: Vec = [-t[1], t[0]];
+      const q: Vec = [p[0] + nrm[0] * f.width, p[1] + nrm[1] * f.width];
+      const near = bent.some((g, j) => {
+        if (j === i) return false;
+        const h = nearestOn(g, q);
+        if (h.d > 0.35 * f.width) return false;
+        const tg = pointAt(g, h.s).t;
+        return tg[0] * t[0] + tg[1] * t[1] > 0.97;
+      });
+      const isSolid = at > s0 - 20 && at <= s0;
+      if (!near || isSolid !== solid) flush();
+      solid = isSolid;
+      if (near) run.push([p[0] + (nrm[0] * f.width) / 2, p[1] + (nrm[1] * f.width) / 2]);
+    }
+    flush();
+  });
+  // Leitlinien in der Kreuzung zwischen Spuren derselben Fahrbeziehung
+  for (const idx of groups.values())
+    for (let k = 0; k + 1 < idx.length; k++) {
+      const i = idx[k], a = auto[i], L = lengthOf(bent[i]);
+      const s0 = (a.sIn / a.L) * L, s1 = (a.sOut / a.L) * L;
+      if (s1 - s0 > 4) line(offsetPolyline(slicePolyline(bent[i], s0, s1), fahrwege[i].width / 2), 0.12, [1.5, 1.5]);
+    }
+  // Halt- bzw. Wartelinie je Spur, Schild bzw. Ampel je Fahrbeziehung rechts der rechten Spur
+  let signNo = 0;
+  const place = (p: Vec, t: Vec, off: number, shapes: Shape[], list: Feature<Polygon>[], kind: string) => {
+    const nrm: Vec = [-t[1], t[0]];
+    const c: Vec = [p[0] + nrm[0] * off, p[1] + nrm[1] * off];
+    const sid = `${key}#fw${signNo++}`;
+    for (const sh of shapes) push(list, sh.pts.map(([u, v]) => [c[0] + t[0] * u + nrm[0] * v, c[1] + t[1] * u + nrm[1] * v] as Vec), sh.color, sh.rank ?? 0, kind, kind === 'sign' ? { sid } : {});
+  };
+  for (const [mk, idx] of groups) {
+    const rule = ruleOfMove.get(mk)!;
+    for (const i of idx) {
+      const pts = bent[i], f = fahrwege[i];
+      const s = stopOf.get(i)!;
+      const { p, t } = pointAt(pts, s);
+      const nrm: Vec = [-t[1], t[0]];
+      const across: Vec[] = [
+        [p[0] - nrm[0] * (f.width / 2 - 0.1), p[1] - nrm[1] * (f.width / 2 - 0.1)],
+        [p[0] + nrm[0] * (f.width / 2 - 0.1), p[1] + nrm[1] * (f.width / 2 - 0.1)],
+      ];
+      if (rule === 'signal' || rule === 'stop') {
+        const d: Vec = [t[0] * 0.25, t[1] * 0.25];
+        push(out.markings, [[across[0][0] - d[0], across[0][1] - d[1]], [across[0][0] + d[0], across[0][1] + d[1]], [across[1][0] + d[0], across[1][1] + d[1]], [across[1][0] - d[0], across[1][1] - d[1]]], WHITE, 0, 'stopline');
+      } else if (rule === 'yield') for (const poly of linePolygons(across, 0.3, [0.5, 0.25])) push(out.markings, poly, WHITE, 0, 'stopline');
+      out.paths.push({ move: mk, lane: f.fromLane, width: f.width, pts: pts.map(ll), auto: f.pts.map(ll), ...(rule !== 'none' && rule !== 'main' ? { stop: ll(p) } : {}) });
+    }
+    // Schild bzw. Ampel an der rechten Spur
+    const right = idx[0];
+    const { p, t } = pointAt(bent[right], stopOf.get(right)!);
+    const shapes = rule === 'signal' ? trafficLight() : rule === 'stop' ? stopSign() : rule === 'yield' ? yieldSign() : rule === 'main' ? mainSign() : null;
+    if (shapes) place(p, t, -(fahrwege[right].width / 2 + 1.3), shapes, out.decor, 'sign');
+  }
+  // Abbiegepfeile je Zufahrtsspur, 6 m und 26 m vor der Haltlinie
+  const byLane = new Map<string, number[]>();
+  fahrwege.forEach((f, i) => (byLane.get(`${f.from}|${f.fromLane}`) ?? byLane.set(`${f.from}|${f.fromLane}`, []).get(`${f.from}|${f.fromLane}`)!).push(i));
+  for (const idx of byLane.values()) {
+    const m = new Set(idx.map((i) => fahrwege[i].move));
+    const turn: Turn = m.has('left') && m.has('right') ? (m.has('straight') ? 'all' : 'left-right') : m.has('left') ? (m.has('straight') ? 'left-straight' : 'left') : m.has('right') ? (m.has('straight') ? 'right-straight' : 'right') : 'straight';
+    const i = idx[0];
+    const s0 = Math.min(...idx.map((k) => stopOf.get(k)!));
+    for (const back of [6, 26]) {
+      if (s0 - back < 2) continue;
+      const { p, t } = pointAt(bent[i], s0 - back);
+      place(p, t, 0, fitToLane(turnArrow(turn), fahrwege[i].width), out.markings, 'arrow');
+    }
+  }
+  void approaches;
+  void exits;
+  return out;
+}
+
+/** Regel eines Arms als Regel eines Fahrwegs */
+function ruleOf(r: string): FahrwegRule {
+  return r === 'signal' || r === 'main' || r === 'yield' || r === 'stop' ? r : 'none';
 }

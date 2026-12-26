@@ -151,6 +151,8 @@ export interface JunctionInfo {
   hull?: LngLat[];
   /** Kreuzungsanlage: Schlüssel (Bereich mit Ampel), Teilbereiche und alle Knoten */
   anlage?: { key: string; parts: string[]; nodes: string[] };
+  /** Fahrweg-Kreuzung (Prototyp): Schlüssel, alle Knoten, Fahrwege und Fahrbeziehungen */
+  fahrweg?: { key: string; nodes: string[]; paths: import('./fahrweg').FahrwegPath[]; moves: import('./fahrweg').FahrwegMoveInfo[]; islands: { area: number; kind: string }[] };
 }
 
 export interface JunctionResult {

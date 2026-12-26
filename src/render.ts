@@ -22,6 +22,8 @@ import { speedSign } from './glyphs';
 import { capFeatures, capLength, capPlan, type CapPlan } from './endcap';
 import { armKey, buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import { clusterLead, clusterSettings } from './core/cluster';
+import { buildFahrwegKreuzung, nearestOn, type FahrwegBuild } from './fahrweg';
+import { buildNetwork } from './network';
 import {
   STRIP_TYPES,
   armRuleOf,
@@ -30,7 +32,10 @@ import {
   leftEdge,
   reverseProfile,
   sameProfile,
+  type FahrwegSettings,
   type JunctionSettings,
+  type NodeGroup,
+  type Project,
   type LineStyle,
   type LngLat,
   type MarkingStyle,
@@ -113,6 +118,8 @@ export interface RenderOptions {
   traffic: boolean;
   /** Streifen-Zuordnung an Verziehungen (Project.stripLinks) */
   links?: Record<string, string>;
+  /** feste Kreuzungszugehörigkeit je Knoten (Project.groups) */
+  groups?: Record<string, NodeGroup>;
 }
 
 /** Verziehung zwischen zwei Querschnitten — für das Bearbeiten direkt in der Karte */
@@ -1326,6 +1333,13 @@ export class RoadRenderer {
   private held = new Set<string>();
   /** beim letzten Bilden weggefallene Bereiche */
   private goneClusters = new Set<string>();
+  /** Fahrweg-Kreuzungen: Ergebnis je Kreuzung; innere Züge (Zug → Kreuzung) zeichnen nichts */
+  private fahrwegRes = new Map<string, { sig: string; build: FahrwegBuild; trims: Map<string, [number | undefined, number | undefined]>; inner: Set<string> }>();
+  private fahrwegHidden = new Map<string, string>();
+  /** feste Zugehörigkeit: je Knoten, Knoten je Fläche bzw. Kreuzung */
+  private groupOf = new Map<string, NodeGroup>();
+  private byF = new Map<string, Set<string>>();
+  private byK = new Map<string, Set<string>>();
   /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID (alle Knoten eines Bereichs teilen sie) */
   readonly junctionInfo = new Map<string, JunctionInfo>();
   /** Verziehungen, Schlüssel = Grenze */
@@ -1396,6 +1410,11 @@ export class RoadRenderer {
     this.members.clear();
     this.anlageOf.clear();
     this.goneClusters.clear();
+    this.groupOf.clear();
+    this.byF.clear();
+    this.byK.clear();
+    this.fahrwegRes.clear();
+    this.fahrwegHidden.clear();
     this.staleJ.clear();
     this.staleC.clear();
     this.staleS.clear();
@@ -1412,6 +1431,43 @@ export class RoadRenderer {
     this.staleG.clear();
     this.itemBox.clear();
     this.itemCells.clear();
+  }
+
+  /** feste Zugehörigkeit eines Knotens nachführen; true = geändert */
+  private setGroup(k: string, g: NodeGroup | undefined): boolean {
+    const old = this.groupOf.get(k);
+    if (old?.k === g?.k && old?.f === g?.f) return false;
+    const drop = (m: Map<string, Set<string>>, key: string | undefined) => {
+      const set = key ? m.get(key) : undefined;
+      if (set && (set.delete(k), !set.size)) m.delete(key!);
+    };
+    const add = (m: Map<string, Set<string>>, key: string | undefined) => key && (m.get(key) ?? m.set(key, new Set()).get(key)!).add(k);
+    drop(this.byF, old?.f);
+    drop(this.byK, old?.k);
+    if (g) {
+      this.groupOf.set(k, g);
+      add(this.byF, g.f);
+      add(this.byK, g.k);
+    } else this.groupOf.delete(k);
+    return true;
+  }
+
+  /**
+   * Gruppen der aktuellen Kreuzungen (Flächen je Kreuzung, Knoten je Fläche), nur Kreuzungen aus
+   * mehr als einem Knoten — zum Festhalten (Import, Bearbeiten).
+   */
+  kreuzungGroups(): string[][][] {
+    const out: string[][][] = [];
+    const seen = new Set<string>();
+    for (const [key, ms] of this.members) {
+      if (seen.has(key)) continue;
+      const rec = this.anlageOf.get(key);
+      if (rec) {
+        for (const p of rec.parts) seen.add(p);
+        out.push(rec.parts.map((p) => [...(this.members.get(p) ?? [p])]));
+      } else if (ms.length > 1) out.push([[...ms]]);
+    }
+    return out;
   }
 
   /** Züge, die an einem Knoten enden, mit ihrem Ende dort */
@@ -1522,19 +1578,28 @@ export class RoadRenderer {
       comp.add(k);
       const old = this.clusterOf.get(k);
       if (old) for (const m of this.members.get(old) ?? []) stack.push(m);
+      const f = this.groupOf.get(k)?.f;
+      if (f) for (const m of this.byF.get(f) ?? []) stack.push(m);
       if (!isCand(k)) continue;
       for (const { c } of this.armsAt(k)) {
         const o = c.start === k ? c.end : c.start;
         if (o && o !== k && shorter(c, CLUSTER_MAX) && isCand(o)) stack.push(o);
       }
     }
-    const links: { c: Chain; a: string; b: string }[] = [];
+    const links: { c: Chain; a: string; b: string; fixed?: boolean }[] = [];
     for (const k of comp) {
       if (!isCand(k)) continue;
       for (const { c, atStart } of this.armsAt(k)) {
         const o = c.end;
         // Knoten verschiedener Ebenen (über Portal oder Rampe verbunden) nie zusammenfassen
-        if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || kindOf(k) !== kindOf(o) || !oneLevel(c)) continue;
+        if (!atStart || !o || o === k || !comp.has(o) || !isCand(o) || !oneLevel(c)) continue;
+        // feste Zugehörigkeit: nur gleiche Fläche, solange über ein kurzes Stück verbunden
+        const [gk, go] = [this.groupOf.get(k), this.groupOf.get(o)];
+        if (gk || go) {
+          if (gk?.f && gk.f === go?.f && shorter(c, CLUSTER_MAX)) links.push({ c, a: k, b: o, fixed: true });
+          continue;
+        }
+        if (kindOf(k) !== kindOf(o)) continue;
         if (shorter(c, CLUSTER_MAX) && c.length < Math.min(CLUSTER_MAX, this.need(k, c, junctions) + this.need(o, c, junctions) + 3)) links.push({ c, a: k, b: o });
       }
     }
@@ -1556,7 +1621,7 @@ export class RoadRenderer {
       const [ra, rb] = [find(l.a), find(l.b)];
       if (ra === rb) continue;
       const all = [...group.get(ra)!, ...group.get(rb)!];
-      if (all.length > 8 || all.some((p, i) => all.slice(i + 1).some((q) => metres(this.nodePos.get(p)!, this.nodePos.get(q)!) > CLUSTER_SPAN))) continue;
+      if (!l.fixed && (all.length > 8 || all.some((p, i) => all.slice(i + 1).some((q) => metres(this.nodePos.get(p)!, this.nodePos.get(q)!) > CLUSTER_SPAN)))) continue;
       root.set(rb, ra);
       group.set(ra, all);
       group.delete(rb);
@@ -1600,11 +1665,13 @@ export class RoadRenderer {
   }
 
   /** Bereiche, die über ein Verbindungsstück an Bereich `key` hängen (Kandidaten einer Anlage) */
-  private anlageLinks(key: string, junctions: Record<string, JunctionSettings>): { other: string; c: Chain }[] {
-    const out: { other: string; c: Chain }[] = [];
+  private anlageLinks(key: string, junctions: Record<string, JunctionSettings>): { other: string; c: Chain; fixed?: boolean }[] {
+    const out: { other: string; c: Chain; fixed?: boolean }[] = [];
     const ms = this.members.get(key) ?? [key];
+    // feste Zugehörigkeit: Teile derselben Kreuzung, verbunden über ein Stück bis 80 m
+    const fixedK = this.groupOf.get(ms[0])?.k;
     const own = junctions[key]?.anlage;
-    if (own === 'solo') return out;
+    if (own === 'solo' && !fixedK) return out;
     const inside = new Set(ms);
     for (const m of ms) {
       if (this.armsAt(m).length < 3) continue;
@@ -1613,6 +1680,11 @@ export class RoadRenderer {
         if (!o || o === m || inside.has(o) || isBoundary(o) || this.armsAt(o).length < 3) continue;
         const ok = this.clusterOf.get(o) ?? o;
         if (ok === key) continue;
+        const otherK = this.groupOf.get(o)?.k;
+        if (fixedK || otherK) {
+          if (fixedK === otherK && oneLevel(c) && shorter(c, ANLAGE_JOIN)) out.push({ other: ok, c, fixed: true });
+          continue;
+        }
         const other = junctions[ok]?.anlage;
         if (other === 'solo' || (junctions[m]?.kind ?? 'cross') !== 'cross' || (junctions[o]?.kind ?? 'cross') !== 'cross' || !oneLevel(c)) continue;
         const [up, down] = [lanesAt(c, true, true), lanesAt(c, true, false)];
@@ -1682,8 +1754,8 @@ export class RoadRenderer {
       for (const l of this.anlageLinks(k, junctions)) if (!comp.has(l.other)) stack.push(l.other);
     }
     const live = [...comp].filter((k) => this.members.has(k)).sort();
-    const links: { a: string; b: string; c: Chain }[] = [];
-    for (const k of live) for (const l of this.anlageLinks(k, junctions)) if (k < l.other && comp.has(l.other)) links.push({ a: k, b: l.other, c: l.c });
+    const links: { a: string; b: string; c: Chain; fixed?: boolean }[] = [];
+    for (const k of live) for (const l of this.anlageLinks(k, junctions)) if (k < l.other && comp.has(l.other)) links.push({ a: k, b: l.other, c: l.c, fixed: l.fixed });
     links.sort((x, y) => x.c.length - y.c.length || (x.c.id < y.c.id ? -1 : x.c.id > y.c.id ? 1 : 0));
     const root = new Map(live.map((k) => [k, k]));
     const group = new Map(live.map((k) => [k, [k]]));
@@ -1698,9 +1770,11 @@ export class RoadRenderer {
       const [ra, rb] = [find(l.a), find(l.b)];
       if (ra === rb) continue;
       const all = [...group.get(ra)!, ...group.get(rb)!];
-      if (all.length > ANLAGE_PARTS) continue;
-      const pts = all.flatMap((k) => this.members.get(k)!).map((m) => this.nodePos.get(m)!);
-      if (pts.some((p, i) => pts.slice(i + 1).some((q) => metres(p, q) > ANLAGE_SPAN))) continue;
+      if (!l.fixed) {
+        if (all.length > ANLAGE_PARTS) continue;
+        const pts = all.flatMap((k) => this.members.get(k)!).map((m) => this.nodePos.get(m)!);
+        if (pts.some((p, i) => pts.slice(i + 1).some((q) => metres(p, q) > ANLAGE_SPAN))) continue;
+      }
       root.set(rb, ra);
       group.set(ra, all);
       group.delete(rb);
@@ -2077,6 +2151,9 @@ export class RoadRenderer {
           this.settingIds.delete(k);
           nodesToBuild.add(k);
         }
+    // feste Zugehörigkeit vergleichen
+    const groups = this.lastOpts.groups ?? {};
+    for (const k of hint ? hint.nodes : new Set([...Object.keys(groups), ...this.groupOf.keys()])) if (this.setGroup(k, groups[k])) nodesToBuild.add(k);
     for (const c of fresh) this.markC(c.id);
     // aufgelöste Züge ohne Nachfolger: ihre Verziehungen entfallen
     for (const id of dissolved)
@@ -2384,7 +2461,12 @@ export class RoadRenderer {
       return arm;
     });
     const center = this.centerOf(members);
-    const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|` + inputs.map((a) => a.sig).sort().join('#');
+    // Fahrweg-Kreuzung: Darstellung aus den Fahrwegen der ganzen Kreuzung (Anlage bzw. Bereich)
+    const kNodes = rec ? rec.nodes : members, kKey = rec?.key ?? key;
+    const fs = kNodes.map((m) => junctions[m]?.fahrweg).find((x) => x?.on);
+    const fw = fs ? this.fahrwegFor(kKey, kNodes, fs) : null;
+    this.setFahrwegHidden(kKey, fw?.inner ?? new Set());
+    const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|${fw?.sig ?? ''}|` + inputs.map((a) => a.sig).sort().join('#');
     const hit = this.junctionRes.get(key);
     const jkey = `j:${key}`;
     const shown = this.items.has(jkey);
@@ -2433,10 +2515,13 @@ export class RoadRenderer {
           else delete f.properties!.lv;
         }
       }
+      if (fw) res = this.fahrwegView(res, fw, key === kKey, new Set(members));
       this.junctionRes.set(key, { sig, res });
       if (shown) this.setItem(jkey, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
       else this.placeJ(key, res, members, center);
     }
+    if (fw) res.info.fahrweg = { key: kKey, nodes: kNodes, paths: fw.build.paths, moves: fw.build.moves, islands: fw.build.islands };
+    else delete res.info.fahrweg;
     if (rec) res.info.anlage = { key: rec.key, parts: rec.parts, nodes: rec.nodes };
     else delete res.info.anlage;
     for (const m of members) this.junctionInfo.set(m, res.info);
@@ -2452,6 +2537,88 @@ export class RoadRenderer {
       if (cur.some((x, i) => x !== old[i]) || !this.items.has(`c:${c.id}`)) this.markC(c.id);
     }
     return 1;
+  }
+
+  /**
+   * Fahrweg-Kreuzung berechnen (zwischengespeichert): Spurnetz der Straßen an ihren Knoten ohne
+   * Bereiche, Fahrwege, Fläche und Markierungen; Rückschnitt der Arme bis zu den Enden der
+   * Fahrwege; Züge zwischen zwei Knoten der Kreuzung zeichnen nichts.
+   */
+  private fahrwegFor(kKey: string, kNodes: string[], fs: FahrwegSettings) {
+    const junctions = this.lastJunctions;
+    const chains = new Set<Chain>();
+    for (const m of kNodes) for (const a of this.armsAt(m)) chains.add(a.c);
+    const sig = kNodes.map((m) => `${m}=${idOf(junctions[m])}`).join(',') + '|' + [...chains].map((c) => c.geomKey).sort().join('#');
+    const hit = this.fahrwegRes.get(kKey);
+    if (hit && hit.sig === sig) return hit;
+    const roads = new Map<string, Road>();
+    for (const c of chains) for (const p of c.parts) roads.set(p.seg.road.id, p.seg.road);
+    const sn = buildNetwork({ roads: [...roads.values()], junctions } as Project, new Map());
+    const inK = new Set(kNodes);
+    const inside = new Set([...sn.nodes.values()].filter((x) => inK.has(x.key)).map((x) => x.id));
+    // Durchgangsknoten zwischen Knoten der Kreuzung gehören dazu
+    for (const x of sn.nodes.values()) {
+      if (x.kind !== 'pass' || inside.has(x.id)) continue;
+      const adj = sn.edges.filter((e) => e.from === x.id || e.to === x.id).map((e) => (e.from === x.id ? e.to : e.from));
+      if (adj.length && adj.every((id) => inside.has(id))) inside.add(x.id);
+    }
+    const strips = new Map<string, Strip>();
+    for (const r of roads.values()) for (const p of [r.profile, ...(r.sections ?? []).map((x) => x.profile)]) for (const st of p) strips.set(st.id, st);
+    const build = buildFahrwegKreuzung(sn, inside, (id) => strips.get(id), fs, junctions, kKey, (id) => roads.get(id)?.name ?? '');
+    const inner = new Set<string>();
+    const trims = new Map<string, [number | undefined, number | undefined]>();
+    const ends = build.paths.flatMap((p) => [p.pts[0], p.pts[p.pts.length - 1]]);
+    for (const c of chains) {
+      const inS = !!c.start && inK.has(c.start), inE = !!c.end && inK.has(c.end);
+      if (inS && inE) {
+        inner.add(c.id);
+        continue;
+      }
+      const t: [number | undefined, number | undefined] = [undefined, undefined];
+      for (const q of ends) {
+        const h = nearestOn(c.center, c.proj.fwd(q));
+        if (h.d > 10) continue;
+        if (inS) t[0] = Math.max(t[0] ?? 0, h.s - 0.5);
+        if (inE) t[1] = Math.max(t[1] ?? 0, c.length - h.s - 0.5);
+      }
+      // Platz der Kreuzung am anderen Ende bleibt (deren Pfeile und Haltlinien liegen dort)
+      const other = inS ? c.end : c.start;
+      const room = other && !isBoundary(other) && this.armsAt(other).length >= 3 ? this.need(other, c, junctions) + 1 : 0.5;
+      const cap = Math.max(0, c.length - room);
+      if (t[0] !== undefined) t[0] = Math.min(t[0], cap);
+      if (t[1] !== undefined) t[1] = Math.min(t[1], cap);
+      if (t[0] !== undefined || t[1] !== undefined) trims.set(c.id, t);
+    }
+    const out = { sig, build, trims, inner };
+    this.fahrwegRes.set(kKey, out);
+    return out;
+  }
+
+  /** Züge innerhalb einer Fahrweg-Kreuzung ausblenden bzw. wieder zeichnen */
+  private setFahrwegHidden(kKey: string, ids: Set<string>) {
+    for (const [id, k] of [...this.fahrwegHidden])
+      if (k === kKey && !ids.has(id)) {
+        this.fahrwegHidden.delete(id);
+        this.markC(id);
+      }
+    for (const id of ids)
+      if (this.fahrwegHidden.get(id) !== kKey) {
+        this.fahrwegHidden.set(id, kKey);
+        this.markC(id);
+      }
+  }
+
+  /** Bereich einer Fahrweg-Kreuzung: Flächen nur am führenden Bereich, Rückschnitt bis zu den Fahrwegen */
+  private fahrwegView(res: JunctionResult, fw: { build: FahrwegBuild; trims: Map<string, [number | undefined, number | undefined]> }, lead: boolean, members: Set<string>): JunctionResult {
+    const trims = res.trims.map((t) => {
+      const c = this.chains.get(t.segId);
+      const own = fw.trims.get(t.segId)?.[t.atStart ? 0 : 1];
+      const at = c && (t.atStart ? c.start : c.end);
+      if (own === undefined || !at || !members.has(at)) return t;
+      const v = Math.max(0, Math.min(own, (c?.length ?? own) - 0.5));
+      return { ...t, trim: v, keepOut: v, median: v };
+    });
+    return { info: res.info, surfaces: lead ? fw.build.surfaces : [], markings: lead ? fw.build.markings : [], decor: lead ? fw.build.decor : [], trims };
   }
 
   /** gerechnete Kreuzung anzeigen, wenn im Ausschnitt, sonst vormerken */
@@ -2477,6 +2644,12 @@ export class RoadRenderer {
     this.staleC.delete(c.id);
     if (this.chains.get(c.id) !== c) return 0;
     const junctions = this.lastJunctions, opts = this.lastOpts;
+    // innerhalb einer Fahrweg-Kreuzung: nichts zeichnen
+    if (this.fahrwegHidden.has(c.id)) {
+      this.chainFeat.delete(c.id);
+      this.setItem(`c:${c.id}`, null);
+      return 1;
+    }
     const trims = this.trimOf.get(c.id) ?? NO_TRIMS;
     const linkSig = c.parts.length > 1 ? this.linkSig(c, opts.links) : '';
     const overrides = c.parts.length > 1 ? c.parts.map((p) => idOf(junctions[(p.rev ? p.seg.start : p.seg.end) ?? ''])).join(',') : '';
@@ -2899,6 +3072,17 @@ export class RoadRenderer {
 }
 
 // ---- Netzgraph für Simulation und SUMO-Export -------------------------------
+
+/**
+ * Kreuzungen erkennen wie die Darstellung (Bereiche, Anlagen), ohne etwas zu zeichnen. Liefert je
+ * Kreuzung aus mehreren Knoten ihre Flächen — zum Festhalten im Netz (`setKreuzungen`).
+ */
+export function detectKreuzungen(roads: Road[], junctions: Record<string, JunctionSettings>, links?: Record<string, string>): string[][][] {
+  const r = new RoadRenderer();
+  r.setView('none');
+  r.build(roads, junctions, true, { style: 'de', traffic: false, ...(links ? { links } : {}) }, 0);
+  return r.kreuzungGroups();
+}
 
 export interface GraphSegment {
   id: string;

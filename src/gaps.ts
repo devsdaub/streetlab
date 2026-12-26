@@ -216,10 +216,10 @@ function fillRing(m: Uint8Array, W: number, H: number, r: Vec[], x0: number, y0:
 
 const perimeter = (r: Vec[]) => r.reduce((a, p, i) => a + Math.hypot(p[0] - r[(i + 1) % r.length][0], p[1] - r[(i + 1) % r.length][1]), 0);
 /** vorzeichenbehaftet: Außenrand positiv */
-const ringArea = (r: Vec[]) => (r.reduce((a, p, i) => a + (i ? r[i - 1][0] * p[1] - p[0] * r[i - 1][1] : 0), 0) + (r.at(-1)![0] * r[0][1] - r[0][0] * r.at(-1)![1])) / 2;
+export const ringArea = (r: Vec[]) => (r.reduce((a, p, i) => a + (i ? r[i - 1][0] * p[1] - p[0] * r[i - 1][1] : 0), 0) + (r.at(-1)![0] * r[0][1] - r[0][0] * r.at(-1)![1])) / 2;
 
-/** geglättete Ränder einer Zellmenge */
-function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec): Vec[][] {
+/** geglättete Ränder einer Zellmenge (tol: Vereinfachung in den Einheiten von pt) */
+export function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec, tol = CELL * 0.6): Vec[][] {
   // Menge links, an Ecken links abbiegen
   const next = new Map<number, number[]>();
   const V = W + 1;
@@ -257,7 +257,7 @@ function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec
         if (cur === start) break;
         loop.push(cur);
       }
-      if (loop.length >= 4) rings.push(smooth(simplify(loop.map((v) => pt(...xy(v))), CELL * 0.6)));
+      if (loop.length >= 4) rings.push(smooth(simplify(loop.map((v) => pt(...xy(v))), tol)));
     }
   }
   return rings;
