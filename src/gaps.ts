@@ -12,7 +12,7 @@ export const GAP_MAX = 500;
 /** kleinste Lücke (m²) */
 export const GAP_MIN = 1.5;
 /** mittlere Breite (m), darunter ein Schlitz */
-export const MIN_WIDTH = 1.8;
+export const MIN_WIDTH = 1.3;
 /** ab dieser Fläche Grün statt Pflaster (m²) */
 const GREEN_FROM = 40;
 const CURB = '#ece4d8';
@@ -147,11 +147,12 @@ export function findGaps(rings: Vec[][], box: Box4, want: (box: Box4, center: Ve
         (bx0 = Math.min(bx0, i)), (by0 = Math.min(by0, j)), (bx1 = Math.max(bx1, i)), (by1 = Math.max(by1, j));
       }
       const pt = (i: number, j: number): Vec => [x0 + i * CELL, y0 + j * CELL];
-      // Bordstein eine Zelle unter die Nachbarflächen, Füllung eine eingerückt
-      const curb = contours(spread(wide, W, H), W, pt).sort((a, b) => ringArea(b) - ringArea(a))[0];
+      // Bordstein knapp unter die Nachbarflächen (keine Fuge; tiefer lägen Haltlinien darauf), Füllung eine Zelle eingerückt
+      const outer = contours(wide, W, pt).sort((a, b) => ringArea(b) - ringArea(a))[0];
+      const curb = outer && grow(outer, CELL * 0.5);
       const fill = contours(own, W, pt).filter((r) => ringArea(r) > 0.3);
-      // schmale Schlitze (Mittelstreifen unter 2 m) bleiben, sonst Inseln in Stücken
-      if (!curb || (2 * ringArea(curb)) / perimeter(curb) < MIN_WIDTH) return;
+      // schmale Schlitze bleiben, sonst Inseln in Stücken
+      if (!outer || (2 * ringArea(outer)) / perimeter(outer) < MIN_WIDTH) return;
       const green = area >= GREEN_FROM;
       const center: Vec = [x0 + (sx / cells.length + 0.5) * CELL, y0 + (sy / cells.length + 0.5) * CELL];
       // dieselbe Lücke aus zwei Kandidaten nur einmal
@@ -267,6 +268,21 @@ function contours(set: Set<number>, W: number, pt: (i: number, j: number) => Vec
     }
   }
   return rings;
+}
+
+/** Ring (Außenrand, gegen den Uhrzeigersinn) um d nach außen versetzen */
+function grow(r: Vec[], d: number): Vec[] {
+  const n = r.length;
+  return r.map((p, i) => {
+    const a = r[(i + n - 1) % n], b = r[(i + 1) % n];
+    const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(e1[0], e1[1]) || 1, l2 = Math.hypot(e2[0], e2[1]) || 1;
+    // Normale nach außen (rechts der Laufrichtung), gemittelt; Gehrung begrenzt
+    const nx = e1[1] / l1 + e2[1] / l2, ny = -e1[0] / l1 - e2[0] / l2;
+    const ln = Math.hypot(nx, ny) || 1;
+    const k = Math.min(2, 2 / ln);
+    return [p[0] + (nx / ln) * d * k, p[1] + (ny / ln) * d * k] as Vec;
+  });
 }
 
 /** Douglas-Peucker auf einem geschlossenen Ring */
