@@ -568,22 +568,26 @@ export function buildJunction(
   };
   const anyCw = arms.some((a) => a.hasCw);
 
+  /** Eckbogen der Hülle von der linken Kante von A zur rechten von B, höchstens bis zum Scheitel */
+  const hullCorner = (A: Arm, B: Arm): Vec[] => {
+    const P = at(A, A.cL), Q = at(B, B.cR);
+    // Scheitel auf den Armgeraden, wie die Ausrundung (gekrümmte Arme knicken sonst nach innen)
+    const x = intersectLines(add(A.o, mul(A.n, A.cL)), A.d, add(B.o, mul(B.n, B.cR)), B.d);
+    if (!x || x[0] > A.trim || x[1] > B.trim || x[0] < A.trim - 80 || x[1] < B.trim - 80) return [];
+    const X = add(A.o, add(mul(A.d, x[0]), mul(A.n, A.cL)));
+    const out: Vec[] = [];
+    for (let k = 1; k < 6; k++) {
+      const u = k / 6, v = 1 - u;
+      out.push([v * v * P[0] + 2 * v * u * X[0] + u * u * Q[0], v * v * P[1] + 2 * v * u * X[1] + u * u * Q[1]]);
+    }
+    return out;
+  };
   /** Hülle der Armenden: Fahrbahnkanten im Umlauf, dazwischen Eckbögen bis höchstens zum Scheitel */
   const hullOf = (order: Arm[]): Vec[] => {
     const hull: Vec[] = [];
     for (const [i, A] of order.entries()) {
-      const B = order[(i + 1) % order.length];
-      const P = at(A, A.cL), Q = at(B, B.cR);
-      hull.push(at(A, A.cR), P);
-      if (order.length < 2) continue;
-      const dA = pointAt(A.local, A.trim).t, dB = pointAt(B.local, B.trim).t;
-      const x = intersectLines(P, dA, Q, dB);
-      if (!x || x[0] > 0 || x[1] > 0 || x[0] < -80 || x[1] < -80) continue;
-      const X = add(P, mul(dA, x[0]));
-      for (let k = 1; k < 6; k++) {
-        const u = k / 6, v = 1 - u;
-        hull.push([v * v * P[0] + 2 * v * u * X[0] + u * u * Q[0], v * v * P[1] + 2 * v * u * X[1] + u * u * Q[1]]);
-      }
+      hull.push(at(A, A.cR), at(A, A.cL));
+      if (order.length >= 2) hull.push(...hullCorner(A, order[(i + 1) % order.length]));
     }
     return hull;
   };
@@ -609,26 +613,32 @@ export function buildJunction(
     for (const e of ext) {
       if (seen.has(e)) continue;
       const path: Vec[] = [];
+      /** Hülle entlang des Umlaufs: Verbindungsstücke an ihrer Kante, Ecken bis zum Scheitel */
+      const hullPath: Vec[] = [];
       let cur = e, closed = false;
       const walk: Arm[] = [];
       for (let guard = 0; guard <= 2 * arms.length; guard++) {
         let from = cur;
         const tw = twinOf.get(cur);
         if (tw) {
+          const n0 = path.length;
           path.push(at(cur, cur.cR));
           const s0 = cur.trim, s1 = cur.len - tw.trim;
           if (s1 - s0 > 0.2) path.push(...offsetPolyline(slicePolyline(cur.local, s0, s1), cur.cR).slice(1, -1));
           path.push(at(tw, tw.cL));
+          hullPath.push(...path.slice(n0));
           from = tw;
         } else {
           seen.add(cur);
           walk.push(cur);
           path.push(at(cur, cur.cR), at(cur, cur.cL));
+          hullPath.push(at(cur, cur.cR), at(cur, cur.cL));
         }
         const c = cornerOf.get(from);
         if (!c) break;
         outer.add(c);
         path.push(...clip(c, c.bounds[0].mid));
+        hullPath.push(...hullCorner(from, c.b));
         cur = c.b;
         if (cur === e) {
           closed = true;
@@ -636,7 +646,7 @@ export function buildJunction(
         }
       }
       // Umlauf nicht geschlossen (verworrene Lage): Hülle statt einer offenen Fläche
-      if (closed && walk.length >= 2) res.info.hull = ring(hullOf(walk));
+      if (closed && walk.length >= 2) res.info.hull = ring(hullPath);
       push(res.surfaces, closed ? path : radial.length >= 3 ? radial : convexHull(path), anyCw ? STRIP_TYPES.drive.color : STRIP_TYPES.sidewalk.color, 5, anyCw ? 'asphalt' : 'sidewalk');
     }
   } else {
