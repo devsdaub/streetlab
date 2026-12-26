@@ -218,12 +218,12 @@ weil beide zu einer Fahrbahn gehören.
 | ASAM OpenDRIVE (Fahrsimulation) | Kreuzung = Menge von **Verbindungsstraßen** (connecting roads), je eine befahrbare Bahn von einer Zufahrtsspur zur Ausfahrt; fehlt eine Verbindung, gibt es keinen Weg. | Fahrwege sind die Kreuzung |
 | MathWorks RoadRunner | Kreuzungen erzeugen **Maneuver Roads** automatisch nach Spurzuordnung; man prüft und korrigiert sie mit dem Maneuver-Werkzeug; Handarbeit bleibt bei Neuberechnung erhalten. Phasen der Ampel zeigen, welche Maneuver Roads fahren. | automatisch + von Hand korrigierbar |
 | Lanelet2 (HD-Karten, KIT/FZI) | Jede Spur ist ein **Lanelet** mit linker und rechter Randlinie. Nachbarn **teilen sich eine Randlinie** (verschiebt man sie, ändern sich beide); Spurwechsel nur über gestrichelte Linie. In der Kreuzung liegen eigene Lanelets, Überschneidungen ergeben die Beziehung „conflicting“; Regeln (Ampel, Vorfahrt) hängen als eigene Objekte an Lanelets. | „jede Spur eigene Einheit, die klebt“ |
-| SUMO netedit | Interne Spuren je Verbindung; Form der Verbindung von Hand setzbar, hängt aber an der Kreuzungsform — Handformen machen laut Liste Ärger. | Gegenbeispiel: Fläche zuerst, Fahrweg abgeleitet |
+| SUMO netedit | Interne Spuren je Verbindung; ihre Form ist von Hand setzbar, folgt aber der Kreuzungsform, die auch die Haltlinien bestimmt — die Entwickler raten, eher die Kreuzungsform zu ändern. | Gegenbeispiel: Fläche zuerst, Fahrweg abgeleitet |
 | A/B Street / osm2streets | Spuren als eigene Bänder aus OSM; Kreuzungsfläche = Überlappung der Straßen; Doppelfahrbahnen und „Hundebeine“ werden zu einer logischen Kreuzung zusammengelegt. | zeigt die OSM-Hürden |
 
 Ergebnis: Die Idee entspricht dem, womit Fachleute große Kreuzungen simulieren (Vissim) und
-HD-Karten bauen (Lanelet2, OpenDRIVE). Die Kreuzungsfläche als Hauptobjekt (unser heutiger Weg,
-SUMO) gilt dort eher als Quelle von Ärger.
+HD-Karten bauen (Lanelet2, OpenDRIVE). SUMO geht wie Streetlab heute von der Kreuzungsfläche aus
+und leitet die Fahrwege daraus ab.
 
 ### 6.2 Was das für Streetlab heißt
 
@@ -280,4 +280,4 @@ Quellen: [Vissim-Konfliktflächen](https://cgi.ptvgroup.com/vision-help/VISSIM_2
 [Lanelet2-Paper](https://www.mrt.kit.edu/z/publ/download/2018/Poggenhans2018Lanelet2.pdf),
 [A/B Street Kreuzungsgeometrie](https://a-b-street.github.io/docs/tech/map/importing/geometry.html),
 [osm2streets](https://github.com/a-b-street/osm2streets),
-[SUMO-Liste zu Handformen](https://www.eclipse.org/lists/sumo-user/msg04000.html).
+[SUMO-Liste zu Verbindungsformen](https://www.eclipse.org/lists/sumo-user/msg04000.html).
