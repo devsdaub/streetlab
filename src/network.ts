@@ -287,20 +287,11 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
           if (!li.length || !lo.length) continue;
           const gap = (a: LaneDef, q: LaneDef) => Math.hypot(q.shape[0][0] - a.shape[a.shape.length - 1][0], q.shape[0][1] - a.shape[a.shape.length - 1][1]);
           const near = li.map((l) => lo.reduce((b, q, k) => (gap(l, q) < gap(l, lo[b]) ? k : b), 0));
-          // Aufweitung: nie zwei Spuren auf eine, Versatz mit dem kürzesten Weg
-          let shift = -1;
-          if (n.kind === 'pass' && lo.length >= li.length && new Set(near).size < near.length) {
-            let best = Infinity;
-            for (let k = 0; k + li.length <= lo.length; k++) {
-              const cost = li.reduce((s, l, i) => s + gap(l, lo[i + k]), 0);
-              if (cost < best) (best = cost), (shift = k);
-            }
-          }
           li.forEach((l, i) => {
             const p0 = l.shape[l.shape.length - 1];
             // Übergang: Spur zur nächstliegenden Spur (Spur für Spur), sonst nach Lage verteilt
             let j = Math.min(lo.length - 1, Math.round((i * (lo.length - 1)) / Math.max(1, li.length - 1)));
-            if (n.kind === 'pass') j = shift >= 0 ? i + shift : near[i];
+            if (n.kind === 'pass') j = near[i];
             const p1 = lo[j].shape[0];
             // Kreisverkehr: Straßenbahn quert die Insel, alle anderen fahren auf der Kreisfahrbahn
             const ring =
@@ -310,7 +301,8 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
             conns.push({ from: ei.id, fromLane: l.index, to: eo.id, toLane: lo[j].index, pts: ring ?? [p0, p1], explicit: !!ring });
           });
           // Aufweitung vor einer Kreuzung: neue Spur von der Nachbarspur aus befahrbar (Gabel)
-          if (n.kind === 'pass' && cls === 'car' && nodes.get(keyOfId.get(eo.to) ?? '')?.kind === 'junction') {
+          // nur bei sauberer Aufweitung (eine Spur mehr, Spuren laufen getrennt weiter), sonst Zusammenstöße
+          if (n.kind === 'pass' && cls === 'car' && lo.length === li.length + 1 && li.length >= 2 && new Set(near).size === near.length && nodes.get(keyOfId.get(eo.to) ?? '')?.kind === 'junction') {
             const fed = new Set(conns.filter((c) => c.from === ei.id && c.to === eo.id).map((c) => c.toLane));
             for (const q of lo) {
               if (fed.has(q.index) || q.type === 'bus') continue;
