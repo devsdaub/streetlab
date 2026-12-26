@@ -408,8 +408,9 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     total.f += out.f.length;
     console.log(`${bad ? 'FEHLER' : 'ok    '} rampe: zwei Kreuzungen mit Brücke dazwischen bleiben getrennt (${areas} Bereiche) · f${out.f.length}`);
   }
-  // Fahrverhalten am Knoten (Vaihingen): keine Vollbremsung wegen fehlendem Platz, keine schnellen
-  // Pflichtwechsel kurz vor der Haltlinie
+  // Fahrverhalten am Knoten (Vaihingen): keine Vollbremsung (Sprung auf 0) wegen fehlendem Platz,
+  // beim Einfädeln höchstens 3 (nur noch, wenn die Einmündung im letzten Moment besetzt wird; vorher 4),
+  // keine schnellen Pflichtwechsel kurz vor der Haltlinie; Vorrang nur gezählt (offen)
   if (!picks.length || picks.includes('fahren')) {
     const net = importArea(siteData('vaihingen'), SITES.vaihingen.box);
     const view = N.toRoads(net);
@@ -417,21 +418,22 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     const sim = new Simulation(buildNetwork(view, built.junctions));
     sim.flow = 500;
     const prev = new Map(), lc = new Map();
-    let hard = 0, fast = 0;
+    const hard = { room: 0, merge: 0, busy: 0 };
+    let fast = 0;
     for (let i = 0; i < 6000; i++) {
       sim.step(0.1);
       for (const v of sim.vehicles) {
         const p = prev.get(v.id);
-        if (p !== undefined && p > 3 && v.v === 0 && v.why === 'room') hard++;
+        if (p !== undefined && p > 3 && v.v === 0 && v.why in hard) hard[v.why]++;
         prev.set(v.id, v.v);
         const now = !!v.lcFrom;
         if (now && !lc.get(v.id) && v.track.lane && v.v > 9 && (v.exit ? v.exit.stop : v.track.length) - v.s < 25) fast++;
         lc.set(v.id, now);
       }
     }
-    const bad = hard > 0 || fast > 5;
+    const bad = hard.room > 0 || hard.merge > 3 || fast > 5;
     if (bad) failed++;
-    console.log(`${bad ? 'FEHLER' : 'ok    '} fahren: Vaihingen 10 min — Vollbremsungen wegen Platz ${hard}, schnelle Spurwechsel vor der Haltlinie ${fast} (höchstens 5)`);
+    console.log(`${bad ? 'FEHLER' : 'ok    '} fahren: Vaihingen 10 min — Vollbremsungen wegen Platz ${hard.room}, Einfädeln ${hard.merge} (höchstens 3), Vorrang ${hard.busy} (nur gezählt), schnelle Spurwechsel vor der Haltlinie ${fast} (höchstens 5)`);
   }
   // Abbiegestreifen ohne turn:lanes (Stuttgart-Mitte): linker Streifen nur links, wenn geradeaus schmaler
   if (!picks.length || picks.includes('abbieger')) {
