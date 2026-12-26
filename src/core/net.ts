@@ -365,7 +365,7 @@ function checkNode(net: Net, n: NetNode, errs: string[], ends: number) {
   if (!ends) errs.push(`Knoten ${n.id} ohne Straßenzug`);
   if (!Number.isFinite(n.pos[0]) || !Number.isFinite(n.pos[1])) errs.push(`Knoten ${n.id}: ungültige Lage`);
   const st = n.junction;
-  for (const rec of [st?.roles, st?.armCrossing]) {
+  for (const rec of [st?.roles, st?.armCrossing, st?.stopAt]) {
     for (const key of Object.keys(rec ?? {})) {
       const arm = parseArm(key);
       const c = arm && net.corridors[arm.cid];
@@ -617,7 +617,7 @@ export interface LegacyRoads {
 
 /** Rollen und Querungen eines Knotens auf neue Arm-IDs umschreiben; Unbekanntes entfällt */
 function remapArms(st: JunctionSettings, map: (key: string) => string | undefined) {
-  for (const field of ['roles', 'armCrossing'] as const) {
+  for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
     const rec = st[field] as Record<string, string> | undefined;
     if (!rec) continue;
     const out: Record<string, string> = {};
@@ -741,7 +741,7 @@ export function upgradeArms(net: Net) {
 function moveArm(net: Net, nodeId: string, from: string, to: string | null) {
   const st = net.nodes[nodeId]?.junction;
   if (!st || from === to) return;
-  for (const field of ['roles', 'armCrossing'] as const) {
+  for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
     const rec = st[field] as Record<string, string> | undefined;
     if (!rec || !(from in rec)) continue;
     touchNode(net, nodeId);
@@ -756,7 +756,7 @@ function moveArm(net: Net, nodeId: string, from: string, to: string | null) {
 function swapArms(net: Net, nodeId: string, x: string, y: string) {
   const st = net.nodes[nodeId]?.junction;
   if (!st) return;
-  for (const field of ['roles', 'armCrossing'] as const) {
+  for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
     const rec = st[field] as Record<string, string> | undefined;
     if (!rec || (!(x in rec) && !(y in rec))) continue;
     touchNode(net, nodeId);
@@ -1184,6 +1184,7 @@ function mergeSettings(into: NetNode, from: NetNode) {
       const st = into.junction;
       if (from.junction.roles) st.roles = { ...from.junction.roles, ...st.roles };
       if (from.junction.armCrossing) st.armCrossing = { ...from.junction.armCrossing, ...st.armCrossing };
+      if (from.junction.stopAt) st.stopAt = { ...from.junction.stopAt, ...st.stopAt };
       if (from.junction.connections) st.connections = { ...from.junction.connections, ...st.connections };
     }
   }
@@ -1214,7 +1215,7 @@ export function mergeNodes(net: Net, keep: string, drop: string) {
     moveArm(net, keep, armKey(c.id, 'b'), null);
   }
   const st = net.nodes[keep].junction;
-  if (st) for (const field of ['roles', 'armCrossing'] as const) {
+  if (st) for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
     const rec = st[field] as Record<string, string> | undefined;
     for (const k of Object.keys(rec ?? {})) {
       const arm = parseArm(k);
@@ -1549,7 +1550,7 @@ export function absorbRoads(net: Net, p: LegacyRoads): string[] {
     if (oldId !== c.id) {
       for (const [n, end] of [[oa, 'a'], [ob, 'b']] as const) {
         const st = add.nodes[n]?.junction;
-        for (const rec of [st?.roles, st?.armCrossing] as (Record<string, string> | undefined)[])
+        for (const rec of [st?.roles, st?.armCrossing, st?.stopAt] as (Record<string, unknown> | undefined)[])
           if (rec && armKey(oldId, end) in rec) {
             rec[armKey(c.id, end)] = rec[armKey(oldId, end)];
             delete rec[armKey(oldId, end)];
@@ -1565,7 +1566,7 @@ export function absorbRoads(net: Net, p: LegacyRoads): string[] {
     const existing = rename.get(n.id);
     if (!existing) continue;
     const e = net.nodes[existing];
-    if ((n.junction && !e.junction) || (n.osm && !e.osm) || n.junction?.roles || n.junction?.armCrossing || (n.cut !== undefined && e.cut === undefined)) {
+    if ((n.junction && !e.junction) || (n.osm && !e.osm) || n.junction?.roles || n.junction?.armCrossing || n.junction?.stopAt || (n.cut !== undefined && e.cut === undefined)) {
       touchNode(net, existing);
       if (n.junction && !e.junction) e.junction = n.junction;
       else if (n.junction && e.junction) mergeSettings(e, { ...n, links: undefined });
@@ -1582,7 +1583,7 @@ export function absorbRoads(net: Net, p: LegacyRoads): string[] {
   for (const id of used) {
     const st = net.nodes[id]?.junction;
     if (!st) continue;
-    for (const field of ['roles', 'armCrossing'] as const) {
+    for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
       const rec = st[field] as Record<string, string> | undefined;
       for (const k of Object.keys(rec ?? {})) {
         const arm = parseArm(k);

@@ -19,7 +19,7 @@ export interface OsmImport {
   roads: Road[];
   junctions: Record<string, JunctionSettings>;
   /** Vorfahrt je Knoten nach Armrichtung (Grad) */
-  arms?: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]>;
+  arms?: Record<string, { deg: number; role?: ArmRole; inb?: boolean; stop?: number }[]>;
   /** Nahtstellen an Kachelgrenzen (Knotenschlüssel) */
   seams?: string[];
   /** Teilschlüssel je Straße */
@@ -1151,6 +1151,8 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   // Regelung je Zufahrt: Fund → Kreuzung und Arm
   const wideSig = new Set<string>();
   const ruleAt = new Map<string, Map<string, { rule: ControlRule; dist: number }>>();
+  /** nächste Ampel je Arm (m vor dem Knoten), auch wenn ein Schild gilt */
+  const sigDist = new Map<string, Map<string, number>>();
   for (const h of controlHits(nodes, roadWays, proj.fwd)) {
     const c = nearest(proj.fwd(nodes.get(h.junction) ? [nodes.get(h.junction)!.lon, nodes.get(h.junction)!.lat] : h.at), 20);
     if (!c) continue;
@@ -1166,6 +1168,10 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     }
     if (!best) continue;
     const m = ruleAt.get(c.k) ?? ruleAt.set(c.k, new Map()).get(c.k)!;
+    if (h.rule === 'signal') {
+      const sd = sigDist.get(c.k) ?? sigDist.set(c.k, new Map()).get(c.k)!;
+      sd.set(best.arm, Math.min(sd.get(best.arm) ?? Infinity, h.dist));
+    }
     const old = m.get(best.arm);
     // am selben Mast (≤ 8 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
     const better = !old || (Math.abs(h.dist - old.dist) <= 8 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
@@ -1185,7 +1191,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       if (c) junctions[c.k] = { ...defaultJunction(), kind: 'mini', control: 'none', rbRadius: 10, rbLane: 6.5 };
     }
   }
-  const armRoles: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]> = {};
+  const armRoles: Record<string, { deg: number; role?: ArmRole; inb?: boolean; stop?: number }[]> = {};
   // Verbindungsstück zu einer anderen Ampelkreuzung (≤ 30 m): gehört zum Ampelbereich
   const sigKeys = new Set([...wideSig, ...[...ruleAt].filter(([, m]) => [...m.values()].some((f) => f.rule === 'signal')).map(([k]) => k)]);
   const roadById = new Map(roads.map((r) => [r.id, r]));
@@ -1250,10 +1256,21 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
       st.control = 'priority';
       roles = Object.fromEntries(a.map((x) => [x.arm, x.rank === top ? 'main' : 'yield']));
     } else st.control = top <= 1 ? 'none' : 'stoplines';
-    if (roles) {
+    // Haltlinie an der Ampel bzw. am Stoppschild: Abstand vom Knoten (Ampel auch, wenn ein Schild gilt)
+    const stops: Record<string, number> = {};
+    for (const x of a) {
+      const f = found.get(x.arm);
+      const d = f && (f.rule === 'signal' || f.rule === 'stop') ? f.dist : sigDist.get(k)?.get(x.arm);
+      if (d !== undefined && d > 0.5) stops[x.arm] = Math.round(d * 10) / 10;
+    }
+    const anyStop = Object.keys(stops).length > 0;
+    if (roles || anyStop) {
       // mit Raster: Regelung nach Armrichtung
-      if (grid) armRoles[k] = a.map((x) => ({ deg: x.deg, role: roles![x.arm], inb: x.inb }));
-      else st.roles = roles;
+      if (grid) armRoles[k] = a.map((x) => ({ deg: x.deg, ...(roles ? { role: roles[x.arm] } : {}), inb: x.inb, ...(stops[x.arm] !== undefined ? { stop: stops[x.arm] } : {}) }));
+      else {
+        if (roles) st.roles = roles;
+        if (anyStop) st.stopAt = stops;
+      }
     }
     junctions[k] = st;
   }
@@ -1300,7 +1317,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   const keys = new Set(own.flatMap((r) => r.points.map(nodeKey)));
   const outJ: Record<string, JunctionSettings> = {};
   for (const [k, st] of Object.entries(junctions)) if (keys.has(k)) outJ[k] = st;
-  const outArms: Record<string, { deg: number; role: ArmRole; inb?: boolean }[]> = {};
+  const outArms: Record<string, { deg: number; role?: ArmRole; inb?: boolean; stop?: number }[]> = {};
   for (const [k, list] of Object.entries(armRoles)) if (keys.has(k)) outArms[k] = list;
   // mit Raster: Baumstreifen der Teile
   const ownTrees = grid ? own.reduce((n, r) => n + r.profile.filter((s) => s.planting === 'trees').length, 0) : treePts.length;

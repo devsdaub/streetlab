@@ -153,7 +153,7 @@ export class TileAssembler {
 /** Wissen über alle Kacheln eines Imports */
 export interface ImportSession {
   /** Vorfahrt je Knotenschlüssel nach Armrichtung */
-  arms: Map<string, { deg: number; role: ArmRole; inb?: boolean }[]>;
+  arms: Map<string, { deg: number; role?: ArmRole; inb?: boolean; stop?: number }[]>;
   /** Nahtstellen an Kachelgrenzen (Knotenschlüssel) */
   seams: Set<string>;
   /** übernommene Straßenzüge */
@@ -447,6 +447,7 @@ function applyRoles(net: Net, nodeId: string, session: ImportSession) {
   if (!list) return;
   const proj = localProjection(n.pos);
   const roles: Record<string, ArmRole> = {};
+  const stops: Record<string, number> = {};
   for (const c of corridorsAt(net, nodeId)) {
     const pts = corridorPoints(net, c);
     for (const end of ['a', 'b'] as const) {
@@ -457,17 +458,21 @@ function applyRoles(net: Net, nodeId: string, session: ImportSession) {
       // Zufahrt (Streifen zum Knoten hin) zuerst passend zuordnen
       const prof = end === 'a' ? c.cross[0].profile : c.cross[c.cross.length - 1].profile;
       const inb = prof.some((s) => (s.type === 'drive' || s.type === 'bus') && s.dir === (end === 'a' ? -1 : 1));
-      let best: { d: number; role: ArmRole } | null = null;
+      let best: { d: number; role?: ArmRole; stop?: number } | null = null;
       for (const x of list) {
         const d = Math.abs(((x.deg - deg + 540) % 360) - 180) + (x.inb === undefined || x.inb === inb ? 0 : 30);
-        if (d < 35 && (!best || d < best.d)) best = { d, role: x.role };
+        if (d < 35 && (!best || d < best.d)) best = { d, role: x.role, stop: x.stop };
       }
-      if (best) roles[armKey(c.id, end)] = best.role;
+      if (best?.role) roles[armKey(c.id, end)] = best.role;
+      if (best?.stop !== undefined) stops[armKey(c.id, end)] = best.stop;
     }
   }
-  if (JSON.stringify(st.roles ?? {}) === JSON.stringify(roles)) return;
+  const hasRoles = Object.keys(roles).length > 0, hasStops = Object.keys(stops).length > 0;
+  if (JSON.stringify(st.roles ?? {}) === JSON.stringify(roles) && JSON.stringify(st.stopAt ?? {}) === JSON.stringify(stops)) return;
   touchNode(net, nodeId);
-  st.roles = roles;
+  if (hasRoles || st.roles) st.roles = roles;
+  if (hasStops) st.stopAt = stops;
+  else delete st.stopAt;
 }
 
 /** ohne OSM-Wege: absorbRoads würde Teile verwerfen */

@@ -668,7 +668,7 @@ export class Simulation {
       const m = moves.get(n.id);
       if (!m?.length) continue;
       const plan = this.cfg.signals[n.key] ?? {};
-      const prog = buildProgram(m, plan);
+      const prog = buildProgram(m, plan, n.clash);
       // ohne Grünzeiten: automatisch aus der Nachfrage, zuerst nach Straßenart geschätzt
       if (!plan.greens?.length) {
         setGreens(prog, webster(prog.phases.map((ph) => Math.max(0, ...ph.moves.map((mv) => this.priorRatio(mv.edge))))));
@@ -680,7 +680,9 @@ export class Simulation {
     }
     for (const t of this.tracks) {
       if (!t.conn) continue;
-      const prog = t.conn.unsig ? undefined : this.programs.get(t.conn.node.id);
+      // Kreuzungsanlage: Programm des tragenden Knotens
+      const owner = t.conn.node.anlage ? this.net.nodes.get(t.conn.node.anlage) : undefined;
+      const prog = t.conn.unsig ? undefined : this.programs.get((owner ?? t.conn.node).id);
       t.conn.prog = prog;
       t.conn.phases = prog ? phasesOf(prog, t.conn.from.id, t.conn.turn) : undefined;
     }

@@ -24,6 +24,8 @@ import { armKey, buildJunction, type ArmInput, type JunctionInfo, type JunctionR
 import { clusterLead, clusterSettings } from './core/cluster';
 import {
   STRIP_TYPES,
+  armRuleOf,
+  controlOf,
   defaultJunction,
   leftEdge,
   reverseProfile,
@@ -667,6 +669,18 @@ function levelRun(c: Chain, atStart: boolean): number {
 
 /** Zug ohne Ebenenwechsel */
 const oneLevel = (c: Chain) => c.parts.every((p) => p.seg.level === c.parts[0].seg.level);
+/** Arm-ID (`Straße:a|b`) eines Zug-Endes */
+function armIdOf(c: Chain, atStart: boolean): string {
+  const part = atStart ? c.parts[0] : c.parts[c.parts.length - 1];
+  const forward = atStart ? !part.rev : part.rev;
+  return `${part.seg.road.id}:${forward ? 'a' : 'b'}`;
+}
+/** Kfz-Streifen am Zug-Ende zum Knoten hin (inbound) bzw. von ihm weg */
+function lanesAt(c: Chain, atStart: boolean, inbound: boolean): boolean {
+  const prof = atStart ? c.profiles[0] : c.profiles[c.profiles.length - 1];
+  const d = (atStart ? -1 : 1) * (inbound ? 1 : -1);
+  return prof.some((s) => (s.type === 'drive' || s.type === 'bus') && s.dir === d);
+}
 
 /** Arm eines Zugs an seinem Anfang bzw. Ende; share = Länge, die dem Knoten dort zusteht */
 function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length / 2 : c.length, node?: string, internal = false): ArmInput {
@@ -705,6 +719,32 @@ const CLUSTER_SPAN = 35;
 const INNER_RANK = 10;
 /** bis zu dieser Länge teilen sich zwei Knoten einen Zug nach Bedarf statt je zur Hälfte */
 const SHARE_RANGE = 70;
+/** Kreuzungsanlage: Verbindung einer Richtung bis 42 m, beider Richtungen bis 30 m */
+const ANLAGE_ONEWAY = 42;
+const ANLAGE_TWOWAY = 30;
+/** zusammengefasst auf Wunsch: Verbindung bis 80 m */
+const ANLAGE_JOIN = 80;
+/** größte Ausdehnung und Teilzahl einer Anlage */
+const ANLAGE_SPAN = 130;
+const ANLAGE_PARTS = 10;
+
+/** Regelung eines Arms in einer Anlage: frei (innen) oder Zufahrt (Haltlinie, Signal) */
+export interface ArmCtl {
+  mode: 'free' | 'entry';
+  /** Zufahrt bekommt das Signal der Anlage */
+  rule?: 'signal';
+  /** Haltlinie: Abstand vom Knoten (m) */
+  stop?: number;
+}
+
+/** Kreuzungsanlage: Bereiche mit gemeinsamer Regelung */
+interface AnlageRec {
+  key: string;
+  parts: string[];
+  nodes: string[];
+  sig: string;
+  ctl?: Map<string, ArmCtl>;
+}
 
 /** Breite der Fahrbahn: Fahrstreifen samt direkt anliegender Rad- und Parkstreifen (m) */
 function carriageway(p: Strip[]): number {
@@ -1279,6 +1319,10 @@ export class RoadRenderer {
   private clusterOf = new Map<string, string>();
   /** Bereich → seine Knoten */
   private members = new Map<string, string[]>();
+  /** Bereich → seine Kreuzungsanlage */
+  private anlageOf = new Map<string, AnlageRec>();
+  /** beim letzten Bilden weggefallene Bereiche */
+  private goneClusters = new Set<string>();
   /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID (alle Knoten eines Bereichs teilen sie) */
   readonly junctionInfo = new Map<string, JunctionInfo>();
   /** Verziehungen, Schlüssel = Grenze */
@@ -1347,6 +1391,8 @@ export class RoadRenderer {
     this.transitionInfo.clear();
     this.clusterOf.clear();
     this.members.clear();
+    this.anlageOf.clear();
+    this.goneClusters.clear();
     this.staleJ.clear();
     this.staleC.clear();
     this.staleS.clear();
@@ -1528,6 +1574,7 @@ export class RoadRenderer {
     // weggefallene Bereiche
     for (const [k, o] of oldKey) {
       if (o && !fresh.has(o)) {
+        this.goneClusters.add(o);
         this.junctionRes.delete(o);
         this.members.delete(o);
         this.staleJ.delete(o);
@@ -1539,6 +1586,167 @@ export class RoadRenderer {
       if (!this.clusterOf.has(k)) this.junctionInfo.delete(k);
     }
     return build;
+  }
+
+  /** Bereiche, die über ein Verbindungsstück an Bereich `key` hängen (Kandidaten einer Anlage) */
+  private anlageLinks(key: string, junctions: Record<string, JunctionSettings>): { other: string; c: Chain }[] {
+    const out: { other: string; c: Chain }[] = [];
+    const ms = this.members.get(key) ?? [key];
+    const own = junctions[key]?.anlage;
+    if (own === 'solo') return out;
+    const inside = new Set(ms);
+    for (const m of ms) {
+      if (this.armsAt(m).length < 3) continue;
+      for (const { c } of this.armsAt(m)) {
+        const o = c.start === m ? c.end : c.start;
+        if (!o || o === m || inside.has(o) || isBoundary(o) || this.armsAt(o).length < 3) continue;
+        const ok = this.clusterOf.get(o) ?? o;
+        if (ok === key) continue;
+        const other = junctions[ok]?.anlage;
+        if (other === 'solo' || (junctions[m]?.kind ?? 'cross') !== 'cross' || (junctions[o]?.kind ?? 'cross') !== 'cross' || !oneLevel(c)) continue;
+        const [up, down] = [lanesAt(c, true, true), lanesAt(c, true, false)];
+        if (!up && !down) continue;
+        const join = own === 'join' || other === 'join';
+        // von selbst nur mit Ampel auf dem Verbindungsstück (OSM)
+        if (!join && !this.signalOn(c, junctions)) continue;
+        const max = join ? ANLAGE_JOIN : up && down ? ANLAGE_TWOWAY : ANLAGE_ONEWAY;
+        if (shorter(c, max)) out.push({ other: ok, c });
+      }
+    }
+    return out;
+  }
+
+  /** Ampel auf einem Verbindungsstück: Haltlinie (OSM) an einem Ende, das kein Stoppschild hat */
+  private signalOn(c: Chain, junctions: Record<string, JunctionSettings>): boolean {
+    for (const atStart of [true, false]) {
+      const n = atStart ? c.start : c.end;
+      const st = n ? junctions[n] : undefined;
+      const arm = armIdOf(c, atStart);
+      if (st?.stopAt?.[arm] !== undefined && lanesAt(c, atStart, true) && armRuleOf({ ...defaultJunction(), ...st }, arm, false) !== 'stop') return true;
+    }
+    return false;
+  }
+
+  /**
+   * Kreuzungsanlagen neu bilden, wo sich Bereiche geändert haben: Bereiche, verbunden über kurze
+   * Verbindungsstücke, mit mindestens einem Ampelbereich, regeln gemeinsam (ein Signalprogramm,
+   * Haltlinien nur an den Zufahrten). Gibt die neu zu bauenden Bereiche zurück.
+   */
+  private updateAnlagen(seeds: Iterable<string>, junctions: Record<string, JunctionSettings>): Set<string> {
+    const out = new Set<string>();
+    const comp = new Set<string>();
+    const stack = [...seeds, ...this.goneClusters];
+    this.goneClusters.clear();
+    while (stack.length) {
+      const k = stack.pop()!;
+      if (comp.has(k)) continue;
+      comp.add(k);
+      for (const p of this.anlageOf.get(k)?.parts ?? []) if (!comp.has(p)) stack.push(p);
+      if (!this.members.has(k)) continue;
+      for (const l of this.anlageLinks(k, junctions)) if (!comp.has(l.other)) stack.push(l.other);
+    }
+    const live = [...comp].filter((k) => this.members.has(k)).sort();
+    const links: { a: string; b: string; c: Chain }[] = [];
+    for (const k of live) for (const l of this.anlageLinks(k, junctions)) if (k < l.other && comp.has(l.other)) links.push({ a: k, b: l.other, c: l.c });
+    links.sort((x, y) => x.c.length - y.c.length || (x.c.id < y.c.id ? -1 : x.c.id > y.c.id ? 1 : 0));
+    const root = new Map(live.map((k) => [k, k]));
+    const group = new Map(live.map((k) => [k, [k]]));
+    const find = (k: string): string => {
+      let r = k;
+      while (root.get(r) !== r) r = root.get(r)!;
+      root.set(k, r);
+      return r;
+    };
+    const metres = (p: LngLat, q: LngLat) => Math.hypot((p[0] - q[0]) * 111320 * Math.cos((p[1] * Math.PI) / 180), (p[1] - q[1]) * 111320);
+    for (const l of links) {
+      const [ra, rb] = [find(l.a), find(l.b)];
+      if (ra === rb) continue;
+      const all = [...group.get(ra)!, ...group.get(rb)!];
+      if (all.length > ANLAGE_PARTS) continue;
+      const pts = all.flatMap((k) => this.members.get(k)!).map((m) => this.nodePos.get(m)!);
+      if (pts.some((p, i) => pts.slice(i + 1).some((q) => metres(p, q) > ANLAGE_SPAN))) continue;
+      root.set(rb, ra);
+      group.set(ra, all);
+      group.delete(rb);
+    }
+    const signalled = (k: string) => {
+      const st = clusterSettings(this.members.get(k)!, k, (id) => junctions[id]);
+      return !!st && st.kind === 'cross' && (controlOf(st) === 'signals' || Object.values(st.roles ?? {}).includes('signal'));
+    };
+    const fresh = new Map<string, AnlageRec>();
+    for (const [r, parts] of group) {
+      if (find(r) !== r || parts.length < 2 || !parts.some(signalled)) continue;
+      parts.sort();
+      const nodes = parts.flatMap((p) => this.members.get(p)!).sort();
+      const sig = parts
+        .map((p) => `${p}:` + this.members.get(p)!.map((m) => `${m}=${idOf(junctions[m])}/` + this.armsAt(m).map((a) => a.c.geomKey).join('~')).join(','))
+        .join(';');
+      const rec: AnlageRec = { key: parts.find(signalled)!, parts, nodes, sig };
+      for (const p of parts) fresh.set(p, rec);
+    }
+    for (const k of comp) {
+      const old = this.anlageOf.get(k), now = fresh.get(k);
+      const same = !!old && !!now && old.sig === now.sig && old.key === now.key;
+      if (!same && (old || now) && this.members.has(k)) out.add(k);
+      if (now) this.anlageOf.set(k, same ? old! : now);
+      else this.anlageOf.delete(k);
+    }
+    // gleiche Anlage: alle Teile teilen denselben Eintrag
+    for (const k of comp) {
+      const rec = this.anlageOf.get(k);
+      if (rec) for (const p of rec.parts) this.anlageOf.set(p, rec);
+    }
+    return out;
+  }
+
+  /**
+   * Regelung je Arm einer Anlage: Arme zwischen ihren Teilen sind frei (keine Haltlinie, kein
+   * Schild), äußere Zufahrten halten. Ampel auf einem Ast dahinter: Zufahrt bekommt das Signal.
+   */
+  private anlageCtl(rec: AnlageRec, junctions: Record<string, JunctionSettings>): Map<string, ArmCtl> {
+    if (rec.ctl) return rec.ctl;
+    const ctl = new Map<string, ArmCtl>();
+    const parts = new Set(rec.parts);
+    const partOf = (n: string) => {
+      const k = this.clusterOf.get(n) ?? n;
+      return parts.has(k) ? k : undefined;
+    };
+    const stOf = new Map(rec.parts.map((p) => [p, { ...defaultJunction(), ...clusterSettings(this.members.get(p)!, p, (id) => junctions[id]) }]));
+    type A = { c: Chain; atStart: boolean; part: string; armId: string; other?: string; inb: boolean; outb: boolean };
+    const armsOf = new Map<string, A[]>();
+    for (const p of rec.parts) {
+      const ms = this.members.get(p)!;
+      const inside = new Set(ms);
+      const list: A[] = [];
+      for (const m of ms)
+        for (const { c, atStart } of this.armsAt(m)) {
+          if (ms.length > 1 && this.isInner(c, inside)) continue;
+          const o = atStart ? c.end : c.start;
+          const other = o && o !== m ? partOf(o) : undefined;
+          list.push({ c, atStart, part: p, armId: armIdOf(c, atStart), other: other !== p ? other : undefined, inb: lanesAt(c, atStart, true), outb: lanesAt(c, atStart, false) });
+        }
+      armsOf.set(p, list);
+    }
+    const far = (a: A) => armsOf.get(a.other!)?.find((b) => b.c === a.c && b.atStart !== a.atStart);
+    const ruleAt = (a: A) => armRuleOf(stOf.get(a.part)!, a.armId, false);
+    for (const p of rec.parts)
+      for (const a of armsOf.get(p)!) {
+        if (!a.inb) continue;
+        const k = armKey({ segId: a.c.id, atStart: a.atStart });
+        if (a.other) {
+          ctl.set(k, { mode: 'free' });
+          continue;
+        }
+        const own = ruleAt(a);
+        let rule: 'signal' | undefined;
+        if (own !== 'signal') {
+          const ahead = armsOf.get(p)!.filter((b) => b.other && b.outb).map(far);
+          if (ahead.some((b) => b && ruleAt(b) === 'signal')) rule = 'signal';
+        }
+        ctl.set(k, { mode: 'entry', ...(rule ? { rule } : {}) });
+      }
+    rec.ctl = ctl;
+    return ctl;
   }
 
   item(key: string): RenderItem | undefined {
@@ -1825,7 +2033,9 @@ export class RoadRenderer {
         if (o && o !== k && shorter(c, SHARE_RANGE)) nodesToBuild.add(o);
       }
     }
-    for (const key of this.updateClusters(nodesToBuild, junctions)) this.markJ(key);
+    const builtJ = this.updateClusters(nodesToBuild, junctions);
+    for (const key of builtJ) this.markJ(key);
+    for (const key of this.updateAnlagen(builtJ, junctions)) this.markJ(key);
 
     // 6. Streifen-Zuordnungen an Verziehungen geändert: betroffene Züge neu
     {
@@ -2101,9 +2311,17 @@ export class RoadRenderer {
       return 0;
     }
     const st = { ...defaultJunction(), ...clusterSettings(members, key, (id) => junctions[id]) };
+    const rec = this.anlageOf.get(key);
+    const ctl = rec ? this.anlageCtl(rec, junctions) : undefined;
     const inputs = armsOf.map(({ c, atStart, node }) => {
       const internal = members.length > 1 && this.isInner(c, inside);
-      return toArm(c, atStart, this.shareOf(c, atStart, junctions), members.length > 1 ? node : undefined, internal);
+      const arm = toArm(c, atStart, this.shareOf(c, atStart, junctions), members.length > 1 ? node : undefined, internal);
+      const k = ctl?.get(armKey({ segId: c.id, atStart }));
+      if (k) {
+        arm.ctl = k;
+        arm.sig += `|${k.mode}${k.rule ?? ''}${k.stop ?? ''}`;
+      }
+      return arm;
     });
     const center = this.centerOf(members);
     const sig = `${members.map((m) => `${m}=${idOf(junctions[m])}`).join(',')}|${opts.style}|` + inputs.map((a) => a.sig).sort().join('#');
@@ -2159,6 +2377,8 @@ export class RoadRenderer {
       if (shown) this.setItem(jkey, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
       else this.placeJ(key, res, members, center);
     }
+    if (rec) res.info.anlage = { key: rec.key, parts: rec.parts, nodes: rec.nodes };
+    else delete res.info.anlage;
     for (const m of members) this.junctionInfo.set(m, res.info);
     for (const t of res.trims) {
       const c = this.chains.get(t.segId);

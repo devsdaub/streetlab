@@ -60,6 +60,10 @@ export interface NodeDef {
   level: number;
   /** offenes Ende: Zufahrt am Netzrand oder Sackgasse, mit Grund */
   end?: { role: EndRole; why: EndWhy };
+  /** Teil einer Kreuzungsanlage: Schlüssel des Knotens, der ihr Signalprogramm trägt */
+  anlage?: string;
+  /** Anlage (am tragenden Knoten): Zufahrten, deren Wege sich kreuzen oder zusammenlaufen */
+  clash?: [string, string][];
 }
 
 export interface ConnDef {
@@ -77,6 +81,8 @@ export interface ConnDef {
   role?: SignRole;
   /** Zufahrt ohne Ampel an einem Ampelknoten */
   unsignalled?: boolean;
+  /** innerhalb einer Kreuzungsanlage: ohne Haltlinie, Signal und Schild */
+  free?: boolean;
   /** übersprungene kurze Spur vor bzw. hinter dem Knoten (Fahrweg folgt ihr; nur beim Aufbau) */
   viaIn?: LaneDef;
   viaOut?: LaneDef;
@@ -240,6 +246,7 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     // Regelung des Knotens aus den Armen (teilweise signalisiert)
     const nd = nodes.get(key);
     if (nd && nd.junctionKind === 'cross') nd.control = nodeControlOf({ ...defaultJunction(), ...project.junctions?.[key] }, info.arms.map((a) => a.rule ?? 'rbl'));
+    if (nd && info.anlage) nd.anlage = info.anlage.key;
     for (const link of info.links) {
       const inL = info.lanes.find((l) => l.id === link.from && l.kind === 'in');
       const outL = info.lanes.find((l) => l.id === link.to && l.kind === 'out');
@@ -254,8 +261,9 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
       if (!eIn || !eOut || !li || !lo) continue;
       const arm = info.arms.find((a) => a.armId === inL.armId);
       const role = arm?.role;
-      const unsig = nd?.control === 'signals' && arm?.rule !== undefined && arm.rule !== 'signal';
-      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, stop: inL.stop && proj.fwd(inL.stop), ...(role ? { role } : {}), ...(unsig ? { unsignalled: true } : {}), ...(link.mid ? { mid: link.mid.map(proj.fwd) } : {}) });
+      const free = !!arm?.free;
+      const unsig = free || (nd?.control === 'signals' && arm?.rule !== undefined && arm.rule !== 'signal');
+      conns.push({ from: eIn.id, fromLane: li.index, to: eOut.id, toLane: lo.index, pts: link.pts.map(proj.fwd), explicit: true, ...(free ? { free: true } : { stop: inL.stop && proj.fwd(inL.stop) }), ...(role && !free ? { role } : {}), ...(unsig ? { unsignalled: true } : {}), ...(link.mid ? { mid: link.mid.map(proj.fwd) } : {}) });
     }
   }
 
@@ -305,7 +313,106 @@ export function buildNetwork(project: Project, junctionInfo: Map<string, Junctio
     if (n && info.walls?.length && !walls.has(n.id)) walls.set(n.id, info.walls.map((r) => wallOf(r.map(proj.fwd))));
   }
   fitToLanes(edges, nodes, conns, walls);
+  anlagen(edges, nodes, conns);
   return { nodes, edges, conns, toLocal: proj.fwd, toLngLat: proj.inv };
+}
+
+/**
+ * Kreuzungsanlagen: der tragende Knoten bekommt die Ampel, sobald eine Zufahrt der Anlage eine
+ * hat, und die Paare von Zufahrten, deren Wege durch die Anlage sich kreuzen oder zusammenlaufen
+ * (für die Phasen des gemeinsamen Signalprogramms).
+ */
+function anlagen(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]) {
+  const nodeById = new Map([...nodes.values()].map((n) => [n.id, n]));
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const lead = (n: NodeDef | undefined) => (n?.anlage ? nodes.get(n.anlage) : undefined);
+  const nodeOf = (c: ConnDef) => connNodeOf(nodeById, edgeById.get(c.from)!, edgeById.get(c.to)!);
+  const byFrom = new Map<string, ConnDef[]>();
+  for (const c of conns) (byFrom.get(c.from) ?? byFrom.set(c.from, []).get(c.from)!).push(c);
+  /** Zufahrten je Anlage (signalisiert) */
+  const entries = new Map<NodeDef, Set<string>>();
+  for (const c of conns) {
+    if (c.unsignalled || !edgeById.has(c.from) || !edgeById.has(c.to)) continue;
+    const L = lead(nodeOf(c));
+    if (!L) continue;
+    (entries.get(L) ?? entries.set(L, new Set()).get(L)!).add(c.from);
+  }
+  const carLen = (e: EdgeDef) => e.lanes.find((l) => l.cls === 'car')?.length ?? 0;
+  const dirAt = (pts: Vec[], atEnd: boolean) => {
+    const [a, b] = atEnd ? [pts[pts.length - 2], pts[pts.length - 1]] : [pts[0], pts[1]];
+    return Math.atan2(b[1] - a[1], b[0] - a[0]);
+  };
+  for (const [L, ins] of entries) {
+    if (L.junctionKind === 'cross') L.control = 'signals';
+    // Weg je Zufahrt und Ausfahrt der Anlage: kürzester ohne Kehre; Fahrwege und innere Spuren
+    const paths = new Map<string, Vec[][]>();
+    for (const e0 of ins) {
+      const dist = new Map<string, number>([[e0, 0]]);
+      const via = new Map<string, ConnDef[]>();
+      const prev = new Map<string, string>();
+      const open = [e0];
+      while (open.length) {
+        open.sort((a, b) => dist.get(b)! - dist.get(a)!);
+        const id = open.pop()!;
+        const e = edgeById.get(id)!;
+        // Ausfahrt der Anlage: Ende des Wegs
+        if (id !== e0 && lead(nodeById.get(e.to)) !== L) continue;
+        const byTo = new Map<string, ConnDef[]>();
+        for (const c of byFrom.get(id) ?? []) {
+          if (!edgeById.has(c.to) || lead(nodeOf(c)) !== L || !c.pts || c.pts.length < 2) continue;
+          let turn = Math.abs(dirAt(c.pts, true) - dirAt(c.pts, false));
+          if (turn > Math.PI) turn = 2 * Math.PI - turn;
+          if (turn > (150 * Math.PI) / 180) continue;
+          (byTo.get(c.to) ?? byTo.set(c.to, []).get(c.to)!).push(c);
+        }
+        for (const [to, cs] of byTo) {
+          const d = dist.get(id)! + carLen(e) + length(cs[0].pts!);
+          if (d >= (dist.get(to) ?? Infinity)) continue;
+          if (!dist.has(to)) open.push(to);
+          dist.set(to, d);
+          via.set(to, cs);
+          prev.set(to, id);
+        }
+      }
+      const lines: Vec[][] = [];
+      const used = new Set<string>();
+      const h0 = edgeById.get(e0)!.lanes.find((l) => l.cls === 'car' && l.shape.length >= 2);
+      for (const id of dist.keys()) {
+        if (id === e0 || lead(nodeById.get(edgeById.get(id)!.to)) === L) continue;
+        // keine Kehre durch die Anlage
+        const h1 = edgeById.get(id)!.lanes.find((l) => l.cls === 'car' && l.shape.length >= 2);
+        if (h0 && h1) {
+          let turn = Math.abs(dirAt(h0.shape, true) - dirAt(h1.shape, false));
+          if (turn > Math.PI) turn = 2 * Math.PI - turn;
+          if (turn > (150 * Math.PI) / 180) continue;
+        }
+        for (let t: string | undefined = id; t && t !== e0 && !used.has(t); t = prev.get(t)) {
+          used.add(t);
+          for (const c of via.get(t)!) lines.push(c.pts!);
+          const f = edgeById.get(prev.get(t)!)!;
+          const mid = f.lanes.find((l) => l.cls === 'car' && l.shape.length >= 2);
+          if (f.id !== e0 && mid) lines.push(mid.shape);
+        }
+      }
+      paths.set(e0, lines);
+    }
+    const ids = [...ins].sort();
+    const clash: [string, string][] = [];
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const a = paths.get(ids[i])!, b = paths.get(ids[j])!;
+        if (a.some((p) => b.some((q) => crossing(p, q)))) clash.push([ids[i], ids[j]]);
+      }
+    L.clash = clash;
+  }
+}
+
+/** Knoten einer Verbindung (wie connNode in simsignal.ts) */
+function connNodeOf(nodes: Map<string, NodeDef>, from: EdgeDef, to: EdgeDef): NodeDef {
+  const a = nodes.get(from.to)!;
+  if (a.kind === 'junction') return a;
+  const b = nodes.get(to.from);
+  return b?.kind === 'junction' ? b : a;
 }
 
 /** Punkt einer Polylinie bei Bogenlänge s, mit Richtung */

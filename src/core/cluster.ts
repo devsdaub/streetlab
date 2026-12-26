@@ -27,7 +27,7 @@ export function clusterSettings(members: string[], lead: string, get: (id: strin
   if (!base && others.every((m) => !get(m))) return undefined;
   const st = { ...(base ?? get(others.find((m) => get(m))!)!) };
   const lc = controlOf(st);
-  for (const field of ['roles', 'armCrossing', 'connections'] as const) {
+  for (const field of ['roles', 'armCrossing', 'stopAt', 'connections'] as const) {
     const rec: Record<string, any> = {};
     for (const m of [...others, lead]) {
       const own = get(m)?.[field];
@@ -66,8 +66,8 @@ export function setClusterJunction(net: Net, members: string[], st: JunctionSett
     }
   for (const m of live) {
     const own: JunctionSettings = structuredClone(st);
-    for (const field of ['roles', 'armCrossing'] as const) {
-      const rec = st[field] as Record<string, string> | undefined;
+    for (const field of ['roles', 'armCrossing', 'stopAt'] as const) {
+      const rec = st[field] as Record<string, string | number> | undefined;
       const mine = Object.fromEntries(Object.entries(rec ?? {}).filter(([k]) => armNode(k) === m));
       if (Object.keys(mine).length) (own as any)[field] = mine;
       else delete own[field];

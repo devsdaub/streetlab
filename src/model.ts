@@ -240,6 +240,10 @@ export interface JunctionSettings {
   control?: Control;
   /** Regelung je Arm (fehlt = Vorbelegung aus control) */
   roles?: Record<string, ArmRole>;
+  /** Haltlinie je Arm: Abstand vom Knoten (m), aus OSM oder gezogen */
+  stopAt?: Record<string, number>;
+  /** Kreuzungsanlage: allein lassen bzw. mit Nachbarn zusammenfassen */
+  anlage?: 'solo' | 'join';
   /** Spurverbindungen: Zufahrtsstreifen-ID → Ausfahrtsstreifen-IDs (sonst automatisch) */
   connections?: Record<string, string[]>;
   /** Abbiegeleitlinien (gestrichelt) in der Kreuzung zeichnen */

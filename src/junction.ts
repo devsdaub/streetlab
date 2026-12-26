@@ -77,6 +77,8 @@ export interface ArmInput {
   share?: number;
   /** Straßenart für den Eckradius */
   cls?: RoadClass;
+  /** Regelung in einer Kreuzungsanlage: frei (innen) oder Zufahrt */
+  ctl?: { mode: 'free' | 'entry'; rule?: 'signal'; stop?: number };
 }
 
 interface ArmStrip {
@@ -139,7 +141,7 @@ export interface JunctionInfo {
   /** Segmente der Verbindungsstücke innerhalb des Bereichs (gehören zur Kreuzungsfläche) */
   inner: string[];
   /** äußere Arme (ohne Verbindungsstücke) mit ihrem Knoten */
-  arms: { armId: string; roadId: string; ang: number; node: string; role?: SignRole; rule?: ArmRole }[];
+  arms: { armId: string; roadId: string; ang: number; node: string; role?: SignRole; rule?: ArmRole; free?: boolean }[];
   /** Fahrstreifen-Enden am Kreuzungsrand (bike = Radstreifen) */
   lanes: { id: string; armId: string; kind: 'in' | 'out'; bike: boolean; pos: LngLat; stop?: LngLat }[];
   links: { from: string; to: string; move: Move; bike: boolean; pts: LngLat[]; mid?: LngLat[] }[];
@@ -147,6 +149,8 @@ export interface JunctionInfo {
   walls?: LngLat[][];
   /** Hülle der Fahrbahnenden der Arme mit Eckbögen */
   hull?: LngLat[];
+  /** Kreuzungsanlage: Schlüssel (Bereich mit Ampel), Teilbereiche und alle Knoten */
+  anlage?: { key: string; parts: string[]; nodes: string[] };
 }
 
 export interface JunctionResult {
@@ -809,6 +813,8 @@ export function buildJunction(
   };
   /** Verbindungsstück zwischen zwei nahen Knoten — wird wie Kreuzungsinneres behandelt */
   const inner = (x: Arm) => !!x.internal || (!!x.both && (x.length ?? Infinity) < 30);
+  /** Arm innerhalb einer Anlage: keine Haltlinie, kein Schild */
+  const free = (x: Arm) => x.ctl?.mode === 'free';
   for (const a of arms) {
     armTag = armKey(a);
     let keepOut = 1.3;
@@ -1031,7 +1037,7 @@ export function buildJunction(
         // Haltlinie (vor der Querung) — dort warten Fahrzeuge in der Simulation
         const stopS = bike ? x.trim + 0.5 : lineAtOf.get(x)!;
         for (const l of inLanes(x, bike))
-          res.info.lanes.push({ id: l.id, armId: x.armId, kind: 'in', bike, pos: proj.inv(laneEnd(x, l).p), stop: proj.inv(atS(x, stopS, (l.l + l.r) / 2)) });
+          res.info.lanes.push({ id: l.id, armId: x.armId, kind: 'in', bike, pos: proj.inv(laneEnd(x, l).p), ...(free(x) && !bike ? {} : { stop: proj.inv(atS(x, stopS, (l.l + l.r) / 2)) }) });
         for (const l of outLanes(x, bike)) res.info.lanes.push({ id: l.id, armId: x.armId, kind: 'out', bike, pos: proj.inv(laneEnd(x, l).p) });
       }
     }
@@ -1198,7 +1204,7 @@ export function buildJunction(
     );
     return best as [Arm, Arm] | null;
   })();
-  const ruleOf = (x: Arm): ArmRole => armRuleOf(st, x.armId, !!mainPair?.includes(x));
+  const ruleOf = (x: Arm): ArmRole => x.ctl?.rule ?? armRuleOf(st, x.armId, !!mainPair?.includes(x));
   // Schilder-Rolle (ohne Ampel, rechts vor links)
   const roleOf = (x: Arm): SignRole | null => {
     const r = ruleOf(x);
@@ -1208,6 +1214,10 @@ export function buildJunction(
   for (const a of res.info.arms) {
     const x = ext.find((y) => y.armId === a.armId);
     if (!x) continue;
+    if (free(x)) {
+      a.free = true;
+      continue;
+    }
     a.rule = ruleOf(x);
     const r = roleOf(x);
     if (r) a.role = r;
@@ -1223,7 +1233,7 @@ export function buildJunction(
       else if (group.length) groups.push(group), (group = []);
     }
     if (group.length) groups.push(group);
-    if (!groups.length || inner(x)) continue;
+    if (!groups.length || inner(x) || free(x)) continue;
 
     if (roundabout) {
       for (const g of groups) {
