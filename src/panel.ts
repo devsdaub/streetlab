@@ -374,6 +374,7 @@ export class Panel {
           button(null, () => this.deleteRoad(road), { icon: 'trash', title: 'Straße löschen', kind: 'danger' }),
         ),
       ),
+      ...[this.junctionLinks(id)].filter((x): x is HTMLElement => !!x),
       group(
         'Abschnitte',
         h(
@@ -802,6 +803,29 @@ export class Panel {
         ),
       ),
     ];
+  }
+
+  /**
+   * Kreuzungen an den Enden der Straße (Kreuzungsanlage, Bereich oder Fahrweg-Kreuzung): ein Klick
+   * in die Kreuzungsfläche trifft oft ein inneres Straßenstück — von hier geht es zur Kreuzung.
+   */
+  private junctionLinks(id: string): HTMLElement | null {
+    const c = this.store.project.net.corridors[id];
+    const built = this.getBuilt();
+    if (!c) return null;
+    const seen = new Set<string>();
+    const links: HTMLElement[] = [];
+    for (const n of [c.a, c.b]) {
+      const info = built.junctions?.get(n);
+      if (!info || info.arms.length < 3) continue;
+      const key = info.fahrweg?.key ?? info.anlage?.key ?? info.key;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const names = [...new Set(info.arms.map((a) => this.store.project.roads.find((r) => r.id === a.roadId)?.name).filter((x): x is string => !!x))].slice(0, 3).join(' / ');
+      const label = info.fahrweg ? 'Fahrweg-Kreuzung bearbeiten' : info.anlage || info.nodes.length > 1 ? 'Kreuzungsanlage bearbeiten' : 'Kreuzung bearbeiten';
+      links.push(button(label, () => this.editor.selectNode(n), { kind: 'ghost', action: 'road-junction', title: names }));
+    }
+    return links.length ? h('div', { class: 'row', 'data-info': 'road-junctions' }, ...links) : null;
   }
 
   /**
