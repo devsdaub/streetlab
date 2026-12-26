@@ -569,7 +569,7 @@ export class Simulation {
       if (node.ring && c.explicit && c.pts.length > 2) ct.conn.ringIn = Math.atan2(c.pts[1][1] - node.pos[1], c.pts[1][0] - node.pos[0]);
       // Haltlinie darf vor dem Spuranfang liegen (kurzer Arm hinter einem Übergang): dann negativ
       const stop = c.stop ? Math.min(at, projectExt(from, c.stop)) : at;
-      const ex: Exit = { conn: ct, at, stop: at - stop < 15 ? stop : at, to: to.lane!.ei };
+      const ex: Exit = { conn: ct, at, stop: at - stop < 35 ? stop : at, to: to.lane!.ei };
       from.lane!.outs.push(ex);
       const list = from.lane!.byNext.get(ex.to);
       if (list) list.push(ex);
@@ -668,7 +668,7 @@ export class Simulation {
       const m = moves.get(n.id);
       if (!m?.length) continue;
       const plan = this.cfg.signals[n.key] ?? {};
-      const prog = buildProgram(m, plan, n.clash);
+      const prog = buildProgram(m, plan, n.clash, n.bundle);
       // ohne Grünzeiten: automatisch aus der Nachfrage, zuerst nach Straßenart geschätzt
       if (!plan.greens?.length) {
         setGreens(prog, webster(prog.phases.map((ph) => Math.max(0, ...ph.moves.map((mv) => this.priorRatio(mv.edge))))));

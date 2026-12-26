@@ -450,7 +450,7 @@ export function signalGroup(sim: SimView, store: Store, getBuilt: () => Built, k
   const moves = movements(net).get(node.id) ?? [];
   if (!moves.length) return h('section', { class: 'group' }, h('h3', {}, 'Signalprogramm'), h('p', { class: 'muted small' }, 'Keine Fahrbeziehungen gefunden.'));
   const plan = sim.signalPlan(key);
-  const prog = buildProgram(moves, plan, node.clash);
+  const prog = buildProgram(moves, plan, node.clash, node.bundle);
   const nameOf = (edge: string) => store.project.roads.find((r) => r.id === net.edges.find((e) => e.id === edge)?.roadId)?.name || 'Straße';
   const set = (p: SignalPlan | null) => sim.setSignalPlan(key, p);
   // Zufahrten mit Geradeausverkehr: Grüne Welle in dieser Fahrtrichtung

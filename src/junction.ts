@@ -388,6 +388,9 @@ function sideLayout(A: ArmStrip[], B: ArmStrip[]) {
 /** Flächenarten, über die kein Fahrweg führt */
 const WALL_KINDS = new Set(['sidewalk', 'green', 'median', 'island']);
 
+/** Haltlinie aus OSM bzw. gezogen: höchstens so weit vor dem Kreuzungsrand (m) */
+export const STOP_REACH = 30;
+
 export const armKey = (a: { segId: string; atStart: boolean }) => `${a.segId}|${a.atStart ? 1 : 0}`;
 
 export function buildJunction(
@@ -866,6 +869,10 @@ export function buildJunction(
       if (!roundabout) lineAt = s0 + CROSSING_LEN + 1;
       keepOut = s0 + CROSSING_LEN + 2 - a.trim;
     }
+    // Haltlinie an der Ampel bzw. am Stoppschild (OSM oder gezogen): nicht in der Fläche, bis 30 m davor
+    const want = a.ctl ? a.ctl.stop : st.stopAt?.[a.armId];
+    const holds = a.ctl?.rule ?? armRuleOf(st, a.armId, false);
+    if (want !== undefined && (holds === 'signal' || holds === 'stop') && !roundabout && want > lineAt && want <= lineAt + STOP_REACH && want <= (a.length ?? Infinity) - 2) lineAt = want;
     lineAtOf.set(a, lineAt);
     // Abbiegepfeile brauchen Platz vor der Haltlinie: Leitlinien dort aussparen
     if (!roundabout && ext.length >= 3) keepOut = Math.max(keepOut, lineAt - a.trim + 9);
@@ -1233,7 +1240,9 @@ export function buildJunction(
       else if (group.length) groups.push(group), (group = []);
     }
     if (group.length) groups.push(group);
-    if (!groups.length || inner(x) || free(x)) continue;
+    // Haltlinie einer Anlage auf einem Ast hinter der Aufteilung: auch auf kurzen Stücken
+    const branchStop = x.ctl?.mode === 'entry' && x.ctl.stop !== undefined;
+    if (!groups.length || (inner(x) && !branchStop) || free(x)) continue;
 
     if (roundabout) {
       for (const g of groups) {

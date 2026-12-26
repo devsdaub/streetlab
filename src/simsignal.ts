@@ -120,14 +120,20 @@ function axes(moves: Movement[]): string[][] {
  * Signalprogramm eines Knotens aus seinen Fahrbeziehungen und der Einstellung. Kreuzungsanlage
  * (clash = Zufahrten mit sich kreuzenden Wegen): Phasen so, dass sich keine Wege kreuzen.
  */
-export function buildProgram(moves: Movement[], plan: SignalPlan = {}, clash?: [string, string][]): Program {
+export function buildProgram(moves: Movement[], plan: SignalPlan = {}, clash?: [string, string][], bundle: string[][] = []): Program {
   const mode = plan.mode ?? 'zwei';
   const turnsOf = (edge: string) => [...new Set(moves.filter((m) => m.edge === edge).map((m) => m.turn))];
   const phases: Omit<Phase, 'start'>[] = [];
-  const groups = axes(moves);
-  const sets = clash && mode !== 'arme' ? clashFree(groups.flat(), clash) : null;
+  // Äste einer Zufahrt: Richtung der ersten, immer in denselben Phasen
+  const head = new Map(moves.map((m) => [m.edge, m.heading]));
+  for (const g of bundle) for (const e of g) if (head.has(g[0])) head.set(e, head.get(g[0])!);
+  const groups = axes(moves.map((m) => ({ ...m, heading: head.get(m.edge)! })));
+  const unitOf = new Map(bundle.flatMap((g) => g.map((e) => [e, g[0]] as const)));
+  const units = [...new Set(groups.flat().map((e) => unitOf.get(e) ?? e))];
+  const members = (u: string) => groups.flat().filter((e) => (unitOf.get(e) ?? e) === u);
+  const sets = clash && mode !== 'arme' ? clashFree(units, clash.map(([a, b]) => [unitOf.get(a) ?? a, unitOf.get(b) ?? b] as [string, string]).filter(([a, b]) => a !== b)) : null;
   if (sets) {
-    for (const g of sets) phases.push({ moves: g.map((e) => ({ edge: e, turns: turnsOf(e) })), green: 20, protectedLeft: true });
+    for (const g of sets) phases.push({ moves: g.flatMap(members).map((e) => ({ edge: e, turns: turnsOf(e) })), green: 20, protectedLeft: true });
   } else if (mode === 'arme') {
     for (const g of groups) for (const e of g) phases.push({ moves: [{ edge: e, turns: turnsOf(e) }], green: 15, protectedLeft: true });
   } else if (mode === 'geschuetzt') {
@@ -274,7 +280,7 @@ export function greenWave(net: Network, approach: string, speedKmh: number, plan
   for (let i = 0, seen = new Set([start]); i < 50 && prev.has(start) && !seen.has(prev.get(start)!); i++) seen.add((start = prev.get(start)!));
   const moves = movements(net);
   const v = Math.max(1, speedKmh / 3.6);
-  const hits: { key: string; arrive: number; plan: SignalPlan; moves: Movement[]; edge: string; clash?: [string, string][] }[] = [];
+  const hits: { key: string; arrive: number; plan: SignalPlan; moves: Movement[]; edge: string; clash?: [string, string][]; bundle?: string[][] }[] = [];
   let dist = 0;
   const seen = new Set<string>();
   for (let id: string | undefined = start; id && !seen.has(id); id = next.get(id)) {
@@ -287,19 +293,19 @@ export function greenWave(net: Network, approach: string, speedKmh: number, plan
     const n = (n0?.anlage && net.nodes.get(n0.anlage)) || n0;
     if (n?.control !== 'signals' || n.kind !== 'junction') continue;
     const m = moves.get(n.id) ?? [];
-    if (m.some((x) => x.edge === id && x.turn === 'straight') && !hits.some((x) => x.key === n.key)) hits.push({ key: n.key, arrive: dist / v, plan: plans[n.key] ?? {}, moves: m, edge: id, clash: n.clash });
+    if (m.some((x) => x.edge === id && x.turn === 'straight') && !hits.some((x) => x.key === n.key)) hits.push({ key: n.key, arrive: dist / v, plan: plans[n.key] ?? {}, moves: m, edge: id, clash: n.clash, bundle: n.bundle });
   }
   if (!hits.length) return {};
-  const cycle = Math.max(...hits.map((x) => buildProgram(x.moves, x.plan, x.clash).cycle));
+  const cycle = Math.max(...hits.map((x) => buildProgram(x.moves, x.plan, x.clash, x.bundle).cycle));
   const out: Record<string, SignalPlan> = {};
   for (const x of hits) {
-    let p = buildProgram(x.moves, x.plan, x.clash);
+    let p = buildProgram(x.moves, x.plan, x.clash, x.bundle);
     // auf den gemeinsamen Umlauf strecken: Mehrzeit geht an die Phasen der Welle
     if (p.cycle < cycle) {
       const extra = cycle - p.cycle;
       const mine = phasesOf(p, x.edge, 'straight');
       const greens = p.phases.map((ph, i) => ph.green + (mine.includes(i) ? extra / Math.max(1, mine.length) : 0));
-      p = buildProgram(x.moves, { ...x.plan, greens }, x.clash);
+      p = buildProgram(x.moves, { ...x.plan, greens }, x.clash, x.bundle);
     }
     const ph = p.phases[phasesOf(p, x.edge, 'straight')[0] ?? 0];
     const offset = (((ph.start - x.arrive) % cycle) + cycle) % cycle;

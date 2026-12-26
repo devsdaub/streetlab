@@ -1729,11 +1729,24 @@ export class RoadRenderer {
     }
     const far = (a: A) => armsOf.get(a.other!)?.find((b) => b.c === a.c && b.atStart !== a.atStart);
     const ruleAt = (a: A) => armRuleOf(stOf.get(a.part)!, a.armId, false);
+    const stopOf = (a: A) => stOf.get(a.part)!.stopAt?.[a.armId];
+    // Aufteilung ohne Konflikt (eine äußere Zufahrt), Ampeln auf allen Ästen: Haltlinien dort
+    const diverge = new Set<string>();
+    for (const p of rec.parts) {
+      const list = armsOf.get(p)!;
+      const ins = list.filter((a) => a.inb);
+      const branches = list.filter((a) => a.other && a.outb).map(far);
+      if (ins.length === 1 && !ins[0].other && branches.length && branches.every((b) => b && b.inb && !b.outb && stopOf(b) !== undefined)) diverge.add(p);
+    }
     for (const p of rec.parts)
       for (const a of armsOf.get(p)!) {
         if (!a.inb) continue;
         const k = armKey({ segId: a.c.id, atStart: a.atStart });
-        if (a.other) {
+        if (a.other && diverge.has(a.other)) {
+          ctl.set(k, { mode: 'entry', ...(ruleAt(a) === 'signal' ? {} : { rule: 'signal' as const }), stop: stopOf(a) });
+          continue;
+        }
+        if (a.other || diverge.has(p)) {
           ctl.set(k, { mode: 'free' });
           continue;
         }
@@ -1743,7 +1756,8 @@ export class RoadRenderer {
           const ahead = armsOf.get(p)!.filter((b) => b.other && b.outb).map(far);
           if (ahead.some((b) => b && ruleAt(b) === 'signal')) rule = 'signal';
         }
-        ctl.set(k, { mode: 'entry', ...(rule ? { rule } : {}) });
+        const stop = stopOf(a);
+        ctl.set(k, { mode: 'entry', ...(rule ? { rule } : {}), ...(stop !== undefined ? { stop } : {}) });
       }
     rec.ctl = ctl;
     return ctl;

@@ -1150,7 +1150,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   const crossingAt = new Map<string, Crossing>();
   // Regelung je Zufahrt: Fund → Kreuzung und Arm
   const wideSig = new Set<string>();
-  const ruleAt = new Map<string, Map<string, { rule: ControlRule; dist: number }>>();
+  const ruleAt = new Map<string, Map<string, { rule: ControlRule; dist: number; at?: number }>>();
   /** nächste Ampel je Arm (m vor dem Knoten), auch wenn ein Schild gilt */
   const sigDist = new Map<string, Map<string, number>>();
   for (const h of controlHits(nodes, roadWays, proj.fwd)) {
@@ -1168,14 +1168,18 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     }
     if (!best) continue;
     const m = ruleAt.get(c.k) ?? ruleAt.set(c.k, new Map()).get(c.k)!;
+    // Abstand zur Kreuzung des Arms (Lauf endet evtl. an einem Nachbarknoten)
+    const J = nodes.get(h.junction);
+    const sp = proj.fwd(h.at);
+    const at = J && nodeKey([J.lon, J.lat]) === c.k ? h.dist : Math.hypot(sp[0] - c.p[0], sp[1] - c.p[1]);
     if (h.rule === 'signal') {
       const sd = sigDist.get(c.k) ?? sigDist.set(c.k, new Map()).get(c.k)!;
-      sd.set(best.arm, Math.min(sd.get(best.arm) ?? Infinity, h.dist));
+      sd.set(best.arm, Math.min(sd.get(best.arm) ?? Infinity, at));
     }
     const old = m.get(best.arm);
     // am selben Mast (≤ 8 m): Ampel vor Schild; sonst gilt, was näher an der Kreuzung steht
     const better = !old || (Math.abs(h.dist - old.dist) <= 8 ? h.rule === 'signal' && old.rule !== 'signal' : h.dist < old.dist);
-    if (better) m.set(best.arm, { rule: h.rule, dist: h.dist });
+    if (better) m.set(best.arm, { rule: h.rule, dist: h.dist, at });
   }
   // Knoten in fester Reihenfolge
   for (const n of [...nodes.values()].sort((a, b) => a.id - b.id)) {
@@ -1235,7 +1239,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     if (junctions[k]) continue;
     const top = Math.max(...a.map((x) => x.rank)), low = Math.min(...a.map((x) => x.rank));
     const st: JunctionSettings = { ...defaultJunction(), radius: top >= 3 ? 8 : 6, radiusByClass: true, crossing: crossingAt.get(k) ?? 'none' };
-    const found = ruleAt.get(k) ?? new Map<string, { rule: ControlRule; dist: number }>();
+    const found = ruleAt.get(k) ?? new Map<string, { rule: ControlRule; dist: number; at?: number }>();
     const own = (x: ArmInfo) => found.get(x.arm)?.rule;
     let roles: Record<string, ArmRole> | null = null;
     const wide = wideSig.has(k);
@@ -1260,7 +1264,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
     const stops: Record<string, number> = {};
     for (const x of a) {
       const f = found.get(x.arm);
-      const d = f && (f.rule === 'signal' || f.rule === 'stop') ? f.dist : sigDist.get(k)?.get(x.arm);
+      const d = f && (f.rule === 'signal' || f.rule === 'stop') ? (f.at ?? f.dist) : sigDist.get(k)?.get(x.arm);
       if (d !== undefined && d > 0.5) stops[x.arm] = Math.round(d * 10) / 10;
     }
     const anyStop = Object.keys(stops).length > 0;

@@ -62,8 +62,10 @@ export interface NodeDef {
   end?: { role: EndRole; why: EndWhy };
   /** Teil einer Kreuzungsanlage: Schlüssel des Knotens, der ihr Signalprogramm trägt */
   anlage?: string;
-  /** Anlage (am tragenden Knoten): Zufahrten, deren Wege sich kreuzen oder zusammenlaufen */
+  /** Anlage (am tragenden Knoten): Zufahrten, deren Wege sich kreuzen */
   clash?: [string, string][];
+  /** Anlage: Äste derselben Zufahrt hinter einer Aufteilung (gleiche Phasen) */
+  bundle?: string[][];
 }
 
 export interface ConnDef {
@@ -397,9 +399,20 @@ function anlagen(edges: EdgeDef[], nodes: Map<string, NodeDef>, conns: ConnDef[]
       paths.set(e0, lines);
     }
     const ids = [...ins].sort();
+    // Äste hinter einer Aufteilung in der Anlage: gehören zur Zufahrt davor
+    const group = new Map<string, string[]>();
+    for (const id of ids) {
+      const e = edgeById.get(id)!;
+      const ups = lead(nodeById.get(e.from)) === L ? edges.filter((x) => x.to === e.from && x.lanes.some((l) => l.cls === 'car')) : [];
+      const k = ups.length === 1 ? ups[0].id : id;
+      (group.get(k) ?? group.set(k, []).get(k)!).push(id);
+    }
+    L.bundle = [...group.values()].filter((g) => g.length > 1);
+    const same = new Map([...group.values()].flatMap((g) => g.map((id) => [id, g[0]] as const)));
     const clash: [string, string][] = [];
     for (let i = 0; i < ids.length; i++)
       for (let j = i + 1; j < ids.length; j++) {
+        if (same.get(ids[i]) === same.get(ids[j])) continue;
         const a = paths.get(ids[i])!, b = paths.get(ids[j])!;
         if (a.some((p) => b.some((q) => crossing(p, q)))) clash.push([ids[i], ids[j]]);
       }
