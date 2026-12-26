@@ -1,0 +1,202 @@
+# Kreuzungskonzept — die Kreuzung als eigenes Objekt
+
+Stand 26.12.2026, Ausgang `feat/neubau-anlage` @ 922e0a7. Vorschlag, noch nicht umgesetzt.
+
+Referenz: B 14 / Burgstallstraße / Viereichenhautunnel (Heslach). In der Realität ist das **eine**
+Ampelkreuzung mit drei Zufahrten (Burgstallstraße Nord, B 14 aus dem Tunnel Ost, Burgstallstraße
+Süd), einem freien Rechtsabbieger mit „Vorfahrt gewähren“ (Nord → Tunnel West), Dreiecksinseln
+an den Ecken und einer langen Mittelinsel auf der B 14. Haltlinien liegen am Mund der Kreuzung
+bzw. an der Spitze der Mittelinsel. In OSM sind es rund zehn Kreuzungsknoten, verbunden über
+kurze Einbahn-Stücke und `secondary_link`-Rampen, Ampeln auf den Zufahrten
+(`traffic_signals:direction=forward`), `give_way` auf den Rampen.
+
+## 1. Heute: drei geratene Schichten
+
+Eine Kreuzung ist heute kein Objekt, sondern entsteht bei jedem Neuaufbau der Darstellung neu:
+
+| Schicht | Was | Wo | Bestimmt durch |
+|---|---|---|---|
+| Knoten | Netzknoten mit `JunctionSettings` | `Net.nodes[id].junction` | Topologie |
+| Bereich | nahe Knoten als eine Fläche | `render.ts` `updateClusters` | Stück ≤ 25 m, Spanne ≤ 35 m, ≤ 8 Knoten, Platzbedarf der Ecken |
+| Anlage | Bereiche mit einem Signalprogramm | `render.ts` `updateAnlagen` | Stück ≤ 30/42 m mit OSM-Ampel, Spanne ≤ 130 m, ≤ 10 Teile; `anlage: 'solo'/'join'` |
+
+Daraus folgen die Brüche, die man im Bild sieht und beim Bearbeiten spürt:
+
+1. **Was eine Kreuzung ist, hängt an Schwellen.** Ein Stück von 24 m oder 26 m entscheidet
+   über „eine Fläche“ oder „zwei Flächen mit Straße dazwischen“. Heslach zerfällt in mehrere
+   Bereiche, die erst die Anlage wieder zusammenhält. Beim Ziehen eines Knotens bildet sich das
+   neu; deshalb gibt es `holdClusters` (Zusammensetzung während des Ziehens einfrieren) und
+   danach springt es trotzdem.
+2. **Einstellungen sind verstreut.** Gemeinsames steht am „führenden Knoten“ (`clusterLead`:
+   eingestellt vor Standard, Ampel vor Schild, dann ID) und wird an alle Knoten kopiert; Rollen
+   und `stopAt` am Knoten des Arms, Spurverbindungen am Knoten der Zufahrt, das Signalprogramm
+   in `project.sim.signals` unter der Knoten-ID des Ampelbereichs. Zerfällt ein Bereich, behält
+   jeder Knoten seine Kopie — bildet er sich anders neu, gilt ein anderer Führer.
+3. **Haltlinien sind Abstände vom Teilknoten.** `stopAt` zählt vom Knoten des Arms, gilt nur
+   „vor der Fläche und höchstens 30 m davor“, in der Anlage nur an Außenzufahrten, mit
+   Sonderfall „Aufteilung ohne Konflikt“. Im Heslach-Bild steht die Haltlinie Nord samt Schild
+   oben am Fußgängerüberweg statt am Kreuzungsmund; innere Signalköpfe erscheinen auf den Inseln.
+4. **Die Fläche ist eine Summe von Teilflächen.** Jeder Bereich baut seine Ecken, dazwischen
+   liegen Verbindungsstücke als Straße ohne Markierung. Was zwischen den Teilen übrig bleibt,
+   füllt `gaps.ts` per Raster als „Restfläche“ (Insel oder Grün). Inseln sind damit Zufall der
+   Lücken — nicht die Dreiecksinseln und Tropfen der Realität. Der freie Rechtsabbieger fehlt
+   als Fahrbahn.
+5. **Fahrwege sind zusammengestückelt.** `buildJunction` baut Wege je Bereich und hängt
+   Mittelteile über die Verbindungsstücke an (`mid`); `network.ts` sucht in der Anlage noch
+   einmal kürzeste Wege, nur um sich kreuzende Zufahrten (`clash`) für die Phasen zu finden.
+6. **Die Simulation sieht mehrere Knoten.** Je Bereich ein Knoten; die Anlage ist ein Verweis
+   (`NodeDef.anlage`) auf den Knoten mit dem Programm. Konflikte werden je Bereich geprüft, innen
+   fährt man „frei“ (`ConnDef.free`). Wer im zweiten Teil wartet, ist für den ersten kein Konflikt.
+7. **Der Editor bearbeitet Knoten, nicht Kreuzungen.** Man zieht Teilknoten, trennt oder fasst
+   Anlagen über Schalter an Knoten zusammen, zieht Haltlinien je Zufahrt. Rand der Fläche,
+   Inseln, freie Rechtsabbieger, „diese Rampe gehört dazu“ lassen sich nicht direkt bearbeiten.
+
+Kern des Problems: **Die Frage „was ist eine Kreuzung“ wird bei jedem Bild neu geraten, und
+alles andere (Fläche, Regelung, Simulation, Editor) erbt die Unschärfe.**
+
+## 2. Vorbilder
+
+| Vorbild | Modell | Was wir übernehmen | Was wir vermeiden |
+|---|---|---|---|
+| Cities: Skylines (I/II) | Knoten + Segment; jede Kreuzung ist ein Knoten. Große Kreuzungen = viele Knoten. TM:PE: Spurverbindungen, Vorfahrt, Ampelprogramm über mehrere Knoten; Markierungen und Inseln per Mod (Intersection Marking Tool). | Spurverbindungs-Editor, Regel je Zufahrt, ein Programm für mehrere Knoten. | Große Kreuzungen als Knotenhaufen, Inseln als aufgemalte Füllung, „Move It“-Gefrickel. |
+| SUMO netconvert / netedit | Knoten + Kanten. `--junctions.join` fasst nahe Knoten zu einer Kreuzung (feste Form, interne Spuren), `--tls.join` legt Ampeln zu einem Programm zusammen, `--tls.guess-signals` zieht Ampeln vor der Kreuzung an diese. Ergebnis wird **einmal** bestimmt und gespeichert (`--junctions.join-output`), in netedit von Hand verbunden/getrennt, Form und Querungen editierbar. | Einmal bestimmen, dann speichern; Join/Split als ausdrückliche Bedienung; Fahrbeziehungen mit ganzem Weg durch die Kreuzung; Regel je Fahrbeziehung. | Zwei Schichten (joined junction + joined TLS) — genau unser Bereich/Anlage. Die Heuristik stößt laut SUMO-Liste bei komplexen OSM-Kreuzungen an Grenzen und braucht Handarbeit. |
+| OSM-Konventionen | Keine Kreuzungs-Entität. Richtungsfahrbahnen getrennt, mehrere Kreuzungsknoten, Rampen als `*_link`. Ampel am Haltpunkt der Zufahrt mit `traffic_signals:direction` oder ein Knoten auf der Kreuzung; `give_way`/`stop` mit `direction`; Inseln als `area:highway=traffic_island`, `crossing:island`; selten `junction=intersection` für innere Wege bzw. Relation `type=junction`. | OSM ist Rohstoff: Import leitet die Kreuzung ab, Ampelposition = Haltlinie, `*_link` mit `give_way` = freier Abbieger. | OSM-Topologie 1:1 als Kreuzungsstruktur zu übernehmen. |
+| Streetcraft Studio | Keine verlässliche Quelle gefunden. | — | Bitte Link nachreichen, dann ergänze ich den Vergleich. |
+
+Fazit: Alle Werkzeuge, die große Kreuzungen gut können, haben **ein Kreuzungsobjekt mit
+gespeicherter Zugehörigkeit und Form**; Heuristik läuft nur beim Import.
+
+## 3. Zielmodell
+
+### 3.1 Begriff
+
+> **Kreuzung** = gespeichertes Objekt aus einer Menge von Netzknoten und den Straßenzügen
+> zwischen ihnen (innen). Sie hat **Zufahrten** und **Ausfahrten** (die äußeren Arme), je
+> Zufahrt einen **Rand** (wo die Kreuzung beginnt) und eine **Haltlinie**, dazu
+> **Fahrbeziehungen** (Zufahrtsstreifen → Ausfahrtsstreifen mit Weg und Regel), **Inseln** und
+> **eine Regelung** (ein Signalprogramm oder Vorfahrt).
+
+Eine einfache Kreuzung hat einen Knoten und keine inneren Straßenzüge — das ist der Normalfall
+und bleibt so einfach wie heute. Bereich und Anlage verschwinden als Begriffe.
+
+### 3.2 Daten (im Netz, mit Rückgängig und Dateiformat)
+
+```ts
+interface Junction {
+  id: string;
+  nodes: string[];                       // Netzknoten, jeder in höchstens einer Kreuzung
+  kind: JunctionKind;                    // cross | roundabout | mini
+  control: Control;                      // signals | priority | allstop | rbl | none
+  inner?: Record<string, 'area' | 'road'>; // Straßenzug innen: Fläche (Standard) oder Fahrbahn (Bypass)
+  approaches: Record<ArmId, Approach>;   // nur äußere Arme
+  connections?: Record<string, string[]>; // Streifen → Streifen, sonst automatisch
+  islands?: Island[];                    // gespeichert, editierbar
+  signal?: SignalPlan;                   // statt project.sim.signals[knoten]
+  radius, radiusByClass, crossing, bikeCrossing, rb*;  // wie heute
+}
+interface Approach {
+  rule?: ArmRole;        // signal | main | yield | stop | rbl | none
+  edge?: number;         // Rand: Abstand vom Knoten (m), sonst aus den Ecken
+  stop?: number;         // Haltlinie: Abstand vor dem Rand (m), Standard 1 m bzw. vor der Querung
+  crossing?: Crossing;
+}
+interface Island { ring: LngLat[]; kind: 'drop' | 'triangle' | 'median' | 'free'; from?: 'osm' | 'auto' | 'user' }
+```
+
+`Net.junctions: Record<string, Junction>` neben `nodes` und `corridors`. Invarianten (wie im
+Spurmodell geprüft): Knoten existieren und gehören zu höchstens einer Kreuzung; Zufahrten
+verweisen nur auf äußere Arme; innere Straßenzüge haben beide Enden in der Kreuzung. Die
+Operationen in `core/net.ts` (Teilen, Zusammenfügen, Umdrehen, Löschen, Einrasten) schlüsseln
+Kreuzungen mit um, wie heute Arme.
+
+### 3.3 Aus OSM bilden (nur beim Import)
+
+1. Kandidaten: Knoten mit ≥ 3 Armen.
+2. Zusammenfassen, was offensichtlich eine Kreuzung ist: kurze Einbahn-Stücke zwischen
+   Kandidaten (Richtungsfahrbahnen), `*_link`-Rampen, deren beide Enden an der Gruppe hängen,
+   und Knoten, die eine Ampelgruppe teilen (Ampel einer Zufahrt liegt hinter einem anderen
+   Kandidaten). Hinweise: `junction=intersection`, Relation `type=junction`.
+3. Innere Straßenzüge einordnen: kurz → `area`; Rampe mit `give_way`/Bogen außen → `road`
+   (Bypass, freier Abbieger).
+4. Zufahrten: äußere Arme mit Fahrstreifen hinein. Regel aus Ampel/Schild (wie heute
+   `controlHits`), Haltlinie aus der Ampelposition, wenn sie vor dem Rand liegt.
+5. Inseln: `area:highway=traffic_island`, Flächen zwischen Bypass und Kreuzungsfläche
+   (Dreiecksinsel), Mittelinselkopf zwischen den Richtungsfahrbahnen einer Zufahrt.
+6. Ergebnis wird gespeichert. Danach entscheidet keine Schwelle mehr.
+
+Schwellen gibt es weiter, aber an genau einer Stelle (Import) und mit Bedienung zum
+Korrigieren.
+
+### 3.4 Darstellung
+
+- **Eine Fläche je Kreuzung**: Umlauf am Außenrand über die Ränder der Zufahrten/Ausfahrten und
+  die Eckausrundungen (heutiger Cluster-Umlauf in `buildJunction`, aber über alle Knoten der
+  Kreuzung). Innere `area`-Stücke werden nicht als Straße gezeichnet.
+- **Bypass** (`road`) wird als Fahrbahn mit Markierung gezeichnet; die Fläche zwischen ihm und der
+  Kreuzung ist Insel.
+- **Inseln** sind Löcher in der Fläche mit Bordstein (Formen: Tropfen, Dreieck, Mittelinselkopf);
+  Ampelmasten und Schilder dürfen darauf stehen. `gaps.ts` füllt nur noch Lücken *zwischen*
+  Kreuzungen.
+- Haltlinien, Pfeile, Schilder, Ampeln nur an Zufahrten; Leitlinien für Linksabbieger über die
+  ganze Fläche.
+
+### 3.5 Regelung und Simulation
+
+- **Ein Knoten im Spurnetz je Kreuzung.** Fahrbeziehung = ein Weg vom Haltpunkt der Zufahrt bis
+  zur Ausfahrt, auch über innere Stücke und Bypässe (statt Teilwege + `mid` + `free`).
+- **Regel je Fahrbeziehung**: aus der Zufahrt (Signalgruppe, Vorfahrt …); Bypass-Fahrbeziehung
+  mit „Vorfahrt gewähren“ am Einmündungspunkt in die Ausfahrt.
+- **Konflikte über die ganze Kreuzung** aus den vollständigen Wegen (wie heute je Knoten, nur
+  größer) — damit auch die Phasen (`clash`) ohne zweite Wegesuche.
+- **Ein Signalprogramm je Kreuzung**, Signalgruppen = Zufahrten (bzw. Fahrbeziehungen mit eigenem
+  Pfeil). `project.sim.signals` wandert in `Junction.signal`.
+- Später, nur wenn nötig: **innere Haltlinie** an einer Fahrbeziehung (zweistufige Kreuzungen mit
+  echten Signalköpfen in der Mitte). Nicht automatisch.
+
+### 3.6 Was der Nutzer bearbeitet
+
+Auswahl einer Kreuzung (Klick in die Fläche) zeigt das Objekt, nicht seine Knoten:
+
+| Griff / Befehl | Wirkung |
+|---|---|
+| Rand je Arm ziehen | wo die Kreuzung beginnt; Fläche und Ecken folgen |
+| Haltlinie je Zufahrt ziehen | Abstand vor dem Rand (heute schon, aber vom Rand statt vom Teilknoten) |
+| Insel: setzen, ziehen, Form, löschen | Tropfen / Dreieck / Mittelinselkopf, Masten wandern mit |
+| „Freier Rechtsabbieger“ an einer Ecke | legt Bypass-Fahrbahn + Dreiecksinsel an, Regel „Vorfahrt gewähren“ |
+| Regel je Zufahrt, Regelung der Kreuzung | wie heute im Inspektor |
+| Fahrbeziehungen | Spurverbindungs-Editor über die ganze Kreuzung |
+| Kreuzung verschieben / drehen | alle Knoten und inneren Stützpunkte |
+| Knoten aufnehmen / herausnehmen, Kreuzung teilen | ersetzt „Anlage trennen/zusammenfassen“ und `anlage: solo/join` |
+| Knoten ziehen | nur Geometrie — Zugehörigkeit bleibt, nichts springt |
+| „Neu aus OSM bilden“ | Import-Erkennung für diese Kreuzung erneut |
+
+## 4. Migration in kleinen Schritten
+
+Jeder Schritt endet mit grünen Prüfständen (`scripts/all.sh`, geometry/control/sim/capacity,
+E2E geometry/anlage/control/junction-editor) und eigenem Commit. Referenzstellen für Soll-Prüfungen:
+Heslach (B 14 / Burgstallstraße), Böblinger Straße (Bahn), Universitätsstraße / B 14, eine
+einfache Kreuzung, eine Richtungsfahrbahn-Kreuzung.
+
+| # | Schritt | Prüfung |
+|---|---|---|
+| 0 | **Soll festhalten**: Heslach-Erwartungen als Test (1 Kreuzung, 3 Zufahrten, Haltlinien ±3 m an Ampeln bzw. am Mund, Bypass Nord→West mit Vorfahrt gewähren, Inseln an den Ecken). Anfangs als erwartete Fehlschläge in BASELINE. | control-test, geometry-shots |
+| 1 | **Datenmodell**: `Net.junctions`, Schema 4, `migrate()` friert heutige Bereiche+Anlagen einmal ein; Operationen und Invarianten. Darstellung liest Zugehörigkeit aus dem Objekt statt `updateClusters`/`updateAnlagen`. Ergebnis bildgleich. | core-test, invariants, geometry/control unverändert |
+| 2 | **Einstellungen an die Kreuzung**: `JunctionSettings`, Rollen, `stopAt`, Spurverbindungen, Signalplan ans Objekt; `clusterLead`/`clusterSettings`/`setClusterJunction` entfallen. Ziehen springt nicht mehr (`holdClusters` weg). | core-test, E2E junction-editor, anlage |
+| 3 | **Ein Sim-Knoten je Kreuzung**: Fahrbeziehungen mit ganzem Weg, Konflikte über alles, Phasen aus den Wegen; `NodeDef.anlage`, `ConnDef.free`, `anlagen()` entfallen. | sim-test, sim-signals, capacity, control Heslach |
+| 4 | **Rand, eine Fläche, Inseln**: Umlauf über alle Knoten, `inner: area/road`, Inseln als gespeicherte Löcher; `gaps.ts` nur zwischen Kreuzungen. | geometry-test (a)–(g), Bilder der Referenzstellen |
+| 5 | **Zufahrten und Haltlinien vom Rand**, Bypass-Fahrbeziehung mit Vorfahrt gewähren. | control-test, sim-diag |
+| 6 | **Import-Erkennung** (3.3) ersetzt das Einfrieren aus Schritt 1 für neue Übernahmen. | osm-test, control-test, alle Fixtures |
+| 7 | **Editor**: Kreuzung wählen, Rand-/Insel-Griffe, freier Rechtsabbieger, Knoten aufnehmen/herausnehmen, teilen. | E2E junction-editor neu |
+| 8 | **Aufräumen**: `CLUSTER_*`, `ANLAGE_*`, `anlage`-Schalter, Restheuristik in `render.ts`; Doku (SPURMODELL, SIMULATION) anpassen. | alles |
+
+Schritte 1–3 ändern am Bild fast nichts, machen aber Editor und Simulation stabil. Sichtbar
+realistischer wird es ab Schritt 4–5; Schritt 7 nimmt das Gefrickel aus dem Bearbeiten.
+
+## 5. Offene Fragen an den Nutzer
+
+1. Ist „eine Kreuzung = ein Objekt mit einer Regelung“ richtig, auch für sehr große Knoten
+   (z. B. Charlottenplatz), oder sollen dort mehrere Kreuzungen mit Koordinierung bleiben?
+2. Freie Rechtsabbieger: immer als Teil der Kreuzung (wie oben) oder als eigene kleine Einmündung?
+3. Bestehende Projekte: einmal einfrieren (Schritt 1) genügt, oder sollen sie beim Öffnen neu aus
+   OSM erkannt werden?
+4. „Streetcraft Studio“: Link? Ich habe keine verlässliche Quelle gefunden.
