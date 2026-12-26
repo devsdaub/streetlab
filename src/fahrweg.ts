@@ -6,7 +6,7 @@
  */
 import { pointAt, slicePolyline, type Vec } from './geometry';
 import type { Strip, Turn } from './model';
-import { laneCurve, type EdgeDef, type LaneDef, type Network } from './network';
+import { laneCurve, type EdgeDef, type LaneDef, type Network, type NodeDef } from './network';
 
 export type Move = 'left' | 'straight' | 'right';
 
@@ -51,8 +51,12 @@ const carLanes = (e: EdgeDef) => e.lanes.filter((l) => l.cls === 'car');
  * Zufahrt, durchgehend über die inneren Kanten bis zur Ausfahrtsspur.
  */
 export function fahrwegeDurch(net: Network, inside: Set<string>, stripOf: (id: string) => Strip | undefined, lead = 25): { fahrwege: Fahrweg[]; approaches: EdgeDef[]; exits: EdgeDef[] } {
-  const out = new Map<string, EdgeDef[]>();
-  for (const e of net.edges) (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e);
+  const out = new Map<string, EdgeDef[]>(), into = new Map<string, EdgeDef[]>();
+  for (const e of net.edges) {
+    (out.get(e.from) ?? out.set(e.from, []).get(e.from)!).push(e);
+    (into.get(e.to) ?? into.set(e.to, []).get(e.to)!).push(e);
+  }
+  const nodeById = new Map([...net.nodes.values()].map((x) => [x.id, x]));
   const approaches = net.edges.filter((e) => inside.has(e.to) && !inside.has(e.from) && carLanes(e).length);
   const exits = net.edges.filter((e) => inside.has(e.from) && !inside.has(e.to) && carLanes(e).length);
   const fahrwege: Fahrweg[] = [];
@@ -98,15 +102,173 @@ export function fahrwegeDurch(net: Network, inside: Set<string>, stripOf: (id: s
       let cur = L.map(({ l }) => l);
       const lanesOn: LaneDef[][] = [cur];
       for (let j = 1; j < path.length; j++) lanesOn.push((cur = pickLanes(cur, carLanes(path[j]), move)));
+      const group: { f: Fahrweg; inLane: LaneDef; outLane: LaneDef }[] = [];
       L.forEach(({ l }, i) => {
-        const seq = lanesOn.map((ls, j) => ({ edge: path[j], lane: ls[i] }));
-        const pts = joinLanes(seq, lead);
+        const core = lanesOn.map((ls, j) => ({ edge: path[j], lane: ls[i] }));
+        // davor und dahinter über Durchgangsknoten bis `lead` Meter (nicht ins Bauwerk)
+        const fits = (x: LaneDef) => {
+          const t = stripOf(x.stripId)?.turn;
+          return !t || TURN_MOVES[t].includes(move);
+        };
+        const up = walkPass(core[0], lead, into, nodeById, false, fits);
+        const down = walkPass(core[core.length - 1], lead, out, nodeById, true);
+        const pts = joinLanes([...up, ...core, ...down], up.length, up.length + core.length - 1, lead);
         const x = path[path.length - 1];
-        fahrwege.push({ from: a.id, fromLane: l.index, to: x.id, toLane: seq[seq.length - 1].lane.index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width });
+        const f: Fahrweg = { from: a.id, fromLane: l.index, to: x.id, toLane: core[core.length - 1].lane.index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width };
+        fahrwege.push(f);
+        group.push({ f, inLane: l, outLane: core[core.length - 1].lane });
       });
+      parallelize(group, move);
     }
   }
+  separateOpposite(fahrwege);
+  mergeEarly(fahrwege);
   return { fahrwege, approaches, exits };
+}
+
+/**
+ * Mehrspurige Fahrbeziehung: in der Kreuzung (vom Ende der Zufahrtsspur bis zum Anfang der
+ * Ausfahrtsspur) laufen die Spuren parallel zur Leitspur (Innenseite der Kurve), mit dem
+ * Spurabstand von der Zufahrt, sanft auf den der Ausfahrt übergehend.
+ */
+function parallelize(group: { f: Fahrweg; inLane: LaneDef; outLane: LaneDef }[], move: Move): void {
+  if (group.length < 2) return;
+  const ref = move === 'left' ? group[group.length - 1] : group[0];
+  const span = (g: (typeof group)[number]) => {
+    const pts = g.f.pts;
+    const s0 = nearestOn(pts, g.inLane.shape[g.inLane.shape.length - 1]).s;
+    const s1 = nearestOn(pts, g.outLane.shape[0]).s;
+    return [s0, Math.max(s0 + 1, s1)];
+  };
+  const [r0, r1] = span(ref);
+  const inner = slicePolyline(ref.f.pts, r0, r1);
+  const IL = lengthOf(inner);
+  if (IL < 4) return;
+  // seitlicher Abstand zur Leitspur am Anfang und Ende (links +)
+  const lat = (p: Vec, q: Vec, t: Vec) => t[0] * (p[1] - q[1]) - t[1] * (p[0] - q[0]);
+  for (const g of group) {
+    if (g === ref) continue;
+    const a = pointAt(inner, 0), b = pointAt(inner, IL);
+    const dIn = lat(g.inLane.shape[g.inLane.shape.length - 1], a.p, a.t);
+    const dOut = lat(g.outLane.shape[0], b.p, b.t);
+    const [s0, s1] = span(g);
+    const L = lengthOf(g.f.pts);
+    const n = Math.max(2, Math.ceil(IL) + 1);
+    const mid = Array.from({ length: n }, (_, i) => {
+      const s = (i * IL) / (n - 1);
+      const { p, t } = pointAt(inner, s);
+      const u = s / IL, d = dIn + (dOut - dIn) * u * u * (3 - 2 * u);
+      return [p[0] - t[1] * d, p[1] + t[0] * d] as Vec;
+    });
+    g.f.pts = smoothLine([...slicePolyline(g.f.pts, 0, s0), ...mid, ...slicePolyline(g.f.pts, s1, L)], 2.5);
+  }
+}
+
+/**
+ * Einfädeln, sobald sich zwei Fahrwege auf dieselbe Ausfahrtsspur treffen: ab dem ersten Punkt,
+ * an dem sie bis zum Ende höchstens gut eine Spurbreite auseinander bleiben, schwenkt der
+ * kurvigere auf den anderen ein (über 10 m) und folgt ihm — keine zusätzliche Spur daneben.
+ */
+function mergeEarly(fw: Fahrweg[]): void {
+  const turnOf = (pts: Vec[], s0: number) => {
+    // Richtungsänderung ab Lage s0 bis zum Ende (Grad)
+    const L = lengthOf(pts);
+    let acc = 0, prev: number | null = null;
+    for (let s = s0; s + 2 <= L; s += 2) {
+      const a = pointAt(pts, s).p, b = pointAt(pts, s + 2).p;
+      const h = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      if (prev !== null) {
+        let d = h - prev;
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d < -Math.PI) d += 2 * Math.PI;
+        acc += Math.abs(d);
+      }
+      prev = h;
+    }
+    return (acc * 180) / Math.PI;
+  };
+  for (let i = 0; i < fw.length; i++)
+    for (let j = i + 1; j < fw.length; j++) {
+      const [A, B] = [fw[i], fw[j]];
+      if (A.to !== B.to || A.toLane !== B.toLane || A.from === B.from) continue;
+      // Treffpunkt auf B: ab hier bleibt A nah
+      const LB = lengthOf(B.pts);
+      const lim = 1.15 * Math.max(A.width, B.width);
+      let meetB: number | null = null;
+      for (let s = LB; s >= 0; s -= 1) {
+        if (nearestOn(A.pts, pointAt(B.pts, s).p).d > lim) break;
+        meetB = s;
+      }
+      if (meetB === null || LB - meetB < 3) continue;
+      const meetA = nearestOn(A.pts, pointAt(B.pts, meetB).p).s;
+      // der kurvigere fädelt ein
+      const [J, M, sJ, sM] = turnOf(B.pts, meetB) >= turnOf(A.pts, meetA) ? [B, A, meetB, meetA] : [A, B, meetA, meetB];
+      const LM = lengthOf(M.pts), blend = Math.min(10, LM - sM);
+      if (blend < 1) continue;
+      const head = slicePolyline(J.pts, 0, sJ);
+      const mid: Vec[] = [];
+      for (let k = 1; k <= Math.ceil(blend); k++) {
+        const u = Math.min(1, k / Math.ceil(blend)), w = u * u * (3 - 2 * u);
+        const pj = pointAt(J.pts, Math.min(lengthOf(J.pts), sJ + u * blend)).p, pm = pointAt(M.pts, sM + u * blend).p;
+        mid.push([pj[0] * (1 - w) + pm[0] * w, pj[1] * (1 - w) + pm[1] * w]);
+      }
+      J.pts = [...head, ...mid, ...slicePolyline(M.pts, sM + blend, LM).slice(1)];
+    }
+}
+
+/**
+ * Gegenverkehr auseinanderhalten: wo sich Fahrwege der Gegenrichtung überdecken (im Import
+ * zusammengelegte Knoten ziehen Richtungsfahrbahnen aufeinander zu), weichen beide nach rechts
+ * aus, bis 3 m Mittelstreifen bleiben (mehr als das Schließen der Fläche füllt); nebeneinander fahrende Fahrwege derselben Richtung weichen mit.
+ */
+function separateOpposite(fw: Fahrweg[], gap = 3): void {
+  const smp = fw.map((f) => {
+    const L = lengthOf(f.pts);
+    const n = Math.max(2, Math.round(L) + 1);
+    return Array.from({ length: n }, (_, i) => pointAt(f.pts, (i * L) / (n - 1)));
+  });
+  const push = smp.map((ss) => new Array<number>(ss.length).fill(0));
+  fw.forEach((f, i) =>
+    smp[i].forEach(({ p, t }, k) => {
+      fw.forEach((g, j) => {
+        if (i === j) return;
+        const h = nearestOn(g.pts, p);
+        const tg = pointAt(g.pts, h.s).t;
+        // nur Gegenverkehr (nahezu entgegengesetzt), der links liegt; Kreuzen regeln Konfliktpunkte
+        if (t[0] * tg[0] + t[1] * tg[1] > -0.9) return;
+        const q = pointAt(g.pts, h.s).p;
+        if (t[0] * (q[1] - p[1]) - t[1] * (q[0] - p[0]) <= 0) return;
+        const def = (f.width + g.width) / 2 + gap - h.d;
+        if (def > 0) push[i][k] = Math.max(push[i][k], def / 2);
+      });
+    }),
+  );
+  // nebeneinander in gleicher Richtung: gemeinsam ausweichen
+  for (let it = 0; it < 2; it++)
+    fw.forEach((f, i) =>
+      smp[i].forEach(({ p, t }, k) => {
+        fw.forEach((g, j) => {
+          if (i === j) return;
+          const h = nearestOn(g.pts, p);
+          if (h.d > f.width * 1.2) return;
+          const tg = pointAt(g.pts, h.s).t;
+          if (t[0] * tg[0] + t[1] * tg[1] < 0.9) return;
+          const kk = Math.min(push[j].length - 1, Math.round((h.s / Math.max(1e-6, lengthOf(g.pts))) * (push[j].length - 1)));
+          push[i][k] = Math.max(push[i][k], push[j][kk]);
+        });
+      }),
+    );
+  fw.forEach((f, i) => {
+    const raw = push[i];
+    if (!raw.some((v) => v > 0)) return;
+    // sanft: erst größter Wert über ±4 m, dann Mittel über ±8 m
+    const mx = raw.map((_, k) => Math.max(...raw.slice(Math.max(0, k - 4), k + 5)));
+    const sm = mx.map((_, k) => {
+      const a = Math.max(0, k - 8), b = Math.min(mx.length, k + 9);
+      return mx.slice(a, b).reduce((acc, v) => acc + v, 0) / (b - a);
+    });
+    f.pts = smp[i].map(({ p, t }, k) => [p[0] + t[1] * sm[k], p[1] - t[0] * sm[k]] as Vec);
+  });
 }
 
 /** ab diesem Winkel (Grad) ist ein Übergang Abbiegen, sonst geradeaus */
@@ -152,42 +314,133 @@ function clearance(line: Vec[], road: { pts: Vec[]; w: number }[], half: number)
   return L * 0.7;
 }
 
+interface Piece {
+  edge: EdgeDef;
+  lane: LaneDef;
+}
+
+/** über Durchgangsknoten vor (bzw. nach) der Kante weiter, bis `need` Meter, nicht über einen Ebenenwechsel */
+function walkPass(from: Piece, need: number, adj: Map<string, EdgeDef[]>, nodeById: Map<string, NodeDef>, forward: boolean, fits: (l: LaneDef) => boolean = () => true): Piece[] {
+  const res: Piece[] = [];
+  let got = from.lane.length, cur = from;
+  while (got < need) {
+    const node = nodeById.get(forward ? cur.edge.to : cur.edge.from);
+    if (node?.kind !== 'pass') break;
+    const nx = (adj.get(node.id) ?? []).find((x) => x.segId !== cur.edge.segId && carLanes(x).length);
+    if (!nx || nx.level !== cur.edge.level) break;
+    const p = forward ? cur.lane.shape[cur.lane.shape.length - 1] : cur.lane.shape[0];
+    const end = (l: LaneDef) => (forward ? l.shape[0] : l.shape[l.shape.length - 1]);
+    // seitlich nächste Spur; fast gleich nah: die mit passendem Pfeil, sonst die rechte
+    const ls = carLanes(nx);
+    const dmin = Math.min(...ls.map((l) => dist(end(l), p)));
+    const near = ls.filter((l) => dist(end(l), p) <= dmin + 0.5);
+    const lane = near.find(fits) ?? near[0];
+    cur = { edge: nx, lane };
+    if (forward) res.push(cur);
+    else res.unshift(cur);
+    got += lane.length;
+  }
+  return res;
+}
+
 /**
- * Spurmitten zu einem Fahrweg verbinden. Abbiegen: beide Seiten zurück, bis sie neben der anderen
- * Fahrbahn liegen (Rampen hängen in OSM in der Mitte der Hauptfahrbahn), dann ein weiter Bogen.
- * Geradeaus mit Versatz: sanftes S über das Achtfache des Versatzes. Zuletzt geglättet.
+ * Gerader Abschnitt aus Spurstücken: an jeder Grenze wird von der alten zur neuen Spur
+ * übergeblendet (beide gerade verlängert), über eine Verziehung von 1:8 (6–40 m) — vor der
+ * Grenze, wenn Spuren dazukommen (die volle Spur beginnt dort), danach, wenn welche wegfallen.
+ * Außerhalb der Verziehungen liegt der Weg genau auf den Spuren.
  */
-function joinLanes(seq: { edge: EdgeDef; lane: LaneDef }[], lead: number): Vec[] {
-  const n = seq.length, last = n - 1;
-  const cutS = new Array<number>(n).fill(0), cutE = new Array<number>(n).fill(0);
-  for (let i = 0; i < last; i++) {
-    const [a, b] = [seq[i], seq[i + 1]];
-    const th = Math.abs(angle(dirEnd(a.lane.shape), dirStart(b.lane.shape)));
-    if (th >= TURN_DEG) {
-      const r = Math.min(15, 12 * Math.tan((th * Math.PI) / 360));
-      const outRoad = carLanes(a.edge).map((l) => ({ pts: extendEnd(l.shape, 30), w: l.width }));
-      const inRoad = carLanes(b.edge).map((l) => ({ pts: extendStart(l.shape, 30), w: l.width }));
-      cutS[i + 1] = Math.max(r, clearance(b.lane.shape, outRoad, b.lane.width / 2));
-      cutE[i] = Math.max(r, clearance(a.lane.shape.slice().reverse(), inRoad, a.lane.width / 2));
-    } else cutS[i + 1] = Math.min(25, Math.max(2, dist(a.lane.shape[a.lane.shape.length - 1], b.lane.shape[0]) * 8));
-  }
-  const parts: (Vec[] | null)[] = seq.map(({ lane }, i) => {
-    const L = lane.length;
-    const r0 = i > 0 ? Math.min(cutS[i], L - 0.6) : 0;
-    const r1 = i < last ? Math.min(cutE[i], L - 0.6) : 0;
-    const s0 = i === 0 ? Math.max(0, L - r1 - lead) : r0;
-    const s1 = i === last ? Math.min(L, r0 + lead) : L - r1;
-    return s1 - s0 > 0.5 ? slicePolyline(lane.shape, s0, s1) : null;
+function runLine(shapes: Vec[][], counts: number[]): { pts: Vec[]; ends: number[] } {
+  const lens = shapes.map(lengthOf);
+  const starts: number[] = [];
+  let total = 0;
+  for (const L of lens) starts.push(total), (total += L);
+  const ends = starts.map((s0, k) => s0 + lens[k]);
+  /** Punkt der Spur k bei Lage u, vor und hinter dem Stück gerade verlängert */
+  const at = (k: number, u: number): Vec => {
+    const sh = shapes[k], L = lens[k];
+    if (u < 0) {
+      const t = dirStart(sh);
+      return [sh[0][0] + t[0] * u, sh[0][1] + t[1] * u];
+    }
+    if (u > L) {
+      const t = dirEnd(sh), e = sh[sh.length - 1];
+      return [e[0] + t[0] * (u - L), e[1] + t[1] * (u - L)];
+    }
+    return pointAt(sh, u).p;
+  };
+  const wins = shapes.slice(1).map((sh, j) => {
+    const k = j + 1, b = starts[k];
+    const e = shapes[k - 1][shapes[k - 1].length - 1], t = dirEnd(shapes[k - 1]);
+    const d = Math.abs(t[0] * (sh[0][1] - e[1]) - t[1] * (sh[0][0] - e[0]));
+    const T = Math.min(40, Math.max(6, d * 8));
+    const kind = Math.sign(counts[k] - counts[k - 1]);
+    const a = Math.max(0, kind > 0 ? b - T : kind < 0 ? b : b - T / 2);
+    return { k, a, z: Math.min(total, Math.max(a + 0.1, a + T)) };
   });
-  const out: Vec[] = [];
-  let prev: Vec[] | null = null;
-  for (const p of parts) {
-    if (!p) continue;
-    if (prev) out.push(...laneCurve(prev[prev.length - 1], dirEnd(prev), p[0], dirStart(p), 3).slice(1, -1));
-    out.push(...p);
-    prev = p;
+  const m = Math.max(2, Math.ceil(total) + 1);
+  const pts = Array.from({ length: m }, (_, i) => {
+    const s = (i * total) / (m - 1);
+    let q = at(0, s);
+    for (const { k, a, z } of wins) {
+      const u = Math.max(0, Math.min(1, (s - a) / (z - a)));
+      const w = u * u * (3 - 2 * u);
+      if (w <= 0) continue;
+      const r = at(k, s - starts[k]);
+      q = [q[0] * (1 - w) + r[0] * w, q[1] * (1 - w) + r[1] * w];
+    }
+    return q;
+  });
+  return { pts, ends };
+}
+
+/**
+ * Spurstücke zu einem Fahrweg verbinden. Gerade Abschnitte mit langen Verziehungen (runLine).
+ * Abbiegen: beide Seiten zurück, bis sie neben der anderen Fahrbahn liegen (Rampen hängen in OSM
+ * in der Mitte der Hauptfahrbahn), dann ein weiter Bogen. Endet die Ausfahrt kurz hinter dem
+ * Einfädeln (Tunnelportal), wird sie für den Bogen gerade verlängert und am Ende abgeschnitten.
+ * Vor der Zufahrt und hinter der Ausfahrt nur `lead` Meter. Zuletzt geglättet.
+ */
+function joinLanes(seq: Piece[], entry: number, exit: number, lead: number): Vec[] {
+  const n = seq.length;
+  const turnAt = seq.slice(0, -1).map((a, i) => Math.abs(angle(dirEnd(a.lane.shape), dirStart(seq[i + 1].lane.shape))) >= TURN_DEG);
+  const runs: { from: number; to: number; pts: Vec[]; ends: number[] }[] = [];
+  for (let i0 = 0, i = 0; i < n; i++)
+    if (i === n - 1 || turnAt[i]) {
+      runs.push({ from: i0, to: i, ...runLine(seq.slice(i0, i + 1).map((p) => p.lane.shape), seq.slice(i0, i + 1).map((p) => carLanes(p.edge).length)) });
+      i0 = i + 1;
+    }
+  const first = runs[0], last = runs[runs.length - 1];
+  const endOf = (r: (typeof runs)[number], i: number) => (i < r.from ? 0 : r.ends[Math.min(r.ends.length - 1, i - r.from)]);
+  const cutS = runs.map(() => 0), cutE = runs.map(() => 0);
+  if (first.to >= entry) cutS[0] = Math.max(0, endOf(first, entry) - lead);
+  let clipAt: Vec | null = null;
+  if (runs.length > 1 && lengthOf(last.pts) < 20) {
+    clipAt = last.pts[last.pts.length - 1];
+    last.pts = extendEnd(last.pts, 25 - lengthOf(last.pts));
+  } else if (last.from <= exit) cutE[runs.length - 1] = Math.max(0, lengthOf(last.pts) - (endOf(last, exit - 1) + lead));
+  for (let k = 0; k + 1 < runs.length; k++) {
+    const [a, b] = [seq[runs[k].to], seq[runs[k + 1].from]];
+    const [pa, pb] = [runs[k].pts, runs[k + 1].pts];
+    const th = Math.abs(angle(dirEnd(pa), dirStart(pb)));
+    const r = Math.min(15, 12 * Math.tan((th * Math.PI) / 360));
+    const outRoad = carLanes(a.edge).map((l) => ({ pts: extendEnd(l.shape, 30), w: l.width }));
+    const inRoad = carLanes(b.edge).map((l) => ({ pts: extendStart(l.shape, 30), w: l.width }));
+    cutS[k + 1] = Math.max(cutS[k + 1], r, clearance(pb, outRoad, b.lane.width / 2));
+    cutE[k] = Math.max(cutE[k], r, clearance(pa.slice().reverse(), inRoad, a.lane.width / 2));
   }
-  return smoothLine(smoothLine(out), 8);
+  let out: Vec[] = [];
+  let prev: Vec[] | null = null;
+  runs.forEach((r, k) => {
+    const L = lengthOf(r.pts);
+    if (L - cutE[k] - cutS[k] <= 0.5) return;
+    const part = slicePolyline(r.pts, cutS[k], L - cutE[k]);
+    if (prev) out.push(...laneCurve(prev[prev.length - 1], dirEnd(prev), part[0], dirStart(part), 3).slice(1, -1));
+    out.push(...part);
+    prev = part;
+  });
+  out = smoothLine(smoothLine(out), 8);
+  if (clipAt) out = slicePolyline(out, 0, nearestOn(out, clipAt).s);
+  return out;
 }
 
 /** gleichmäßig abtasten und gleitend mitteln (Enden bleiben) */

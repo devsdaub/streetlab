@@ -296,10 +296,30 @@ Code: `src/fahrweg.ts` (noch nicht in der App verdrahtet).
 - **Prüfung im Skript** vor jedem Bild: keine Kreuzung zwischen Fahrwegen derselben Zufahrt, keine
   Knicke (über 40° auf 4 m), Abstand der Fahrwege einer Zufahrt, Schlangenlinien. Stand: 0
   Kreuzungen, 0 Knicke; zwei Spuren derselben Fahrbeziehung auf schmaleren Rampen 2,4–2,6 m.
+- **Dritte Runde** (Rückmeldung mit Markierungen im Bild):
+  - *Gegenfahrbahn*: Der Import legt das Ende der Doppelfahrbahn Burgstallstraße mit dem
+    Rampenknoten zusammen (osmdual) und D/H an der B 14 (< 8 m); Süd- und Nordrichtung laufen dort
+    aufeinander zu. Prototyp: Fahrwege im Gegenverkehr weichen nach rechts aus, bis 3 m
+    Mittelstreifen bleiben (so läuft die Mittelinsel bis zum Inselkopf). Eigentliche Lösung im
+    Import (B1): Richtungsfahrbahnen nicht in einem Knoten enden lassen.
+  - *Einfädeln am Treffpunkt*: Laufen zwei Fahrwege auf dieselbe Ausfahrtsspur, schwenkt der
+    kurvigere am ersten Punkt ein, ab dem sie beisammen bleiben (West → Nord in Ost → Nord), statt
+    eine Zusatzspur daneben zu bilden.
+  - *Parallele Spuren*: mehrspurige Fahrbeziehungen werden in der Kreuzung aus einer Leitspur
+    (Innenseite der Kurve) parallel versetzt — sie „kleben“ aneinander.
+  - *Verziehungen*: Fahrwege reichen bis 45 m vor die Zufahrt (über Durchgangsknoten, nicht ins
+    Bauwerk); an Querschnittswechseln wird von Spur zu Spur übergeblendet (1:8, 6–40 m), vor der
+    Grenze, wenn Spuren dazukommen. Tunnel Ost: eine Spur weitet sich ohne Knick auf drei.
+  - *Kurze Ausfahrt* (Westportal 3 m hinter dem Einfädeln): Spur gerade verlängert, Bogen
+    gerechnet, am Portal abgeschnitten — kein Haken mehr.
+  - Unter den Fahrwegen (2 m breiter) zeichnet die alte Darstellung ebenerdig nichts mehr; Spurlinien
+    entstehen zwischen nebeneinander fahrenden Fahrwegen (vor der Haltlinie durchgezogen).
+  - Prüfungen zusätzlich: Fahrweg auf der Gegenfahrbahn (nahezu entgegengesetzt, über 0,5 m
+    Überdeckung) — 0; Abstand der Fahrwege einer Zufahrt ab dem Ende der Zufahrtsspur.
 - Ein Versuch, Spuren über Querschnittswechsel automatisch am Rand auszurichten (Verziehung „neue
   Spur löst sich ab“), hat an der Zufahrt Ost einen Knick in die ganze Straße gebracht, weil OSM
-  die Mittellinie beim Wechsel 1 → 2 → 3 Spuren nicht versetzt; verworfen. Die Aufweitung am
-  Tunnel Ost zeichnet daher noch die alte Darstellung (beidseitig, auf 22 m).
+  die Mittellinie beim Wechsel 1 → 2 → 3 Spuren nicht versetzt; verworfen. Die Aufweitung weitet
+  sich daher beidseitig (wie OSM es hergibt), aber glatt.
 
 Offen bzw. bewusst weggelassen: Fußgängerfurten, Ampelmasten, Sperrflächen an den Gabelungen,
 Gehwege um die Ecken, Luftbild; die Mittelinsel der Burgstallstraße endet zu früh, weil die beiden

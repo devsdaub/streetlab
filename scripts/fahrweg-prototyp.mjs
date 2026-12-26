@@ -79,7 +79,7 @@ for (const x of sn0.nodes.values()) {
 }
 const stripById = new Map();
 for (const r of view.roads) for (const p of [r.profile, ...(r.sections ?? []).map((x) => x.profile)]) for (const st of p) stripById.set(st.id, st);
-const { fahrwege, approaches, exits } = F.fahrwegeDurch(sn0, inside, (id) => stripById.get(id));
+const { fahrwege, approaches, exits } = F.fahrwegeDurch(sn0, inside, (id) => stripById.get(id), 45);
 
 // Himmelsrichtung eines Arms
 const car = (ed) => ed.lanes.filter((l) => l.cls === 'car');
@@ -141,14 +141,15 @@ for (let i = 0; i < fahrwege.length; i++)
     const [fa, fb] = [fahrwege[i], fahrwege[j]];
     if (i === j || fa.from !== fb.from || fa.fromLane === fb.fromLane || (fa.to === fb.to && fa.toLane === fb.toLane)) continue;
     const len = fa.pts.reduce((acc, q, k) => (k ? acc + Math.hypot(q[0] - fa.pts[k - 1][0], q[1] - fa.pts[k - 1][1]) : 0), 0);
-    let min = Infinity;
-    for (let at = 0; at <= len; at += 1) {
+    let min = Infinity, minAt = null;
+    const sEntry = F.nearestOn(fa.pts, edgeById.get(fa.from).lanes.find((l) => l.index === fa.fromLane).shape.at(-1)).s;
+    for (let at = sEntry; at <= len; at += 1) {
       const p = G.pointAt(fa.pts, at).p;
       const h = F.nearestOn(fb.pts, p);
       // nur, solange beide noch nebeneinander fahren (fb nicht am Ende)
-      if (h.s > 0.5 && h.s < fb.pts.reduce((acc, q, k) => (k ? acc + Math.hypot(q[0] - fb.pts[k - 1][0], q[1] - fb.pts[k - 1][1]) : 0), 0) - 0.5) min = Math.min(min, h.d);
+      if (h.s > 0.5 && h.s < fb.pts.reduce((acc, q, k) => (k ? acc + Math.hypot(q[0] - fb.pts[k - 1][0], q[1] - fb.pts[k - 1][1]) : 0), 0) - 0.5 && h.d < min) (min = h.d), (minAt = p);
     }
-    if (min < 0.8 * fa.width && i < j) tooClose.push(`${name(fa)} / ${name(fb)} ${min.toFixed(1)} m`);
+    if (min < 0.8 * fa.width && i < j) tooClose.push(`${name(fa)} / ${name(fb)} ${min.toFixed(1)} m bei ${minAt.map((v) => v.toFixed(0)).join('/')}`);
   }
 /** Richtungswechsel hin und her (Grad über dem, was der Weg insgesamt dreht) */
 const wiggleOf = (pts) => {
@@ -169,6 +170,26 @@ const wiggleOf = (pts) => {
   return ((tv - Math.abs(net)) * 180) / Math.PI;
 };
 const wiggles = fahrwege.map((f) => ({ f, w: wiggleOf(f.pts) })).filter((x) => x.w > 25);
+// Fahrweg auf einer Spur der Gegenrichtung (mehr als 0,5 m Überdeckung)
+const opposite = [];
+for (const f of fahrwege) {
+  const len = f.pts.reduce((acc, q, i) => (i ? acc + Math.hypot(q[0] - f.pts[i - 1][0], q[1] - f.pts[i - 1][1]) : 0), 0);
+  let worst = null;
+  for (let at = 2; at <= len - 2; at += 1) {
+    const { p, t } = G.pointAt(f.pts, at);
+    for (const g of fahrwege) {
+      if (g === f) continue;
+      const h = F.nearestOn(g.pts, p);
+      const over = g.width / 2 + f.width / 2 - h.d;
+      if (over < 0.5) continue;
+      const tl = G.pointAt(g.pts, h.s).t;
+      if (tl[0] * t[0] + tl[1] * t[1] > -0.9) continue;
+      if (!worst || over > worst.over) worst = { over, at, p, edge: name(g) };
+    }
+  }
+  if (worst) opposite.push(`${name(f)} ${worst.over.toFixed(1)} m bei ${worst.at.toFixed(0)} m (gegen ${worst.edge}, ${worst.p.map((v) => v.toFixed(0)).join('/')})`);
+}
+console.log(`Prüfung: ${opposite.length} Fahrwege auf der Gegenfahrbahn${opposite.length ? ' (' + opposite.join('; ') + ')' : ''}`);
 console.log(`Prüfung: ${tooClose.length} zu nahe Fahrwege einer Zufahrt${tooClose.length ? ' (' + tooClose.join(', ') + ')' : ''}; ${wiggles.length} Schlangenlinien über 25°${wiggles.length ? ' (' + wiggles.map((x) => `${name(x.f)} ${x.w.toFixed(0)}°`).join(', ') + ')' : ''}`);
 console.log(`Prüfung: ${sameCross.length} Kreuzungen innerhalb einer Zufahrt${sameCross.length ? ' (' + sameCross.join(', ') + ')' : ''}; ${kinks.length} Knicke über 40° auf 4 m${kinks.length ? ' (' + kinks.map((x) => `${name(x.f)} ${x.k.toFixed(0)}°`).join(', ') + ')' : ''}`);
 
@@ -199,6 +220,9 @@ const interior = F.bandRaster(
   cell,
   { close: 0, minHole: 1e9, minHalf: 1e9 },
 );
+
+// Bereich der Fahrwege (2 m breiter): dort zeichnet die alte Darstellung ebenerdig nichts
+const maskR = F.bandRaster(fahrwege.map((f) => ({ pts: f.pts, width: f.width + 4, flat: true })), box, cell, { close: 0, minHole: 1e9, minHalf: 1e9 });
 
 // ---- Halt- und Wartelinien an den OSM-Ampeln und -Schildern ----
 const bars = [];
@@ -272,7 +296,7 @@ const blendAt = (px, i, c, a) => {
   for (let k = 0; k < 3; k++) px[i * 3 + k] = Math.round(px[i * 3 + k] * (1 - a) + c[k] * a);
 };
 /** Fläche füllen (gerade/ungerade, Ringe in Metern) */
-const fillRings = (px, rings, c, a = 1) => {
+const fillRings = (px, rings, c, a = 1, masked = null) => {
   const pr = rings.map((r) => r.map(toPx));
   let ymin = Infinity, ymax = -Infinity;
   for (const r of pr) for (const p of r) (ymin = Math.min(ymin, p[1])), (ymax = Math.max(ymax, p[1]));
@@ -285,16 +309,17 @@ const fillRings = (px, rings, c, a = 1) => {
       }
     xs.sort((u, v) => u - v);
     for (let k = 0; k + 1 < xs.length; k += 2)
-      for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(W - 1, Math.floor(xs[k + 1] - 0.5)); x++) blendAt(px, y * W + x, c, a);
+      for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(W - 1, Math.floor(xs[k + 1] - 0.5)); x++) if (!masked || !masked(x, y)) blendAt(px, y * W + x, c, a);
   }
 };
 const lngLatRings = (f) => f.geometry.coordinates.map((r) => r.map(L));
-const drawFeatures = (px, list, skip = () => false) => {
+const drawFeatures = (px, list, skip = () => false, masked = null) => {
   const sorted = list.filter((f) => !skip(f)).map((f, i) => ({ f, i })).sort((a, b) => (a.f.properties.rank ?? 0) - (b.f.properties.rank ?? 0) || a.i - b.i);
   for (const { f } of sorted) {
     const c = hex(f.properties.color);
     if (!c || f.geometry.type !== 'Polygon') continue;
-    fillRings(px, lngLatRings(f), c, (f.properties.lv ?? 0) < 0 ? 0.35 : 1);
+    const under = (f.properties.lv ?? 0) < 0;
+    fillRings(px, lngLatRings(f), c, under ? 0.35 : 1, under ? null : masked);
   }
 };
 /** Linie als Kette von Kapseln (Breite in m), wahlweise gestrichelt */
@@ -333,6 +358,8 @@ const drawRaster = (px) => {
       px.set(c, i);
     }
 };
+// Pixel (x, y) im Bereich der Fahrwege
+const inMask = (x, y) => maskR.cls[(H - 1 - y) * W + x] === 1;
 const inInterior = (q) => {
   const gx = Math.floor((q[0] - box[0]) / cell), gy = Math.floor((q[1] - box[1]) / cell);
   return gx >= 0 && gy >= 0 && gx < W && gy < H && interior.cls[gy * W + gx] === 1;
@@ -402,6 +429,40 @@ const drawArrows = (px) => {
     }
   }
 };
+// Spurlinien zwischen nebeneinander laufenden Fahrwegen (gestrichelt, vor der Haltlinie durchgezogen)
+const drawLaneLines = (px) => {
+  for (const f of fahrwege) {
+    const len = f.pts.reduce((acc, q, i) => (i ? acc + Math.hypot(q[0] - f.pts[i - 1][0], q[1] - f.pts[i - 1][1]) : 0), 0);
+    const stops = bars.filter((b) => b.kind === 'stop').map((b) => F.nearestOn(f.pts, b.p)).filter((h) => h.d < 0.6).map((h) => h.s);
+    let run = [], solid = false;
+    const flush = () => {
+      if (run.length > 6) stroke(px, run, 0.13, WHITE, solid ? null : [3, 3]);
+      run = [];
+    };
+    for (let at = 0; at <= len; at += 0.5) {
+      const { p, t } = G.pointAt(f.pts, at);
+      if (inInterior(p)) {
+        flush();
+        continue;
+      }
+      const nrm = [-t[1], t[0]];
+      const q = [p[0] + nrm[0] * f.width, p[1] + nrm[1] * f.width];
+      // links daneben ein Fahrweg gleicher Richtung
+      const near = fahrwege.some((g) => {
+        if (g === f) return false;
+        const h = F.nearestOn(g.pts, q);
+        if (h.d > 0.35 * f.width) return false;
+        const tg = G.pointAt(g.pts, h.s).t;
+        return tg[0] * t[0] + tg[1] * t[1] > 0.97;
+      });
+      const isSolid = stops.some((s0) => at > s0 - 20 && at <= s0);
+      if (!near || isSolid !== solid) flush();
+      solid = isSolid;
+      if (near) run.push([p[0] + (nrm[0] * f.width) / 2, p[1] + (nrm[1] * f.width) / 2]);
+    }
+    flush();
+  }
+};
 const COLORS = { N: hex('#1D9E75'), O: hex('#7F77DD'), W: hex('#D85A30') };
 const drawPaths = (px) => {
   for (const f of fahrwege) {
@@ -426,10 +487,11 @@ drawFeatures(heute, built.markings.features);
 drawFeatures(heute, built.decor.features);
 
 const proto = newCanvas();
-drawFeatures(proto, built.surfaces.features, hidden);
+drawFeatures(proto, built.surfaces.features, hidden, inMask);
 drawRaster(proto);
-drawFeatures(proto, built.markings.features, hiddenMark);
+drawFeatures(proto, built.markings.features, hiddenMark, inMask);
 drawGuides(proto);
+drawLaneLines(proto);
 drawBars(proto);
 drawArrows(proto);
 drawFeatures(proto, built.decor.features, hidden);
