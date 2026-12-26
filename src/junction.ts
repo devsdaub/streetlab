@@ -26,6 +26,7 @@ import {
   type SignRole,
   type LngLat,
   type MarkingStyle,
+  type RoadClass,
   type Strip,
   type StripType,
   type Turn,
@@ -40,6 +41,9 @@ const CURB = '#ece4d8';
 const ACUTE_TRIM = 15;
 /** Länge einer Fußgängerquerung in Fahrtrichtung (m) */
 const CROSSING_LEN = 4;
+/** Eckradius je Straßenart (m); eine Ecke nimmt das Mittel ihrer beiden Arme */
+const CLASS_RADIUS: Record<RoadClass, number> = { motorway: 12, trunk: 12, primary: 10, secondary: 8, tertiary: 7, unclassified: 6, residential: 5, living_street: 4, service: 4 };
+const cornerRadius = (a?: RoadClass, b?: RoadClass) => (a && b ? (CLASS_RADIUS[a] + CLASS_RADIUS[b]) / 2 : 0);
 
 /** Ein Straßenarm, vom Knoten weg gesehen. Offsets: + = links. */
 export interface ArmInput {
@@ -71,6 +75,8 @@ export interface ArmInput {
   internal?: boolean;
   /** Länge ab Knoten, die diesem Knoten zusteht (Rest gehört dem Knoten am anderen Ende) */
   share?: number;
+  /** Straßenart (OSM), für den Eckradius */
+  cls?: RoadClass;
 }
 
 interface ArmStrip {
@@ -433,7 +439,7 @@ export function buildJunction(
     let gap = b.pa - a.pa;
     if (gap <= 0) gap += 2 * Math.PI;
     const { types, wa, wb } = sideLayout(a.left, b.right);
-    const radius = a.hasCw && b.hasCw ? st.radius : 1.5;
+    const radius = a.hasCw && b.hasCw ? (st.radiusByClass && cornerRadius(a.cls, b.cls)) || st.radius : 1.5;
     // Kanten der Ecke: Bordstein (k = 0) und die Grenzen der Seitenstreifen nach außen
     const offs: { offA: number; offB: number; dd: number }[] = [];
     for (let k = 0, da = 0, db = 0; k <= types.length; k++) {

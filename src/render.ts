@@ -692,6 +692,7 @@ function toArm(c: Chain, atStart: boolean, share = c.start && c.end ? c.length /
     sig: `${c.geomKey}|${atStart}|${share.toFixed(3)}|${internal ? 'i' : ''}`,
     ...(node ? { node } : {}),
     ...(internal ? { internal } : {}),
+    ...(part.seg.road.cls ? { cls: part.seg.road.cls } : {}),
     share,
   };
 }

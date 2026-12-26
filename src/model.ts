@@ -228,6 +228,8 @@ export interface JunctionSettings {
   kind: JunctionKind;
   /** Bordsteinradius an den Ecken bzw. Ein-/Ausfahrradius beim Kreisverkehr (m) */
   radius: number;
+  /** Eckradius je Ecke nach Straßenart der beiden Arme (übernommen); radius gilt für Arme ohne Art */
+  radiusByClass?: boolean;
   /** Querung für alle Arme (einzelne Arme können abweichen) */
   crossing: Crossing;
   /** Querung je Arm, Schlüssel = Arm-ID (`Straßenzug:a|b`) */

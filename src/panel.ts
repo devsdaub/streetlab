@@ -674,7 +674,7 @@ export class Panel {
                   )
                 : null,
             ]
-          : [field('Eckradius', slider(st.radius, 1, 20, 0.5, (v) => set({ radius: v })))]),
+          : [field('Eckradius', slider(st.radius, 1, 20, 0.5, (v) => set({ radius: v, radiusByClass: undefined })))]),
       ),
       rb
         ? null

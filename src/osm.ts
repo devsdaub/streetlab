@@ -1228,7 +1228,7 @@ export function osmToRoads(data: OsmData, area: BBox | LngLat[], opts: ConvertOp
   for (const { k, a, p } of crossings) {
     if (junctions[k]) continue;
     const top = Math.max(...a.map((x) => x.rank)), low = Math.min(...a.map((x) => x.rank));
-    const st: JunctionSettings = { ...defaultJunction(), radius: top >= 3 ? 8 : 6, crossing: crossingAt.get(k) ?? 'none' };
+    const st: JunctionSettings = { ...defaultJunction(), radius: top >= 3 ? 8 : 6, radiusByClass: true, crossing: crossingAt.get(k) ?? 'none' };
     const found = ruleAt.get(k) ?? new Map<string, { rule: ControlRule; dist: number }>();
     const own = (x: ArmInfo) => found.get(x.arm)?.rule;
     let roles: Record<string, ArmRole> | null = null;
