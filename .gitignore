@@ -5,4 +5,5 @@ scripts/_*.mjs
 scripts/.build
 scripts/.build-control
 scripts/.build-kreuzung
+scripts/.build-fahrweg
 .vite-*

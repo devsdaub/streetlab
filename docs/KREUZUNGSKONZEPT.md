@@ -271,6 +271,30 @@ Reihenfolge, jeweils mit Prüfstand:
 
 Schritt 1 aus Abschnitt 4 (Zugehörigkeit festhalten) wäre dann überflüssig.
 
+### 6.4 Prototyp B2 (Heslach)
+
+`node scripts/fahrweg-prototyp.mjs <bild.png>` erzeugt drei Bilder: heute | Fläche aus
+Fahrwegen | dieselbe mit Fahrwegen und Konfliktpunkten (ohne Luftbild, Farben wie in der App).
+Code: `src/fahrweg.ts` (noch nicht in der App verdrahtet).
+
+- **Fahrwege** (`fahrwegeDurch`): je Zufahrt Tiefensuche über die inneren Kanten zu allen
+  Ausfahrten, Kehren (> 150°) verworfen, Spuren nach den Pfeilen der Zufahrt, durchgehend bis zur
+  Ausfahrtsspur, an jedem OSM-Knoten mit einem Bogen verbunden. Ergebnis Heslach genau nach Soll:
+  N `W|O|O`, O `N|W|W`, W `O|O|N`, keine Kehre.
+- **Fläche** (`bandRaster`): Spur- und Fahrwegbänder auf 6 cm gerastert und vereinigt, Kerben
+  bis 1,2 m geschlossen (runde Inselköpfe mit Abstand zur Spitze), umschlossene Lücken unter 8 m²
+  oder schmaler als 1,2 m werden Asphalt, größere Inseln (ab 40 m² grün). Heslach: fünf Inseln —
+  die drei Eckdreiecke, Mittelinsel der B 14, Kopf der Burgstallstraßen-Mittelinsel.
+- **Haltlinien** an den OSM-Ampeln auf dem jeweiligen Fahrweg (Nord jetzt hinter der Aufteilung),
+  Wartelinien an Schildern, außer am Mast einer Ampel (bis 5 m). Abbiegepfeile aus den Fahrwegen.
+- **Konfliktpunkte**: Kreuzen bzw. Zusammenführen von Fahrwegen verschiedener Zufahrten.
+
+Offen bzw. bewusst weggelassen: Fußgängerfurten, Ampelmasten, Sperrflächen an den Gabelungen,
+Gehwege um die Ecken, Luftbild; die Mittelinsel der Burgstallstraße endet zu früh, weil die beiden
+OSM-Richtungsfahrbahnen dort fast aneinanderliegen. Welche Knoten die Fahrwege überspannen, nimmt
+der Prototyp noch aus der heutigen Anlage; im Modell entscheidet das der Import einmal (wie weit
+die Spurpfeile reichen), danach nur noch der Nutzer.
+
 Quellen: [Vissim-Konfliktflächen](https://cgi.ptvgroup.com/vision-help/VISSIM_2022_ENG/Content/5_Netzbearbeiten/Konfliktflaechen_modellieren.htm),
 [TxDOT Vissim-Codierung](https://www.txdot.gov/manuals/des/tsp/chapter-13-microsimulation-analysis/13-4-base-model-development/13-4-5-basic-geometry---arterial-coding.html),
 [OpenDRIVE Verbindungsstraßen](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/1.8.0/specification/12_junctions/12_04_connecting_roads.html),
