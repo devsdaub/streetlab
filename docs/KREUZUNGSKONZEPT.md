@@ -1,6 +1,8 @@
 # Kreuzungskonzept — die Kreuzung als eigenes Objekt
 
 Stand 26.12.2026, Ausgang `feat/neubau-anlage` @ 922e0a7. Vorschlag, noch nicht umgesetzt.
+Abschnitt 6 beschreibt die Alternative „Fahrweg-Modell“ (Vorschlag des Nutzers) mit Recherche
+und Empfehlung; sie ersetzt bei Zustimmung die Abschnitte 3 und 4.
 
 Referenz: B 14 / Burgstallstraße / Viereichenhautunnel (Heslach). In der Realität ist das **eine**
 Ampelkreuzung mit drei Zufahrten (Burgstallstraße Nord, B 14 aus dem Tunnel Ost, Burgstallstraße
@@ -200,3 +202,82 @@ realistischer wird es ab Schritt 4–5; Schritt 7 nimmt das Gefrickel aus dem Be
 3. Bestehende Projekte: einmal einfrieren (Schritt 1) genügt, oder sollen sie beim Öffnen neu aus
    OSM erkannt werden?
 4. „Streetcraft Studio“: Link? Ich habe keine verlässliche Quelle gefunden.
+
+## 6. Variante B: Fahrweg-Modell (Vorschlag des Nutzers)
+
+Idee: Es gibt keine Kreuzungsfläche als Objekt, sondern nur die **Fahrwege**. Spurenden werden
+verbunden („oben darf nach links und rechts“ = zwei Fahrwege), Fahrwege dürfen sich kreuzen und
+lassen sich verschieben. Jede Spur ist eine eigene Einheit, die nur an der Nachbarspur „klebt“,
+weil beide zu einer Fahrbahn gehören.
+
+### 6.1 Wer arbeitet so
+
+| Werkzeug | Modell | Bezug zur Idee |
+|---|---|---|
+| PTV Vissim (Standard der Mikrosimulation) | **Strecken** (eine Richtung, n Fahrstreifen) und **Verbindungen** (Fahrweg von Spur zu Spur, frei als Kurve gezogen). Kein Kreuzungsobjekt: wo sich Strecken/Verbindungen überlagern, entsteht automatisch eine **Konfliktfläche**, der man Vorrang gibt. Signalköpfe sitzen an einer Stelle auf einer Spur und gehören zu einer Signalgruppe einer Steuerung. Große Knoten werden üblich mit eigener Strecke je Zufahrt und einer Verbindung je Fahrbeziehung gebaut. | genau die Idee (ohne Flächen) |
+| ASAM OpenDRIVE (Fahrsimulation) | Kreuzung = Menge von **Verbindungsstraßen** (connecting roads), je eine befahrbare Bahn von einer Zufahrtsspur zur Ausfahrt; fehlt eine Verbindung, gibt es keinen Weg. | Fahrwege sind die Kreuzung |
+| MathWorks RoadRunner | Kreuzungen erzeugen **Maneuver Roads** automatisch nach Spurzuordnung; man prüft und korrigiert sie mit dem Maneuver-Werkzeug; Handarbeit bleibt bei Neuberechnung erhalten. Phasen der Ampel zeigen, welche Maneuver Roads fahren. | automatisch + von Hand korrigierbar |
+| Lanelet2 (HD-Karten, KIT/FZI) | Jede Spur ist ein **Lanelet** mit linker und rechter Randlinie. Nachbarn **teilen sich eine Randlinie** (verschiebt man sie, ändern sich beide); Spurwechsel nur über gestrichelte Linie. In der Kreuzung liegen eigene Lanelets, Überschneidungen ergeben die Beziehung „conflicting“; Regeln (Ampel, Vorfahrt) hängen als eigene Objekte an Lanelets. | „jede Spur eigene Einheit, die klebt“ |
+| SUMO netedit | Interne Spuren je Verbindung; Form der Verbindung von Hand setzbar, hängt aber an der Kreuzungsform — Handformen machen laut Liste Ärger. | Gegenbeispiel: Fläche zuerst, Fahrweg abgeleitet |
+| A/B Street / osm2streets | Spuren als eigene Bänder aus OSM; Kreuzungsfläche = Überlappung der Straßen; Doppelfahrbahnen und „Hundebeine“ werden zu einer logischen Kreuzung zusammengelegt. | zeigt die OSM-Hürden |
+
+Ergebnis: Die Idee entspricht dem, womit Fachleute große Kreuzungen simulieren (Vissim) und
+HD-Karten bauen (Lanelet2, OpenDRIVE). Die Kreuzungsfläche als Hauptobjekt (unser heutiger Weg,
+SUMO) gilt dort eher als Quelle von Ärger.
+
+### 6.2 Was das für Streetlab heißt
+
+- **Simulation passt schon**: Das Spurnetz besteht bereits aus Spuren und Fahrwegen
+  (`ConnDef.pts`), Konflikte werden aus sich kreuzenden Fahrwegen bestimmt. Heute werden die
+  Fahrwege aber bei jedem Aufbau neu berechnet und sind nicht bearbeitbar. Im Fahrweg-Modell
+  werden sie gespeichert und sind das, was man zeichnet.
+- **„Was ist eine Kreuzung“ entfällt**: kein Bereich, keine Anlage, keine Schwellen. Es gibt
+  Knoten, Spuren, Fahrwege. Als Gruppe bleibt nur die **Signalanlage** (welche Signalköpfe ein
+  Programm teilen) — ausdrücklich, beim Import aus nahen OSM-Ampeln vorgeschlagen.
+- **Haltlinie = Signalkopf bzw. Wartelinie auf einer Spur** an einer Stelle (aus der
+  OSM-Ampel oder dem Schild), nicht Abstand von einem Knoten.
+- **Vorrang ohne Ampel** je Konfliktpunkt zweier Fahrwege, vorbelegt aus Schildern und Straßenart.
+- **Fläche wird abgeleitet**: Asphalt = Vereinigung der Spurbänder und Fahrwegbänder; kleine
+  Zwickel werden zugefüllt, größere umschlossene Lücken werden Inseln (Prinzip von `gaps.ts`).
+  Inseln stehen dann dort, wo kein Fahrweg fährt — wie in echt. Bordstein und Gehweg laufen um
+  den Außenrand. Weil die Fläche aus denselben Bändern wie die Spuren entsteht, erscheint sie
+  auch beim Herauszoomen zusammen mit den Spuren statt später.
+- **Verbindungen passen** wird prüfbar und reparierbar: der Import legt Fahrwege einmal an
+  (Spurpfeile `turn:lanes` durch die OSM-Maschen bis zur echten Ausfahrt geführt, statt an jedem
+  Teilknoten neu gedeutet); falsche zieht man um, die Handarbeit bleibt.
+- **Jede Spur frei verschiebbar** (Lanelet2-Stil) ist der teure Teil: Datenmodell, Zeichnen,
+  Querschnitt, Gehwege und Import hängen heute am Straßenzug mit Querschnitt. Für die meisten
+  Fälle genügt **„Spur lösen“**: ab einer Stelle läuft eine Spur (oder Spurgruppe) als eigene
+  Fahrbahn weiter (Abbiegestreifen, freier Rechtsabbieger, getrennte Richtungsfahrbahn) und klebt
+  davor an der Nachbarspur.
+
+### 6.3 Empfehlung
+
+**Ja, Fahrweg-Modell** statt Kreuzungsobjekt (Abschnitte 3–4). Es ist einfacher (Heuristik fällt
+weg statt formalisiert zu werden), passt zur Simulation und zu dem, was man sehen und anfassen
+will. Spuren als völlig freie Einheiten erst, wenn „Spur lösen“ nicht reicht.
+
+Reihenfolge, jeweils mit Prüfstand:
+
+| # | Schritt | Nutzen |
+|---|---|---|
+| B0 | Soll-Prüfung Heslach (vorhanden, `kreuzung-test`) bleibt Maßstab | — |
+| B1 | **Verbindungen richtig**: Spurpfeile durch OSM-Maschen bis zur Ausfahrt führen, keine Kehren | wichtigster Punkt, in jedem Modell nötig |
+| B2 | **Prototyp Fläche aus Fahrwegen** für Heslach (Bild, noch ohne Editor) | zeigt früh, ob es realistisch aussieht |
+| B3 | Fahrwege speichern (automatisch/von Hand), Editor: Fahrweg ziehen, Spurenden verbinden, löschen | Gefrickel weg |
+| B4 | Haltlinien/Signalköpfe und Wartelinien als Objekte auf Spuren, Signalanlage als Gruppe, Vorrang je Konfliktpunkt | Haltepunkte wie in echt |
+| B5 | Darstellung: Asphalt aus Bändern, Inseln aus Lücken, Bordstein am Außenrand; Bereiche/Anlagen entfallen | Realismus, Zoom |
+| B6 | „Spur lösen“ | einzelne Fahrbahn verschieben |
+
+Schritt 1 aus Abschnitt 4 (Zugehörigkeit festhalten) wäre dann überflüssig.
+
+Quellen: [Vissim-Konfliktflächen](https://cgi.ptvgroup.com/vision-help/VISSIM_2022_ENG/Content/5_Netzbearbeiten/Konfliktflaechen_modellieren.htm),
+[TxDOT Vissim-Codierung](https://www.txdot.gov/manuals/des/tsp/chapter-13-microsimulation-analysis/13-4-base-model-development/13-4-5-basic-geometry---arterial-coding.html),
+[OpenDRIVE Verbindungsstraßen](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/1.8.0/specification/12_junctions/12_04_connecting_roads.html),
+[RoadRunner addAutomaticManeuvers](https://www.mathworks.com/help/driving/ref/junction.addautomaticmaneuvers.html),
+[Lanelet2-Primitive](https://docs.ros.org/en/jazzy/p/lanelet2_core/doc/LaneletPrimitives.html),
+[Lanelet2-Routing](https://docs.ros.org/en/jazzy/p/lanelet2_routing/),
+[Lanelet2-Paper](https://www.mrt.kit.edu/z/publ/download/2018/Poggenhans2018Lanelet2.pdf),
+[A/B Street Kreuzungsgeometrie](https://a-b-street.github.io/docs/tech/map/importing/geometry.html),
+[osm2streets](https://github.com/a-b-street/osm2streets),
+[SUMO-Liste zu Handformen](https://www.eclipse.org/lists/sumo-user/msg04000.html).
