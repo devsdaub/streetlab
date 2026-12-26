@@ -1616,6 +1616,22 @@ export class RoadRenderer {
     return out;
   }
 
+  /** Nachbarbereiche, mit denen sich ein Bereich zu einer Anlage zusammenfassen ließe */
+  anlageNeighbors(node: string): string[] {
+    const k = this.clusterOf.get(node) ?? node;
+    const out = new Set<string>();
+    for (const m of this.members.get(k) ?? [k]) {
+      if (this.armsAt(m).length < 3) continue;
+      for (const { c } of this.armsAt(m)) {
+        const o = c.start === m ? c.end : c.start;
+        if (!o || o === m || isBoundary(o) || this.armsAt(o).length < 3 || !oneLevel(c) || !shorter(c, ANLAGE_JOIN)) continue;
+        const ok = this.clusterOf.get(o) ?? o;
+        if (ok !== k) out.add(ok);
+      }
+    }
+    return [...out].sort();
+  }
+
   /** Ampel auf einem Verbindungsstück: Haltlinie (OSM) an einem Ende, das kein Stoppschild hat */
   private signalOn(c: Chain, junctions: Record<string, JunctionSettings>): boolean {
     for (const atStart of [true, false]) {

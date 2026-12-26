@@ -49,6 +49,7 @@ import { roadCompareLine, variantsPanel } from './variantpanel';
 import type { VariantView } from './variantview';
 import { downloadSumo, sumoFiles } from './sumo';
 import type { Built } from './render';
+import type { JunctionInfo } from './junction';
 import type { Store } from './store';
 import { TYPE_OPTIONS, profileBar, stripDetails } from './stripeditor';
 import { toast } from './toast';
@@ -634,7 +635,8 @@ export class Panel {
     const outer = info ? new Set(info.arms.map((a) => a.armId)) : null;
     // wirksame Regelung je Arm (aus der Darstellung)
     const ruleAt = new Map(info?.arms.map((a) => [a.armId, a.rule ?? 'rbl']) ?? []);
-    const anySignal = control === 'signals' || Object.values(st.roles ?? {}).includes('signal');
+    const anl = info?.anlage;
+    const anySignal = !!anl || control === 'signals' || Object.values(st.roles ?? {}).includes('signal');
     const arms = members.flatMap((m) => approachesAt(net0, m)).filter((a) => !outer || outer.has(a.armId));
     const laneEdit = this.editor.laneEdit;
     const crossingOptions = Object.entries(CROSSING_LABELS).map(([value, label]) => ({ value: value as Crossing, label }));
@@ -692,7 +694,8 @@ export class Panel {
               'Gilt für alle Zufahrten; einzelne Zufahrten unten abweichend.',
             ),
           ),
-      !rb && anySignal && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, info?.key ?? key) : null,
+      rb ? null : this.anlageGroup(key, info),
+      !rb && anySignal && this.sim ? signalGroup(this.sim, this.store, this.getBuilt, anl?.key ?? info?.key ?? key) : null,
       group(
         'Zufahrten',
         field('Querung (alle)', select(crossingOptions, st.crossing, (v) => set({ crossing: v }), 'crossing')),
@@ -796,6 +799,54 @@ export class Panel {
         ),
       ),
     ];
+  }
+
+  /**
+   * Kreuzungsanlage: Teilknoten mit gemeinsamer Regelung. Trennen = jeder Teilknoten regelt für
+   * sich; Zusammenfassen = mit den nahen Nachbarn (Verbindung bis 80 m) eine Anlage bilden.
+   */
+  private anlageGroup(key: string, info: JunctionInfo | undefined): HTMLElement | null {
+    const built = this.getBuilt();
+    const anl = info?.anlage;
+    const near = !anl && built.renderer ? built.renderer.anlageNeighbors(key) : [];
+    if (!anl && !near.length) return null;
+    const nameOf = (part: string) => {
+      const i = built.junctions?.get(part);
+      const names = new Set((i?.arms ?? []).map((a) => this.store.project.roads.find((r) => r.id === a.roadId)?.name).filter((x): x is string => !!x));
+      return [...names].join(' / ') || 'Knoten';
+    };
+    /** Anlage-Einstellung an allen Knoten der Bereiche setzen bzw. löschen */
+    const mark = (net: Net, part: string, value: 'solo' | 'join' | undefined) => {
+      const area = areaOf(net, part, built.junctions?.get(part));
+      if (!value && !area.settings?.anlage) return;
+      const st: JunctionSettings = { ...defaultJunction(), ...structuredClone(area.settings) };
+      if (value) st.anlage = value;
+      else delete st.anlage;
+      setClusterJunction(net, area.members, st);
+    };
+    return group(
+      'Kreuzungsanlage',
+      h(
+        'p',
+        { class: 'muted small', 'data-info': 'anlage' },
+        anl ? `${anl.parts.length} Teilknoten, ein Signalprogramm: ${anl.parts.map(nameOf).join(' · ')}` : `Regelt für sich; ${near.length} Teilknoten in der Nähe.`,
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        anl
+          ? button('Anlage trennen', () => this.change((net) => anl.parts.forEach((p: string) => mark(net, p, 'solo'))), { kind: 'ghost', action: 'anlage-split', title: 'Jeder Teilknoten regelt wieder für sich' })
+          : button(
+              'Zusammenfassen',
+              () =>
+                this.change((net) => {
+                  mark(net, key, 'join');
+                  for (const p of near) if (areaOf(net, p, built.junctions?.get(p)).settings?.anlage === 'solo') mark(net, p, undefined);
+                }),
+              { kind: 'ghost', action: 'anlage-join', title: 'Mit den nahen Teilknoten eine Anlage bilden (ein Signalprogramm, innen frei)' },
+            ),
+      ),
+    );
   }
 
   /** Straßenenden am Knoten um 1,5 m zurücksetzen — danach sind sie nicht mehr verbunden */
