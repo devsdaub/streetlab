@@ -4,4 +4,5 @@ scripts/_*.mjs
 *.log
 scripts/.build
 scripts/.build-control
+scripts/.build-kreuzung
 .vite-*

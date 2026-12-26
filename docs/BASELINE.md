@@ -87,3 +87,18 @@ Stützpunkt einfügen bzw. entfernen auf einer Brücke verschiebt die Bauwerksgr
 - Stuttgart-Netz nach einer Stunde: Durchsatz und Tempo erfüllt, aber 287 Fahrzeuge warten an
   den Zufahrten (Grenze 100). Vor dem Merge Stillstand (Durchsatz 72 Kfz/h), auf neubau grün;
   die Integration rechnet mit höherer Nachfrage nach Straßenart.
+
+## 12. Kreuzungskonzept: Soll Heslach und Verbindungen (kreuzung-test) — 14 offen
+
+`node scripts/kreuzung-test.mjs` (Schritt 0 aus `docs/KREUZUNGSKONZEPT.md`, 26.12.2026). „ist“ muss
+halten, „soll“ ist das Ziel des Umbaus.
+
+- **Verbindungen Heslach** (wichtigster Punkt): Nord erreicht Ost nicht (die Pfeile `left|left`
+  der Burgstallstraße werden am Teilknoten als Kehre nach Nord gedeutet), Kehren W→W, E→E, N→N,
+  Streifen nicht nach `turn:lanes` (Soll je Zufahrt von rechts: N `W|E|E`, E `N|W|W`, W `E|E|N`).
+  In 10 min fährt niemand Nord → Ost oder West → Nord.
+- Haltlinie Nord 19,9 m vor der Ampel 1126219027 (an der Aufteilung statt hinter ihr).
+- Freie Rechtsabbieger Nord → West und Ost → Nord ohne Wartelinie am Schild.
+- Fünf Teilflächen statt einer; Insel Süd (Rampe West → Nord) fehlt.
+- Verbindungen an Ausschnitten: Vaihingen 2, Stuttgart Mitte 11 Ausfahrtsspuren ohne Zufahrt,
+  Stuttgart Mitte 2 Zufahrtsspuren ohne Verbindung.

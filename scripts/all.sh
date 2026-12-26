@@ -6,6 +6,7 @@ run() { echo "== $1"; node "scripts/$1" "$out" 2>&1 | grep -v "^\s*at " | tail -
 echo "== symbols-test.mjs"; node scripts/symbols-test.mjs 2>&1 | tail -1
 echo "== core-test.mjs"; node scripts/core-test.mjs 2>&1 | grep -v "^ok" | tail -6
 echo "== cluster-test.mjs"; node scripts/cluster-test.mjs 2>&1 | grep -v "^ok" | tail -6
+echo "== kreuzung-test.mjs"; node scripts/kreuzung-test.mjs 2>&1 | grep -v "^ok" | tail -24
 echo "== levels-test.mjs"; node scripts/levels-test.mjs 2>&1 | grep -v "^ok" | tail -8
 echo "== bench-net.mjs"; node scripts/bench-net.mjs 2>&1 | tail -14
 run projects.mjs 4
