@@ -1752,7 +1752,8 @@ export class RoadRenderer {
         }
         const own = ruleAt(a);
         let rule: 'signal' | undefined;
-        if (own !== 'signal') {
+        // ausdrücklich ohne Regelung: bleibt so
+        if (own !== 'signal' && own !== 'none') {
           const ahead = armsOf.get(p)!.filter((b) => b.other && b.outb).map(far);
           if (ahead.some((b) => b && ruleAt(b) === 'signal')) rule = 'signal';
         }

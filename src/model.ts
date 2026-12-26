@@ -220,7 +220,7 @@ export type JunctionKind = 'cross' | 'roundabout' | 'mini';
 export type Control = 'none' | 'stoplines' | 'priority' | 'signals' | 'allstop';
 
 /** Regelung einer Zufahrt (Arm); überschreibt die Vorbelegung des Knotens */
-export type ArmRole = 'signal' | 'main' | 'yield' | 'stop' | 'rbl';
+export type ArmRole = 'signal' | 'main' | 'yield' | 'stop' | 'rbl' | 'none';
 /** Vorfahrt per Schild (für die Simulation) */
 export type SignRole = 'main' | 'yield' | 'stop';
 
@@ -287,6 +287,7 @@ export const ROLE_LABELS: Record<ArmRole, string> = {
   stop: 'Stopp',
   main: 'Vorfahrt',
   rbl: 'Rechts vor links',
+  none: 'Keine Regelung',
 };
 
 /**
