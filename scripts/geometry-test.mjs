@@ -3,6 +3,7 @@
 // (a) Tunnelportal ohne Kreuzung, Spuren laufen durch  (b) Fahrwege beginnen/enden in der Spur
 // (c) keine Fahrwege über Insel, Mittelstreifen, Gehweg  (d) Fahrwege einer Zufahrt kreuzen sich nicht
 // (e) Kreuzungsfläche innerhalb der Hülle der Armenden mit Eckbögen  (f) keine Verbindung zwischen Ebenen
+// (g) keine umschlossenen Lücken (Kartengrund zwischen Flächen) bis 500 m²
 // Aufruf: node scripts/geometry-test.mjs [stelle…] [--list]
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -29,7 +30,9 @@ const AREAS = {
 /** Grenzwerte */
 // over: Überstand über die Hülle (m²), höchstens 15 m² bzw. 10 % der Hülle — Raster 1 m und
 // Querungen am Rand machen einige m² aus, eine formlose Fläche liegt weit darüber
-const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, idle: 40, over: 15, overShare: 0.1 };
+// hole: umschlossene Lücke von 2 bis 500 m², höchstens 2 m² davon unbedeckt; Fugen bis 1 m und
+// Schlitze unter 1,5 m mittlerer Breite zählen nicht
+const LIMIT = { offset: 0.3, angle: 5, inside: 0.5, idle: 40, over: 15, overShare: 0.1, holeMin: 2, holeMax: 500, holeOpen: 2, holeWidth: 1.5 };
 
 // ---------------------------------------------------------------- Geometrie (Meter)
 const cumOf = (q) => q.reduce((c, p, i) => (c.push(i ? c[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0), c), []);
@@ -111,7 +114,7 @@ export function measure(net, data) {
   const sn = buildNetwork(view, built.junctions);
   const sim = new Simulation(sn);
   const L = sn.toLocal;
-  const out = { a: [], b: [], c: [], d: [], e: [], f: [] };
+  const out = { a: [], b: [], c: [], d: [], e: [], f: [], g: [] };
   const name = (c) => `${c.name || 'Straße'}`;
 
   // (a) Tunnelportale: Knoten, an dem Tunnel und Gelände zusammentreffen
@@ -303,6 +306,57 @@ export function measure(net, data) {
     const all = new Set(info.nodes.flatMap((m) => [...levelsAt(m)]));
     if ([...all].some((l) => l < 0) && [...all].some((l) => l > 0)) out.f.push(`Kreuzung verbindet Tunnel und Brücke (${at})`);
   }
+  // (g) Lücken: Raster 0,5 m ohne die Restflächen-Füllung; umschlossen = berührt den Rand nicht
+  {
+    const rings = (pick) => built.surfaces.features.filter((f) => !f.properties.pass && pick(f)).map((f) => f.geometry.coordinates[0].map(L));
+    const base = rings((f) => !f.properties.gap), fill = rings((f) => f.properties.gap);
+    let bb = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const r of base) for (const [x, y] of r) bb = [Math.min(bb[0], x), Math.min(bb[1], y), Math.max(bb[2], x), Math.max(bb[3], y)];
+    const g = 0.5, x0 = bb[0] - 2, y0 = bb[1] - 2, W = Math.ceil((bb[2] - x0 + 2) / g), H = Math.ceil((bb[3] - y0 + 2) / g);
+    const raster = (list) => {
+      const m = new Uint8Array(W * H);
+      for (const r of list) {
+        let ya = Infinity, yb = -Infinity;
+        for (const p of r) (ya = Math.min(ya, p[1])), (yb = Math.max(yb, p[1]));
+        for (let j = Math.max(0, Math.floor((ya - y0) / g)); j <= Math.min(H - 1, Math.ceil((yb - y0) / g)); j++) {
+          const yc = y0 + (j + 0.5) * g, xs = [];
+          for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > yc !== r[k][1] > yc) xs.push(r[i][0] + ((yc - r[i][1]) * (r[k][0] - r[i][0])) / (r[k][1] - r[i][1]));
+          xs.sort((p, q) => p - q);
+          for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.round((xs[k] - x0) / g)); i < Math.min(W, Math.round((xs[k + 1] - x0) / g)); i++) m[j * W + i] = 1;
+        }
+      }
+      return m;
+    };
+    const raw = raster(base), filled = raster(fill);
+    // Fugen bis 1 m schließen
+    const cov = raw.slice();
+    for (let c = 0; c < W * H; c++) if (raw[c]) for (const d of [c % W ? c - 1 : -1, (c + 1) % W ? c + 1 : -1, c - W, c + W]) if (d >= 0 && d < W * H) cov[d] = 1;
+    const lab = new Int32Array(W * H);
+    for (let s = 0, n = 0; s < W * H; s++) {
+      if (cov[s] || lab[s]) continue;
+      const cells = [], st = [s];
+      let edge = false;
+      lab[s] = ++n;
+      while (st.length) {
+        const c = st.pop(), i = c % W, j = (c - i) / W;
+        cells.push(c);
+        if (i === 0 || j === 0 || i === W - 1 || j === H - 1) edge = true;
+        for (const d of [i > 0 ? c - 1 : -1, i < W - 1 ? c + 1 : -1, j > 0 ? c - W : -1, j < H - 1 ? c + W : -1]) if (d >= 0 && !cov[d] && !lab[d]) (lab[d] = n), st.push(d);
+      }
+      // Fläche samt der beim Schließen weggenommenen Randzellen
+      const own = new Set(cells);
+      for (const c of cells) for (const d of [c - 1, c + 1, c - W, c + W]) if (d >= 0 && d < W * H && !raw[d]) own.add(d);
+      const area = own.size * g * g;
+      if (edge || area < LIMIT.holeMin || area > LIMIT.holeMax) continue;
+      // Schlitz (mittlere Breite unter 1,5 m, Treppenrand gekürzt): keine Lücke
+      let rim = 0;
+      for (const c of own) for (const d of [c % W ? c - 1 : -1, (c + 1) % W ? c + 1 : -1, c - W, c + W]) if (!own.has(d)) rim++;
+      if ((2 * area) / ((rim * g) / 1.15) < LIMIT.holeWidth) continue;
+      const open = [...own].filter((c) => !filled[c]).length * g * g;
+      const at = [...own].reduce((a, c) => [a[0] + (c % W), a[1] + Math.floor(c / W)], [0, 0]).map((v, k) => (k ? y0 : x0) + (v / own.size + 0.5) * g);
+      if (open > LIMIT.holeOpen) out.g.push(`Lücke ${area.toFixed(0)} m², davon ${open.toFixed(0)} m² ohne Fläche (${sn.toLngLat(at).map((v) => v.toFixed(5))})`);
+    }
+  }
   perArm.sort((a, b) => a - b);
   return { out, stats: { corridors: Object.keys(net.corridors).length, junctions: seen.size, conns: conns.length, areaMedian: perArm[Math.floor(perArm.length / 2)] ?? 0, areaMax: perArm.at(-1) ?? 0, idle: unusedSum, over: overSum } };
 }
@@ -329,7 +383,7 @@ function rampPair() {
 // ---------------------------------------------------------------- Lauf
 if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
   let failed = 0;
-  const total = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 };
+  const total = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0 };
   for (const [key, area] of Object.entries(AREAS)) {
     if (picks.length && !picks.includes(key)) continue;
     const data = area.data();
@@ -339,7 +393,7 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     for (const k in n) total[k] += n[k];
     const bad = Object.values(n).some((v) => v);
     if (bad) failed++;
-    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m², ungenutzt ${stats.idle} m², Überstand ${stats.over} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f}`);
+    console.log(`${bad ? 'FEHLER' : 'ok    '} ${key}: ${stats.corridors} Straßenzüge, ${stats.junctions} Kreuzungen, ${stats.conns} Fahrwege, Fläche/Arm ${stats.areaMedian.toFixed(0)}…${stats.areaMax.toFixed(0)} m², ungenutzt ${stats.idle} m², Überstand ${stats.over} m² · a${n.a} b${n.b} c${n.c} d${n.d} e${n.e} f${n.f} g${n.g}`);
     for (const [k, v] of Object.entries(out)) for (const x of v.slice(0, list ? 400 : 3)) console.log(`   (${k}) ${x}`);
   }
   // erfundener Fall: Rampe zwischen zwei nahen Kreuzungen
@@ -403,6 +457,6 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     if (bad) failed++;
     console.log(`${bad ? 'FEHLER' : 'ok    '} abbieger: Stuttgart-Mitte ${only} Zufahrten ohne turn:lanes mit eigenem Linksabbieger (mindestens 2)`);
   }
-  console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f}`);
+  console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f} g${total.g}`);
   process.exitCode = failed ? 1 : 0;
 }

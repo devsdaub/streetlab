@@ -1,4 +1,5 @@
 import { islandFeatures } from './islands';
+import { findGaps } from './gaps';
 import type { Feature, FeatureCollection, Polygon } from 'geojson';
 import {
   band,
@@ -1210,6 +1211,17 @@ const URGENT_MAX = 400;
 /** Zahl der Pakete, auf die die Darstellung verteilt wird */
 export const RENDER_CHUNKS = 16;
 /** Paket nach Lage (Zellen von etwa 250 m), damit Änderungen nur wenige Pakete berühren */
+/** Restflächen: Suchweite um die Kreuzungsmitte (m), Rang unter allen Flächen, Raster (Grad) */
+const GAP_REACH = 45;
+const GAP_FAR = 150;
+const GAP_RANK = -40;
+const GAP_GRID = 0.001;
+const gridCells = (b: Box) => {
+  const out: string[] = [];
+  for (let i = Math.floor(b[0] / GAP_GRID); i <= Math.floor(b[2] / GAP_GRID); i++) for (let j = Math.floor(b[1] / GAP_GRID); j <= Math.floor(b[3] / GAP_GRID); j++) out.push(`${i},${j}`);
+  return out;
+};
+
 const chunkAt = (p: LngLat) => {
   const x = Math.floor(p[0] / 0.0035), y = Math.floor(p[1] / 0.0023);
   return (((x * 73856093) ^ (y * 19349663)) >>> 0) % RENDER_CHUNKS;
@@ -1296,6 +1308,12 @@ export class RoadRenderer {
   private draining = false;
   /** außerhalb von build geänderte Einträge (kommen mit dem nächsten build) */
   private late = new Set<string>();
+  /** Restflächen je Kreuzungsbereich: Rechteck, Raster, offene; Flächen-Umriss je Eintrag */
+  private gapBox = new Map<string, Box>();
+  private gapCells = new Map<string, Set<string>>();
+  private staleG = new Set<string>();
+  private itemBox = new Map<string, Box>();
+  private itemCells = new Map<string, Set<string>>();
   /** Zählung der Kreuzungsbereiche (großes Netz): Bereiche mit drei Armen, seither geänderte */
   private counted = new Set<string>();
   private countDirty = new Set<string>();
@@ -1339,6 +1357,11 @@ export class RoadRenderer {
     this.countDirty.clear();
     this.countAll = true;
     this.jCenter.clear();
+    this.gapBox.clear();
+    this.gapCells.clear();
+    this.staleG.clear();
+    this.itemBox.clear();
+    this.itemCells.clear();
   }
 
   /** Züge, die an einem Knoten enden, mit ihrem Ende dort */
@@ -1855,7 +1878,7 @@ export class RoadRenderer {
   get backlog(): number {
     if (!this.queue) this.queue = this.makeQueue();
     while (this.queue.length && !this.isOpen(this.queue[this.queue.length - 1])) this.queue.pop();
-    return this.queue.length;
+    return this.queue.length || this.staleG.size;
   }
 
   /** Dev-Zähler; reset = Zähler für Neuaufbauten zurücksetzen */
@@ -2026,6 +2049,8 @@ export class RoadRenderer {
       while (this.queue.length && performance.now() < deadline) n += this.process(this.queue.pop()!);
       this.draining = false;
     }
+    // Restflächen erst, wenn der Ausschnitt steht
+    if (!this.queue?.length) this.updateGaps(deadline);
     this.dropSignsOnRoad();
     this.evict();
     this.stat.built += n;
@@ -2050,6 +2075,7 @@ export class RoadRenderer {
       this.setItem(key, null);
       if (key[0] === 'c') this.staleC.add(k);
       else if (key[0] === 'j') this.hiddenJ.add(k);
+      else if (key[0] === 'g') continue;
       else {
         this.staleS.add(k);
         this.speedKey.delete(k);
@@ -2298,6 +2324,7 @@ export class RoadRenderer {
     const old = this.items.get(key);
     if (!old && !item) return;
     (this.building ? this.changed : this.late).add(key);
+    if (key[0] === 'j' || key[0] === 'c') this.trackGaps(key, item);
     const oldDriven = this.drivenOf.get(key);
     if (oldDriven) {
       for (const c of oldDriven.cells) {
@@ -2435,6 +2462,125 @@ export class RoadRenderer {
       this.changed.add(key);
     }
     this.recheck.clear();
+  }
+
+  /** Flächen-Umriss eines Eintrags nachführen, betroffene Restflächen vormerken */
+  private trackGaps(key: string, item: Omit<RenderItem, 'key'> | null) {
+    const old = this.itemBox.get(key);
+    if (old) {
+      this.markGaps(old);
+      for (const c of gridCells(old)) this.itemCells.get(c)?.delete(key);
+      this.itemBox.delete(key);
+    }
+    if (key[0] === 'j') {
+      const k = key.slice(2);
+      this.staleGap(k);
+      if (item) this.registerGap(k);
+    }
+    if (!item) return;
+    let b: Box | null = null;
+    for (const f of item.feats.surfaces) {
+      if (f.properties?.pass) continue;
+      for (const [x, y] of (f.geometry as Polygon).coordinates[0]) b = b ? [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)] : [x, y, x, y];
+    }
+    if (!b) return;
+    this.itemBox.set(key, b);
+    for (const c of gridCells(b)) (this.itemCells.get(c) ?? this.itemCells.set(c, new Set()).get(c)!).add(key);
+    this.markGaps(b);
+  }
+
+  private markGaps(b: Box) {
+    for (const c of gridCells(b)) for (const k of this.gapCells.get(c) ?? []) if (overlaps(this.gapBox.get(k)!, b)) this.staleGap(k);
+  }
+
+  /** veraltete Restflächen sofort weg (könnten unter geänderten Flächen hervorschauen) */
+  private staleGap(k: string) {
+    if (this.staleG.has(k)) return;
+    this.staleG.add(k);
+    this.setItem(`g:${k}`, null);
+  }
+
+  /** Suchrechteck eines Kreuzungsbereichs anmelden */
+  private registerGap(k: string) {
+    const p = this.centerOfKey(k);
+    const old = this.gapBox.get(k);
+    if (old) for (const c of gridCells(old)) this.gapCells.get(c)?.delete(k);
+    this.gapBox.delete(k);
+    if (!p) return;
+    const dx = GAP_REACH / (111320 * Math.cos((p[1] * Math.PI) / 180)), dy = GAP_REACH / 111320;
+    const b: Box = [p[0] - dx, p[1] - dy, p[0] + dx, p[1] + dy];
+    this.gapBox.set(k, b);
+    for (const c of gridCells(b)) (this.gapCells.get(c) ?? this.gapCells.set(c, new Set()).get(c)!).add(k);
+  }
+
+  /** Restflächen um geänderte Kreuzungsbereiche neu bestimmen */
+  private updateGaps(deadline: number) {
+    for (const k of this.staleG) {
+      if (performance.now() >= deadline) return;
+      this.staleG.delete(k);
+      const gk = `g:${k}`;
+      const box = this.gapBox.get(k);
+      const p = this.centerOfKey(k);
+      if (!this.items.has(`j:${k}`) || !box || !p) {
+        if (!this.items.has(`j:${k}`)) {
+          for (const c of gridCells(box ?? [0, 0, 0, 0])) this.gapCells.get(c)?.delete(k);
+          this.gapBox.delete(k);
+        }
+        this.setItem(gk, null);
+        continue;
+      }
+      const proj = localProjection(p);
+      const ringsIn = (b: Box) => {
+        const rings: Vec[][] = [];
+        const seen = new Set<string>();
+        for (const c of gridCells(b))
+          for (const key of this.itemCells.get(c) ?? []) {
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (!overlaps(this.itemBox.get(key)!, b)) continue;
+            for (const f of this.items.get(key)?.feats.surfaces ?? []) if (!f.properties?.pass) rings.push((f.geometry as Polygon).coordinates[0].map((q) => proj.fwd(q as LngLat)));
+          }
+        return rings;
+      };
+      // eine Lücke gehört dem nächsten Bereich, in dessen Rechteck sie hineinreicht
+      const mine = (b: [number, number, number, number], at: Vec, hit: (b: [number, number, number, number]) => boolean) => {
+        const gb = [...proj.inv([b[0], b[1]]), ...proj.inv([b[2], b[3]])] as Box;
+        let owner = '', best = Infinity;
+        for (const c of gridCells(gb))
+          for (const o of this.gapCells.get(c) ?? []) {
+            const q = this.centerOfKey(o);
+            const ob = this.gapBox.get(o)!;
+            if (!q || !overlaps(ob, gb)) continue;
+            const [lo, hi] = [proj.fwd([ob[0], ob[1]]), proj.fwd([ob[2], ob[3]])];
+            if (!hit([lo[0], lo[1], hi[0], hi[1]])) continue;
+            const v = proj.fwd(q);
+            const d = Math.hypot(v[0] - at[0], v[1] - at[1]);
+            if (d < best - 1e-6 || (Math.abs(d - best) < 1e-6 && o < owner)) (best = d), (owner = o);
+          }
+        return owner === k;
+      };
+      const R = GAP_REACH;
+      let found = findGaps(ringsIn(box), [-R, -R, R, R], mine);
+      // lange Lücke (Mittelstreifen) am Rand abgeschnitten: zu dieser Seite weiter suchen
+      const lb: Vec = [-R, -R], ub: Vec = [R, R], F = GAP_FAR;
+      for (let it = 0; it < 3 && found.cut; it++) {
+        const c = found.cut, old = [...lb, ...ub].join();
+        if (c & 1) lb[0] = -F;
+        if (c & 4) lb[1] = -F;
+        if (c & 2) ub[0] = F;
+        if (c & 8) ub[1] = F;
+        if ([...lb, ...ub].join() === old) break;
+        found = findGaps(ringsIn([...proj.inv(lb), ...proj.inv(ub)] as Box), [lb[0], lb[1], ub[0], ub[1]], mine);
+      }
+      const surfaces: Feature<Polygon>[] = [];
+      for (const g of found.gaps) {
+        const poly = (r: Vec[], color: string, rank: number) =>
+          surfaces.push({ type: 'Feature', properties: { color, rank, kind: g.kind, gap: true }, geometry: { type: 'Polygon', coordinates: [[...r, r[0]].map(proj.inv)] } });
+        poly(g.curb, g.curbColor, GAP_RANK);
+        for (const r of g.fill) poly(r, g.color, GAP_RANK + 1);
+      }
+      this.setItem(gk, surfaces.length ? { feats: { surfaces, markings: [], decor: [] }, chunk: chunkAt(p), roads: [], nodes: this.members.get(k) ?? [k], box } : null);
+    }
   }
 
   private result(): Built {
