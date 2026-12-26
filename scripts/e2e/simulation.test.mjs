@@ -579,7 +579,7 @@ test('Verkehrslage und Rückstau ein- und ausblenden', { project: mainStreet({ s
     const S = window.__streetlab;
     const t = S.map.getSource('sim-traffic').serialize().data;
     const q = S.map.getSource('sim-queue').serialize().data;
-    return { edges: S.sim.net.edges.length, traffic: t.features.length, slow: t.features.filter((f) => f.properties.level < 0.8).length, queue: q.features.length, qm: q.features.map((f) => f.properties.m) };
+    return { edges: S.sim.net.edges.length, traffic: t.features.length, slow: t.features.filter((f) => (S.map.getFeatureState({ source: 'sim-traffic', id: f.id }).level ?? 1) < 0.8).length, queue: q.features.length, qm: q.features.map((f) => f.properties.m) };
   });
   expect(data.traffic, 'eine Linie je Kante').toBe(data.edges);
   expect(data.slow, 'gestaute Abschnitte').toBeGreaterThan(0);

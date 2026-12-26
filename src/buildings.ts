@@ -1,6 +1,8 @@
 /**
  * 3D-Gebäude aus den Vektorkacheln von OpenFreeMap (OpenMapTiles-Schema, Ebene „building“) mit
- * Schrägansicht. Standardmäßig aus; erst beim Einschalten wird der Server abgefragt.
+ * Schrägansicht. Standardmäßig aus; erst beim Einschalten wird der Server abgefragt. Erst ab
+ * Zoom 15 und nur aus Kacheln ab Stufe 15 (in der Schrägansicht nicht bis zum Horizont).
+ * „Automatisch“: bei schwacher Bildrate ausgeblendet (adaptive Qualität).
  */
 import type { Map as MapLibre } from 'maplibre-gl';
 
@@ -8,13 +10,20 @@ export const BUILDINGS_URL = 'https://tiles.openfreemap.org/planet';
 export const BUILDINGS_LAYER = 'buildings-3d';
 const SOURCE = 'buildings';
 const KEY = 'streetlab.buildings';
+const AUTO_KEY = 'streetlab.buildings.auto';
 const PITCH = 55;
+/** ab diesem Zoom (Karte und Kachel) */
+export const BUILDINGS_MINZOOM = 15;
 
 const DAY = '#d9d3c7';
 const NIGHT = '#3a4157';
 
 export class Buildings {
   private on = false;
+  /** automatisch: bei schwacher Bildrate aus */
+  private autoMode = true;
+  /** von der adaptiven Qualität ausgeblendet */
+  private suppressed = false;
   private darkness = 0;
   private failures = 0;
   private reported = false;
@@ -25,6 +34,7 @@ export class Buildings {
     let stored: string | null = null;
     try {
       stored = localStorage.getItem(KEY);
+      this.autoMode = localStorage.getItem(AUTO_KEY) !== '0';
     } catch {
       /* Standard: aus */
     }
@@ -41,6 +51,39 @@ export class Buildings {
 
   get visible() {
     return this.on;
+  }
+
+  /** an / aus / automatisch (an, bei schwacher Bildrate aus) */
+  get mode(): 'on' | 'off' | 'auto' {
+    return !this.on ? 'off' : this.autoMode ? 'auto' : 'on';
+  }
+
+  setMode(m: 'on' | 'off' | 'auto', animate = true) {
+    if (m !== 'off') {
+      this.autoMode = m === 'auto';
+      try {
+        localStorage.setItem(AUTO_KEY, this.autoMode ? '1' : '0');
+      } catch {
+        /* egal */
+      }
+      this.applySuppressed();
+    }
+    this.setVisible(m !== 'off', animate);
+  }
+
+  /** gerade ausgeblendet (automatisch, schwache Bildrate) */
+  get hidden() {
+    return this.on && this.autoMode && this.suppressed;
+  }
+
+  /** adaptive Qualität: ausblenden bzw. wieder zeigen (nur im Modus „automatisch“) */
+  suppress(v: boolean) {
+    this.suppressed = v;
+    this.applySuppressed();
+  }
+
+  private applySuppressed() {
+    if (this.map.getLayer(BUILDINGS_LAYER)) this.map.setLayoutProperty(BUILDINGS_LAYER, 'visibility', this.autoMode && this.suppressed ? 'none' : 'visible');
   }
 
   /** ein/aus; `animate` = Kamera sanft kippen */
@@ -63,11 +106,13 @@ export class Buildings {
             type: 'fill-extrusion',
             source: SOURCE,
             'source-layer': 'building',
-            minzoom: 14,
-            filter: ['!=', ['get', 'hide_3d'], true],
+            minzoom: BUILDINGS_MINZOOM,
+            layout: { visibility: this.autoMode && this.suppressed ? 'none' : 'visible' },
+            // Kachelstufe: ferne (gröbere) Kacheln der Schrägansicht ohne Gebäude
+            filter: ['all', ['!=', ['get', 'hide_3d'], true], ['>=', ['zoom'], BUILDINGS_MINZOOM]],
             paint: {
               'fill-extrusion-color': this.color(),
-              'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, ['coalesce', ['get', 'render_height'], ['get', 'height'], 9]],
+              'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], BUILDINGS_MINZOOM, 0, BUILDINGS_MINZOOM + 1, ['coalesce', ['get', 'render_height'], ['get', 'height'], 9]],
               'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
               'fill-extrusion-opacity': 0.88,
               'fill-extrusion-vertical-gradient': true,

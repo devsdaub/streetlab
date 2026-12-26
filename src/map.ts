@@ -415,7 +415,46 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 160 }), 'bottom-right');
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
+  lazyClipMasks(map);
   return map;
+}
+
+/**
+ * Kachelmasken (Stencil) erst zeichnen, wenn eine Ebene wirklich in eine Kachel zeichnet.
+ * MapLibre zeichnet sie bei jedem Quellenwechsel zwischen zwei Ebenen für alle Kacheln der Quelle —
+ * bei den Paketen (Quellen wechseln von Ebene zu Ebene) und im Durchgang für Deckendes, in dem
+ * unsere Flächen gar nicht zeichnen, Tausende Aufrufe je Bild. Bild bleibt gleich: dieselben
+ * Masken, nur ohne die nie benutzten.
+ */
+function lazyClipMasks(map: maplibregl.Map) {
+  type Layer = { source: string; isTileClipped(): boolean };
+  const P = (map as unknown as { painter?: Record<string, any> }).painter;
+  if (!P || typeof P._renderTileClippingMasks !== 'function' || typeof P.stencilModeForClipping !== 'function') return;
+  const masks = P._renderTileClippingMasks.bind(P) as (l: Layer, ids: unknown[]) => void;
+  const clip = P.stencilModeForClipping.bind(P) as (id: unknown) => unknown;
+  let pending: [Layer, unknown[]] | null = null;
+  const lazy = (layer: Layer, ids: unknown[]) => {
+    if (!layer.isTileClipped() || !ids?.length) return;
+    // Masken dieser Quelle liegen schon: nichts nachzuholen
+    if (P.currentStencilSource === layer.source) pending = null;
+    else pending = [layer, ids];
+  };
+  const lazyClip = (id: unknown) => {
+    if (pending) {
+      const [layer, ids] = pending;
+      pending = null;
+      masks(layer, ids);
+    }
+    return clip(id);
+  };
+  P._renderTileClippingMasks = lazy;
+  P.stencilModeForClipping = lazyClip;
+  // Tests: Bild mit und ohne Aufschub vergleichen
+  P.lazyMasks = (on: boolean) => {
+    P._renderTileClippingMasks = on ? lazy : masks;
+    P.stencilModeForClipping = on ? lazyClip : clip;
+    pending = null;
+  };
 }
 
 export function setData(map: maplibregl.Map, source: string, data: FeatureCollection) {
@@ -459,6 +498,19 @@ export function setDesignOpacity(map: maplibregl.Map, opacity: number) {
   for (const id of TUNNEL_LAYERS) map.setPaintProperty(id, 'fill-opacity', opacity * TUNNEL_OPACITY);
   for (const id of SHADOW_LAYERS) map.setPaintProperty(id, 'line-opacity', opacity * SHADOW_OPACITY);
   for (const id of AA_LAYERS) map.setPaintProperty(id, 'line-opacity', opacity);
+}
+
+/**
+ * Adaptive Qualität: Dekor (Bäume, parkende Autos, Ausstattung), weiche Schatten und
+ * Kantenglättung der Pakete ein- oder ausblenden; Tunnel bleiben unberührt.
+ */
+export function setQualityLayers(map: maplibregl.Map, on: { decor: boolean; shadows: boolean; aa: boolean }) {
+  const vis = (ids: string[], v: boolean) => {
+    for (const id of ids) if (map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== (v ? 'visible' : 'none')) map.setLayoutProperty(id, 'visibility', v ? 'visible' : 'none');
+  };
+  vis([...CHUNK_IDS, 'b1', 'b2'].map((c) => `decor-${c}`), on.decor);
+  vis([...SHADOW_LAYERS, 'bshadow-b1', 'bshadow-b2'], on.shadows);
+  vis(AA_LAYERS, on.aa);
 }
 
 /** Deckkraft des Entwurfs (Vorher/Nachher) */

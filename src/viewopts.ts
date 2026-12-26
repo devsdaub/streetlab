@@ -4,6 +4,7 @@
  */
 import type { Map as MapLibre } from 'maplibre-gl';
 import { Buildings } from './buildings';
+import { Quality, QUALITY_STEPS } from './quality';
 import { DAY_LABELS, Daylight, type DayMode } from './daylight';
 import type { StreetLabels } from './labels';
 import type { Palette } from './palette';
@@ -29,6 +30,9 @@ export function mountViewOptions(ctx: ViewContext) {
   const buildings = new Buildings(map);
   const recorder = new Recorder(map);
   recorder.fileName = () => store.fileBase();
+  // adaptive Qualität während der Simulation
+  const quality = new Quality(map, sim, buildings);
+  quality.onChange = () => panel.render();
 
   // Dunkelheit an Fahrzeuge und Gebäude weitergeben
   const shareDark = (d: number) => {
@@ -63,6 +67,10 @@ export function mountViewOptions(ctx: ViewContext) {
   };
   const setBuildings = (v: boolean) => {
     buildings.setVisible(v);
+    panel.render();
+  };
+  const setBuildingsMode = (m: 'on' | 'auto') => {
+    buildings.setMode(m);
     panel.render();
   };
 
@@ -100,7 +108,21 @@ export function mountViewOptions(ctx: ViewContext) {
     ),
     toggle('Straßennamen', labels.visible, setLabels, 'labels'),
     toggle('3D-Gebäude', buildings.visible, setBuildings, 'buildings'),
+    buildings.visible
+      ? segmented<'on' | 'auto'>(
+          [
+            { value: 'on', label: 'Immer', title: '3D-Gebäude immer zeigen' },
+            { value: 'auto', label: 'Automatisch', title: 'Bei schwacher Bildrate während der Simulation ausblenden' },
+          ],
+          buildings.mode === 'auto' ? 'auto' : 'on',
+          setBuildingsMode,
+          'buildings-mode',
+        )
+      : null,
     buildings.visible ? h('p', { class: 'muted small', 'data-notice': 'buildings' }, 'Gebäude von OpenFreeMap. Rechte Maustaste oder Strg + Ziehen dreht und kippt die Ansicht.') : null,
+    quality.level > 0
+      ? h('p', { class: 'muted small', 'data-notice': 'quality' }, `Bildrate schwach: Darstellung vereinfacht (${QUALITY_STEPS.slice(1, quality.level + 1).join(', ')}).`)
+      : null,
   ];
   panel.extraExport = () => [
     recorder.recording
@@ -126,5 +148,5 @@ export function mountViewOptions(ctx: ViewContext) {
     { id: 'record-stop', label: 'Aufnahme beenden und speichern', group: 'Export', icon: 'stop', when: () => recorder.recording, run: () => void stopRec() },
   );
 
-  return { daylight, buildings, recorder };
+  return { daylight, buildings, recorder, quality };
 }

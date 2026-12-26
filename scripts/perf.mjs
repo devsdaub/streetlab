@@ -2,11 +2,16 @@
 // zoomen, Knoten ziehen, Straße zeichnen, Rückgängig, Speichern, Speicher, Simulation.
 // Aufruf: PORT=5332 node scripts/perf.mjs [--nets s2k,s10k,s30k,osm10k,osm30k] [--sim 1000,5000,10000]
 //         [--json datei] [--label text]
+//         Szenario wie beim Nutzer (Simulation, Zeitraffer, Schrägansicht, 3D-Gebäude, Luftbild):
+//         --scenario sim3d [--nets osm3k,osm10k] [--vehicles 3000] [--speeds 1,10,60] [--secs 8]
+//         [--views flat,tilt,tilt-b] [--soak 600]  (Kacheln echt, auf Platte zwischengespeichert)
 // Netze: sN = synthetisches Stadtraster mit etwa N Straßenzügen, osmN = OSM-Ausschnitt mehrfach.
 process.env.PORT ??= '5332';
 const { startServer, openApp, closeBrowser, defaultOut } = await import('./e2e/lib.mjs');
 const { synthDoc, osmDoc } = await import('./perfnet.mjs');
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -19,6 +24,7 @@ const simNet = opt('--sim-net', 's2k');
 const jsonOut = opt('--json', null);
 const label = opt('--label', '');
 const LIMIT = +opt('--limit', 300000);
+const scenario = opt('--scenario', '');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const q = (arr, p) => {
@@ -400,6 +406,288 @@ async function measureSim(name, doc, counts) {
   return { startMs: out.startMs, runs: [...out], error: out.error };
 }
 
+
+// ---------------------------------------------------------------- Szenario sim3d
+
+/** WebGL-Zähler und Nachrichten des Simulations-Workers (vor dem App-Code) */
+function installGpuProbes() {
+  const w = window;
+  const G = (w.__gpu = { buffers: new Map(), textures: 0, draws: 0, inst: 0, up: 0, drawn: 0, msgs: 0, bytes: 0, frameMsgs: 0, workMs: 0, steps: 0 });
+  let id = 0;
+  for (const C of [w.WebGLRenderingContext, w.WebGL2RenderingContext]) {
+    if (!C) continue;
+    const P = C.prototype;
+    const wrap = (name, f) => {
+      const o = P[name];
+      if (o) P[name] = function (...a) { return f.call(this, o, a); };
+    };
+    wrap('createBuffer', function (o, a) {
+      const b = o.apply(this, a);
+      if (b) (b.__id = ++id), G.buffers.set(b.__id, 0);
+      return b;
+    });
+    wrap('deleteBuffer', function (o, a) {
+      if (a[0]?.__id) G.buffers.delete(a[0].__id);
+      return o.apply(this, a);
+    });
+    wrap('bindBuffer', function (o, a) {
+      (this.__bound ??= {})[a[0]] = a[1];
+      return o.apply(this, a);
+    });
+    wrap('bufferData', function (o, a) {
+      const b = this.__bound?.[a[0]];
+      const n = typeof a[1] === 'number' ? a[1] : a[1]?.byteLength ?? 0;
+      if (b?.__id) G.buffers.set(b.__id, n);
+      G.up += n;
+      return o.apply(this, a);
+    });
+    wrap('bufferSubData', function (o, a) {
+      G.up += a[2]?.byteLength ?? 0;
+      return o.apply(this, a);
+    });
+    wrap('createTexture', function (o, a) {
+      G.textures++;
+      return o.apply(this, a);
+    });
+    wrap('deleteTexture', function (o, a) {
+      if (a[0]) G.textures--;
+      return o.apply(this, a);
+    });
+    for (const n of ['drawArrays', 'drawElements']) wrap(n, function (o, a) { G.draws++; return o.apply(this, a); });
+    for (const n of ['drawArraysInstanced', 'drawElementsInstanced']) wrap(n, function (o, a) { G.draws++; G.inst++; return o.apply(this, a); });
+  }
+  // Bilder mit Zeichenaufrufen
+  let d0 = 0;
+  const tick = () => {
+    if (G.draws !== d0) G.drawn++;
+    d0 = G.draws;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  const W = w.Worker;
+  w.Worker = class extends W {
+    constructor(u, o) {
+      super(u, o);
+      if (!String(u).includes('simworker')) return;
+      this.addEventListener('message', (e) => {
+        const m = e.data;
+        G.msgs++;
+        let n = 0;
+        for (const v of Object.values(m)) n += v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? v.byteLength : v && typeof v === 'object' ? JSON.stringify(v).length : 8;
+        G.bytes += n;
+        if (m.t === 'frame') (G.frameMsgs++, (G.workMs += m.ms), (G.steps += Math.round(m.done * 10)));
+      });
+    }
+  };
+}
+
+/** Kacheln (Luftbild, Gebäude) echt laden und auf Platte zwischenspeichern: gleiche Daten in jedem Lauf */
+async function realTiles(page) {
+  const dir = join(process.cwd(), 'scripts', '.build', 'tilecache');
+  mkdirSync(dir, { recursive: true });
+  const stats = { hit: 0, miss: 0, fail: 0 };
+  await page.route(/(tiles\.openfreemap\.org|server\.arcgisonline\.com)/, async (route) => {
+    const url = route.request().url();
+    const f = join(dir, createHash('sha1').update(url).digest('hex'));
+    try {
+      if (existsSync(f + '.json')) {
+        const meta = JSON.parse(readFileSync(f + '.json', 'utf8'));
+        stats.hit++;
+        return await route.fulfill({ status: meta.status, contentType: meta.type, headers: { 'access-control-allow-origin': '*' }, body: meta.status === 200 ? readFileSync(f) : '' });
+      }
+      const r = await route.fetch({ timeout: 30000 });
+      const body = await r.body();
+      const meta = { status: r.status(), type: r.headers()['content-type'] ?? 'application/octet-stream' };
+      if (meta.status === 200 || meta.status === 204 || meta.status === 404) {
+        writeFileSync(f, body);
+        writeFileSync(f + '.json', JSON.stringify(meta));
+      }
+      stats.miss++;
+      return await route.fulfill({ status: meta.status, contentType: meta.type, headers: { 'access-control-allow-origin': '*' }, body });
+    } catch {
+      stats.fail++;
+      return route.abort().catch(() => {});
+    }
+  });
+  return stats;
+}
+
+async function workerHeap(page) {
+  for (const wk of page.workers()) if (wk.url().includes('simworker')) return r0(((await wk.evaluate(() => performance.memory?.usedJSHeapSize ?? 0).catch(() => 0)) || 0) / 1048576);
+  return null;
+}
+
+async function gcHeap(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('HeapProfiler.collectGarbage');
+  const { usedSize } = await cdp.send('Runtime.getHeapUsage');
+  await cdp.detach();
+  return r1(usedSize / 1048576);
+}
+
+/** Ansicht: flach, geneigt (60°), geneigt mit 3D-Gebäuden */
+async function setView(page, view, center) {
+  await page.evaluate(async ([view, center]) => {
+    const S = window.__streetlab;
+    const b = S.buildings;
+    const want = view === 'tilt-b';
+    if (b.mode !== undefined) b.setMode?.(want ? 'on' : 'off');
+    else if (b.visible !== want) b.setVisible(want, false);
+    S.map.jumpTo({ center, zoom: 16.5, pitch: view === 'flat' ? 0 : 60, bearing: view === 'flat' ? 0 : 30 });
+  }, [view, center]);
+  // Kacheln laden lassen (höchstens 25 s)
+  await page.waitForFunction(() => window.__streetlab.map.areTilesLoaded(), null, { timeout: 25000, polling: 250 }).catch(() => {});
+  await sleep(1500);
+}
+
+/** eine Messung: Bildzeiten, lange Tasks, Rate, Zeichenaufrufe, Puffer, Worker-Nachrichten */
+const sample = (page, secs) =>
+  page.evaluate(
+    (secs) =>
+      new Promise((res) => {
+        const S = window.__streetlab, v = S.sim, G = window.__gpu;
+        const fr = [];
+        let last = performance.now();
+        const t0 = last, s0 = v.stats?.time ?? 0, lt0 = __perf.long.length;
+        const g0 = { msgs: G.msgs, bytes: G.bytes, fm: G.frameMsgs, up: G.up, draws: G.draws, inst: G.inst, drawn: G.drawn, workMs: G.workMs, steps: G.steps };
+        const f = (now) => {
+          fr.push(now - last);
+          last = now;
+          if (now - t0 < secs * 1000) return requestAnimationFrame(f);
+          const wall = (now - t0) / 1000;
+          fr.sort((a, b) => a - b);
+          const long = __perf.long.slice(lt0);
+          const nd = Math.max(1, G.drawn - g0.drawn);
+          let bufBytes = 0;
+          for (const n of G.buffers.values()) bufBytes += n;
+          const layers = [v.layerDown, v.layer, v.layerUp];
+          res({
+            p50: fr[Math.floor(fr.length / 2)],
+            p95: fr[Math.floor(fr.length * 0.95)],
+            max: fr[fr.length - 1],
+            fps: fr.length / wall,
+            long: long.length,
+            longMax: long.reduce((m, l) => Math.max(m, l.d), 0),
+            rate: ((v.stats?.time ?? 0) - s0) / wall,
+            effective: v.effective,
+            vehicles: v.stats?.vehicles ?? 0,
+            draws: (G.draws - g0.draws) / nd,
+            instDraws: (G.inst - g0.inst) / nd,
+            drawnVehicles: layers.reduce((a, l) => a + (l.drawn ?? 0), 0),
+            buffers: G.buffers.size,
+            bufMB: bufBytes / 1048576,
+            textures: G.textures,
+            upMBs: (G.up - g0.up) / 1048576 / wall,
+            msgHz: (G.msgs - g0.msgs) / wall,
+            frameHz: (G.frameMsgs - g0.fm) / wall,
+            msgKBs: (G.bytes - g0.bytes) / 1024 / wall,
+            // Rechenzeit des Workers je Wandsekunde und je Schritt
+            workBusy: (G.workMs - g0.workMs) / 10 / wall,
+            stepMs: (G.workMs - g0.workMs) / Math.max(1, G.steps - g0.steps),
+            heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
+            quality: S.quality?.level ?? null,
+          });
+        };
+        requestAnimationFrame(f);
+      }),
+    secs,
+  );
+
+async function measureSim3d(name, doc) {
+  const vehicles = +opt('--vehicles', 3000);
+  const speeds = opt('--speeds', '1,10,60').split(',').map(Number);
+  const views = opt('--views', 'flat,tilt,tilt-b').split(',');
+  const secs = +opt('--secs', 8);
+  const soak = +opt('--soak', 0);
+  const res = { net: name, corridors: Object.keys(doc.net.corridors).length, runs: [] };
+  console.log(`\n== Szenario sim3d auf ${name}: ${res.corridors} Straßenzüge, ${vehicles} Fahrzeuge`);
+  const h = await openApp(`perf-sim3d-${name}`, { project: null, viewport: { width: 1400, height: 900 } });
+  const { page } = h;
+  page.setDefaultTimeout(LIMIT);
+  const tiles = await realTiles(page);
+  page.on('pageerror', (e) => console.log('  [Seitenfehler]', e.message.slice(0, 200)));
+  page.on('crash', () => console.log('  [Seite abgestürzt]'));
+  page.on('framenavigated', (f) => f === page.mainFrame() && console.log(`  [Navigation${h.app.reloading ? ', erwartet' : ''}]`));
+  await page.addInitScript(installProbes);
+  await page.addInitScript(installGpuProbes);
+  h.app.reloading = true;
+  await page.reload();
+  await page.waitForFunction(() => window.__streetlab?.settled && window.__gpu, null, { timeout: LIMIT });
+  h.app.reloading = false;
+  try {
+    await page.evaluate(async (doc) => {
+      await window.__streetlab.store.importDoc({ ...doc, basemap: 'sat', sim: { flow: 120, profile: 'konstant', prefill: false } });
+      await window.__streetlab.settled(600000);
+    }, doc);
+    const center = doc.view.center;
+    // feste Qualität für vergleichbare Zahlen (adaptiv nur im Dauerlauf mit --adaptive)
+    const adaptive = args.includes('--adaptive');
+    await page.evaluate((on) => {
+      const Q = window.__streetlab.quality;
+      if (Q) (Q.enabled = on), Q.set(0);
+    }, adaptive);
+    await page.evaluate((c) => void window.__streetlab.map.jumpTo({ center: c, zoom: 16.5 }), center);
+    await settled(page);
+    // ---- Start: Netz aufbauen, Worker, erstes Bild
+    const st = await page.evaluate(async () => {
+      const S = window.__streetlab;
+      __perf.long = [];
+      const t0 = performance.now();
+      S.sim.start();
+      const tSync = performance.now() - t0;
+      while (!S.sim.stats && performance.now() - t0 < 600000 && !S.sim.error) await new Promise((r) => setTimeout(r, 20));
+      return { ms: performance.now() - t0, sync: tSync, longMax: __perf.long.reduce((m, l) => Math.max(m, l.d), 0), error: S.sim.error };
+    });
+    res.startMs = r0(st.ms);
+    res.startSyncMs = r0(st.sync);
+    res.startLongMax = r0(st.longMax);
+    console.log(`  Start: ${res.startMs} ms bis zum ersten Bild (davon ${res.startSyncMs} ms im Aufruf, längste Sperre ${res.startLongMax} ms)${st.error ? ' FEHLER ' + st.error.slice(0, 200) : ''}`);
+    await page.evaluate((n) => window.__streetlab.sim.populate(n), vehicles);
+    await page.waitForFunction((n) => window.__streetlab.sim.stats?.vehicles >= n * 0.8, vehicles, { timeout: 120000 }).catch(() => {});
+    for (const view of views) {
+      await setView(page, view, center);
+      for (const speed of speeds) {
+        await page.evaluate((s) => (window.__streetlab.sim.speed = s), speed);
+        await sleep(2000);
+        const m = await sample(page, secs);
+        const run = { view, speed, ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? (Math.abs(v) >= 10 ? r0(v) : r1(v)) : v])) };
+        res.runs.push(run);
+        console.log(`  ${view.padEnd(6)} ${String(speed).padStart(2)}× Bild p50 ${run.p50} / p95 ${run.p95} / max ${run.max} ms, lange Tasks ${run.long} (max ${run.longMax} ms), Rate ${run.rate}× (Anzeige ${run.effective}×), ${run.vehicles} Fz (${run.drawnVehicles} gez.), Aufrufe/Bild ${run.draws} (inst. ${run.instDraws}), Puffer ${run.buffers} (${run.bufMB} MB), Texturen ${run.textures}, Hochladen ${run.upMBs} MB/s, Worker ${run.msgHz} Nachr./s (${run.frameHz} Bilder), ${run.msgKBs} KB/s, ausgelastet ${run.workBusy} %, Schritt ${run.stepMs} ms, Heap ${run.heapMB} MB, Qualität ${run.quality}`);
+      }
+    }
+    res.heapEnd = await gcHeap(page);
+    res.workerHeap = await workerHeap(page);
+    console.log(`  Heap nach GC: Hauptthread ${res.heapEnd} MB, Simulations-Worker ${res.workerHeap} MB`);
+    if (soak) {
+      // Dauerlauf: 10× geneigt mit Gebäuden, Heap je Minute
+      await setView(page, 'tilt-b', center);
+      await page.evaluate(() => (window.__streetlab.sim.speed = 10));
+      const pts = [];
+      const t0 = Date.now();
+      let lastLong = await page.evaluate(() => __perf.long.length);
+      while (Date.now() - t0 < soak * 1000) {
+        const m = await sample(page, Math.min(20, soak));
+        const heap = await gcHeap(page);
+        const wh = await workerHeap(page);
+        const longs = await page.evaluate((n) => __perf.long.slice(n).map((l) => l.d), lastLong);
+        lastLong += longs.length;
+        pts.push({ t: r0((Date.now() - t0) / 1000), heap, worker: wh, p95: r1(m.p95), long: longs.length, longMax: r0(Math.max(0, ...longs)), buffers: m.buffers, bufMB: r1(m.bufMB), textures: m.textures, vehicles: m.vehicles, rate: r1(m.rate) });
+        const p = pts.at(-1);
+        console.log(`  Dauerlauf ${p.t} s: Heap ${p.heap} MB, Worker ${p.worker} MB, Bild p95 ${p.p95} ms, lange Tasks ${p.long} (max ${p.longMax} ms), Puffer ${p.buffers} (${p.bufMB} MB), Texturen ${p.textures}, ${p.vehicles} Fz, Rate ${p.rate}×`);
+      }
+      res.soak = pts;
+    }
+  } catch (e) {
+    res.error = (e?.message ?? String(e)).split('\n')[0];
+    console.log(`  ABBRUCH: ${res.error}`);
+    if (process.env.PERF_DEBUG) console.log(e?.stack);
+  } finally {
+    console.log(`  Kacheln: ${tiles.hit} aus dem Zwischenspeicher, ${tiles.miss} geladen, ${tiles.fail} fehlgeschlagen`);
+    await h.close();
+  }
+  return res;
+}
+
 const docOf = async (name) => {
   const m = name.match(/^(s|osm)(\d+)(k?)$/);
   if (!m) throw new Error(`unbekanntes Netz ${name}`);
@@ -414,16 +702,38 @@ try {
   // Vite bündelt Abhängigkeiten beim ersten Aufruf und lädt dann neu — vorher einmal öffnen
   const warm = await openApp('perf-warm', { project: null });
   await sleep(3000);
+  if (scenario === 'sim3d') {
+    // Worker und Gebäude einmal laden: Vite bündelt dabei nach und lädt die Seite neu
+    warm.app.reloading = true;
+    await warm.page.evaluate(async (doc) => {
+      await window.__streetlab.store.importDoc(doc);
+      await window.__streetlab.settled(60000);
+      window.__streetlab.sim.start();
+    }, synthDoc(60)).catch(() => {});
+    await sleep(6000);
+  }
   await warm.close();
-  for (const name of nets) results.nets.push(await measureNet(name, await docOf(name)));
-  if (simCounts.length) results.sim = await measureSim(simNet, await docOf(simNet), simCounts);
+  if (scenario === 'sim3d') {
+    results.sim3d = [];
+    for (const name of opt('--nets', 'osm3k,osm10k').split(',')) results.sim3d.push(await measureSim3d(name, await docOf(name)));
+  } else {
+    for (const name of nets) results.nets.push(await measureNet(name, await docOf(name)));
+    if (simCounts.length) results.sim = await measureSim(simNet, await docOf(simNet), simCounts);
+  }
 } finally {
+  if (process.env.PERF_DEBUG) console.log(server.log().slice(-3000));
   await closeBrowser();
   await server.stop();
 }
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify(results, null, 1));
 
 // ---- Tabelle
+if (results.sim3d) {
+  console.log(`\n| Netz | Ansicht | Zeitraffer | Bild p50 / p95 (ms) | lange Tasks (max ms) | erreicht | Fahrzeuge | Aufrufe/Bild | Puffer (MB) | Worker KB/s |`);
+  console.log('|---|---|---|---|---|---|---|---|---|---|');
+  for (const n of results.sim3d) for (const r of n.runs) console.log(`| ${n.net} | ${r.view} | ${r.speed}× | ${r.p50} / ${r.p95} | ${r.long} (${r.longMax}) | ${r.rate}× | ${r.vehicles} | ${r.draws} | ${r.buffers} (${r.bufMB}) | ${r.msgKBs} |`);
+  for (const n of results.sim3d) console.log(`${n.net}: Start ${n.startMs} ms (Sperre ${n.startLongMax} ms), Heap ${n.heapEnd} MB, Worker ${n.workerHeap} MB${n.error ? ', Abbruch: ' + n.error : ''}`);
+}
 const cell = (v) => (v === undefined || v === null || Number.isNaN(v) ? '–' : v);
 console.log(`\n| Netz | Straßenzüge | Öffnen (ms) | längste Sperre (ms) | Verschieben/Zoomen Bild p50 / p95 (ms) | lange Tasks | Ziehen Latenz p50 / p95 (ms) | Zeichnen (ms) | Rückgängig (ms) | Speichern (ms) | Heap (MB) |`);
 console.log('|---|---|---|---|---|---|---|---|---|---|---|');

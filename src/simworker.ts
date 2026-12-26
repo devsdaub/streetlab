@@ -17,6 +17,8 @@ export type ToWorker =
   | { t: 'ff'; seconds: number }
   | { t: 'populate'; n: number }
   | { t: 'stats' }
+  /** Tests: jeder Schritt kostet zusätzlich so viele ms */
+  | { t: 'debug'; stepCost: number }
   /** Messlauf in eigener Simulation */
   | { t: 'measure'; net: Pick<Network, 'nodes' | 'edges' | 'conns'>; origin: LngLat; cfg: Partial<SimConfig>; warm: number; secs: number };
 
@@ -24,7 +26,8 @@ export type FromWorker =
   | { t: 'frame'; buf: ArrayBuffer; counts: number[]; ref: [number, number]; time: number; done: number; ms: number }
   /** angefordert, aber noch kein ganzer Schritt fällig */
   | { t: 'idle' }
-  | { t: 'stats'; stats: ReturnType<Simulation['stats']>; level: Float32Array; queue: Float32Array; count: Uint16Array; series: Simulation['series']; entries: ReturnType<Simulation['entries']> }
+  /** series: neue Einträge seit dem letzten Mal (seriesReset: ganzer Verlauf) */
+  | { t: 'stats'; stats: ReturnType<Simulation['stats']>; level: Float32Array; queue: Float32Array; count: Uint16Array; series: Simulation['series']; seriesReset: boolean; entries: ReturnType<Simulation['entries']> }
   | { t: 'ff'; done: number; of: number }
   | { t: 'measured'; raw: MeasureRaw }
   | { t: 'error'; message: string };
@@ -36,19 +39,32 @@ let lastStats = 0;
 let spare: Float32Array | undefined;
 /** angefangener Schritt (s) */
 let owed = 0;
+/** zuletzt übertragener Eintrag des Verlaufs */
+let seriesLast: Simulation['series'][number] | null = null;
+let stepCost = 0;
+
+/** Schritt; in Tests künstlich verteuert */
+function step(s: Simulation) {
+  s.step(0.1);
+  if (stepCost) for (const end = performance.now() + stepCost; performance.now() < end; );
+}
 
 const post = (m: FromWorker, transfer: Transferable[] = []) => ctx.postMessage(m, transfer);
 
 function sendStats() {
   if (!sim) return;
   lastStats = performance.now();
+  const at = seriesLast ? sim.series.lastIndexOf(seriesLast) : -1;
+  const series = at >= 0 ? sim.series.slice(at + 1) : sim.series.slice(-24 * 60);
+  seriesLast = sim.series[sim.series.length - 1] ?? null;
   post({
     t: 'stats',
     stats: sim.stats(),
     level: sim.metrics.level.slice(),
     queue: sim.metrics.queue.slice(),
     count: sim.metrics.count.slice(),
-    series: sim.series.slice(-24 * 60),
+    series,
+    seriesReset: at < 0,
     entries: sim.entries(),
   });
 }
@@ -83,11 +99,13 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   try {
     if (m.t === 'measure') return measure(m);
+    if (m.t === 'debug') return void (stepCost = m.stepCost);
     if (m.t === 'init') {
       origin = m.origin;
       const proj = localProjection(origin);
       const net: Network = { ...m.net, toLocal: proj.fwd, toLngLat: proj.inv };
       sim = new Simulation(net, m.cfg);
+      seriesLast = null;
       sim.time = m.time;
       if (m.populate) sim.populate(m.populate < 0 ? sim.autoCount() : m.populate);
       frame(0, 0);
@@ -103,7 +121,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       owed += m.dt;
       let done = 0;
       while (owed >= 0.1 - 1e-9) {
-        sim.step(0.1);
+        step(sim);
         owed -= 0.1;
         done += 0.1;
         if (performance.now() - t0 > m.budget) {
@@ -118,7 +136,7 @@ ctx.onmessage = (e: MessageEvent<ToWorker>) => {
       // vorspulen ohne Bilder, mit Fortschritt
       let t = 0, last = performance.now();
       while (t < m.seconds - 1e-6) {
-        sim.step(0.1);
+        step(sim);
         t += 0.1;
         if (performance.now() - last > 200) {
           last = performance.now();
