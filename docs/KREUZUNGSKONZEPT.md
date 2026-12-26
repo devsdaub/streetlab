@@ -288,6 +288,18 @@ Code: `src/fahrweg.ts` (noch nicht in der App verdrahtet).
 - **Haltlinien** an den OSM-Ampeln auf dem jeweiligen Fahrweg (Nord jetzt hinter der Aufteilung),
   Wartelinien an Schildern, außer am Mast einer Ampel (bis 5 m). Abbiegepfeile aus den Fahrwegen.
 - **Konfliktpunkte**: Kreuzen bzw. Zusammenführen von Fahrwegen verschiedener Zufahrten.
+- **Linienführung** (zweite Runde): Rampen hängen in OSM in der Mitte der Hauptfahrbahn; der
+  Fahrweg setzt erst an, wo die Rampe neben der anderen Fahrbahn liegt, und biegt in einem weiten
+  Bogen ab (vorher zog der Rechtsabbieger Ost → Nord erst zur Mitte und kam der Geradeausspur bis
+  0,4 m nahe). Geradeaus nimmt jede Spur die seitlich nächste der Folgekante; ein Versatz wird als
+  S über das Achtfache gezogen; zuletzt gleitend geglättet (8 m).
+- **Prüfung im Skript** vor jedem Bild: keine Kreuzung zwischen Fahrwegen derselben Zufahrt, keine
+  Knicke (über 40° auf 4 m), Abstand der Fahrwege einer Zufahrt, Schlangenlinien. Stand: 0
+  Kreuzungen, 0 Knicke; zwei Spuren derselben Fahrbeziehung auf schmaleren Rampen 2,4–2,6 m.
+- Ein Versuch, Spuren über Querschnittswechsel automatisch am Rand auszurichten (Verziehung „neue
+  Spur löst sich ab“), hat an der Zufahrt Ost einen Knick in die ganze Straße gebracht, weil OSM
+  die Mittellinie beim Wechsel 1 → 2 → 3 Spuren nicht versetzt; verworfen. Die Aufweitung am
+  Tunnel Ost zeichnet daher noch die alte Darstellung (beidseitig, auf 22 m).
 
 Offen bzw. bewusst weggelassen: Fußgängerfurten, Ampelmasten, Sperrflächen an den Gabelungen,
 Gehwege um die Ecken, Luftbild; die Mittelinsel der Burgstallstraße endet zu früh, weil die beiden

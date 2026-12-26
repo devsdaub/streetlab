@@ -98,6 +98,80 @@ for (const f of fahrwege) {
 console.log('Fahrwege je Fahrbeziehung (Zufahrtsspuren von rechts):');
 for (const [k, l] of [...byMove].sort()) console.log(`  ${k}: Spur ${l.sort().join(', ')}`);
 
+// ---- Prüfung: Fahrwege derselben Zufahrt kreuzen sich nicht, keine Knicke ----
+const segHit = (P, Q) => {
+  for (let i = 1; i < P.length; i++)
+    for (let j = 1; j < Q.length; j++) {
+      const [a, b, c, d] = [P[i - 1], P[i], Q[j - 1], Q[j]];
+      const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]);
+      if (Math.abs(den) < 1e-12) continue;
+      const u = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den;
+      const v = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+      if (u > 0 && u < 1 && v > 0 && v < 1) return [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])];
+    }
+  return null;
+};
+const name = (f) => `${apSide.get(f.from)}${f.fromLane}→${exSide.get(f.to)}`;
+const sameCross = [];
+for (let i = 0; i < fahrwege.length; i++)
+  for (let j = i + 1; j < fahrwege.length; j++) {
+    const [fa, fb] = [fahrwege[i], fahrwege[j]];
+    if (fa.from !== fb.from || fa.fromLane === fb.fromLane) continue;
+    if (segHit(fa.pts, fb.pts)) sameCross.push(`${name(fa)} × ${name(fb)}`);
+  }
+/** größte Richtungsänderung über 4 m (Grad) */
+const kinkOf = (pts) => {
+  const len = pts.reduce((acc, q, i) => (i ? acc + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0), 0);
+  const ps = [];
+  for (let at = 0; at <= len; at += 1) ps.push(G.pointAt(pts, at).p);
+  let worst = 0;
+  for (let i = 2; i + 2 < ps.length; i++) {
+    const a = Math.atan2(ps[i][1] - ps[i - 2][1], ps[i][0] - ps[i - 2][0]), b = Math.atan2(ps[i + 2][1] - ps[i][1], ps[i + 2][0] - ps[i][0]);
+    let d = Math.abs(a - b);
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    worst = Math.max(worst, (d * 180) / Math.PI);
+  }
+  return worst;
+};
+const kinks = fahrwege.map((f) => ({ f, k: kinkOf(f.pts) })).filter((x) => x.k > 40);
+// Fahrwege derselben Zufahrt kommen sich nicht näher als 80 % einer Spurbreite (außer sie führen zusammen)
+const tooClose = [];
+for (let i = 0; i < fahrwege.length; i++)
+  for (let j = 0; j < fahrwege.length; j++) {
+    const [fa, fb] = [fahrwege[i], fahrwege[j]];
+    if (i === j || fa.from !== fb.from || fa.fromLane === fb.fromLane || (fa.to === fb.to && fa.toLane === fb.toLane)) continue;
+    const len = fa.pts.reduce((acc, q, k) => (k ? acc + Math.hypot(q[0] - fa.pts[k - 1][0], q[1] - fa.pts[k - 1][1]) : 0), 0);
+    let min = Infinity;
+    for (let at = 0; at <= len; at += 1) {
+      const p = G.pointAt(fa.pts, at).p;
+      const h = F.nearestOn(fb.pts, p);
+      // nur, solange beide noch nebeneinander fahren (fb nicht am Ende)
+      if (h.s > 0.5 && h.s < fb.pts.reduce((acc, q, k) => (k ? acc + Math.hypot(q[0] - fb.pts[k - 1][0], q[1] - fb.pts[k - 1][1]) : 0), 0) - 0.5) min = Math.min(min, h.d);
+    }
+    if (min < 0.8 * fa.width && i < j) tooClose.push(`${name(fa)} / ${name(fb)} ${min.toFixed(1)} m`);
+  }
+/** Richtungswechsel hin und her (Grad über dem, was der Weg insgesamt dreht) */
+const wiggleOf = (pts) => {
+  const len = pts.reduce((acc, q, i) => (i ? acc + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0), 0);
+  const hs = [];
+  for (let at = 0; at + 2 <= len; at += 2) {
+    const a = G.pointAt(pts, at).p, b = G.pointAt(pts, at + 2).p;
+    hs.push(Math.atan2(b[1] - a[1], b[0] - a[0]));
+  }
+  let tv = 0, net = 0;
+  for (let i = 1; i < hs.length; i++) {
+    let d = hs[i] - hs[i - 1];
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    tv += Math.abs(d);
+    net += d;
+  }
+  return ((tv - Math.abs(net)) * 180) / Math.PI;
+};
+const wiggles = fahrwege.map((f) => ({ f, w: wiggleOf(f.pts) })).filter((x) => x.w > 25);
+console.log(`Prüfung: ${tooClose.length} zu nahe Fahrwege einer Zufahrt${tooClose.length ? ' (' + tooClose.join(', ') + ')' : ''}; ${wiggles.length} Schlangenlinien über 25°${wiggles.length ? ' (' + wiggles.map((x) => `${name(x.f)} ${x.w.toFixed(0)}°`).join(', ') + ')' : ''}`);
+console.log(`Prüfung: ${sameCross.length} Kreuzungen innerhalb einer Zufahrt${sameCross.length ? ' (' + sameCross.join(', ') + ')' : ''}; ${kinks.length} Knicke über 40° auf 4 m${kinks.length ? ' (' + kinks.map((x) => `${name(x.f)} ${x.k.toFixed(0)}°`).join(', ') + ')' : ''}`);
+
 // ---- Ausschnitt und Raster ----
 const ctr = (() => {
   const ps = [...inside].map((id) => [...sn0.nodes.values()].find((x) => x.id === id).pos);

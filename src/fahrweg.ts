@@ -94,54 +94,115 @@ export function fahrwegeDurch(net: Network, inside: Set<string>, stripOf: (id: s
     for (const { path, move } of moves) {
       const L = lanesA.map((l, k) => ({ l, k })).filter(({ l, k }) => allowed(l, k).has(move));
       if (!L.length) continue;
-      const rightAligned = move === 'right' || (move === 'straight' && L[0].k === 0);
-      /** Spur je Kante des Wegs für die i-te Spur der Fahrbeziehung */
-      const laneOn = (e: EdgeDef, i: number): LaneDef => {
-        const ls = carLanes(e), m = ls.length, k = L.length;
-        if (m >= k) return ls[rightAligned ? i : m - k + i];
-        return ls[Math.round((i * (m - 1)) / Math.max(1, k - 1))];
-      };
+      // Spuren je Kante: geradeaus die seitlich nächsten, beim Abbiegen am Rand der Abbiegerichtung
+      let cur = L.map(({ l }) => l);
+      const lanesOn: LaneDef[][] = [cur];
+      for (let j = 1; j < path.length; j++) lanesOn.push((cur = pickLanes(cur, carLanes(path[j]), move)));
       L.forEach(({ l }, i) => {
-        const seq = [l, ...path.slice(1).map((e) => laneOn(e, i))];
+        const seq = lanesOn.map((ls, j) => ({ edge: path[j], lane: ls[i] }));
         const pts = joinLanes(seq, lead);
         const x = path[path.length - 1];
-        fahrwege.push({ from: a.id, fromLane: l.index, to: x.id, toLane: seq[seq.length - 1].index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width });
+        fahrwege.push({ from: a.id, fromLane: l.index, to: x.id, toLane: seq[seq.length - 1].lane.index, move, via: path.slice(1, -1).map((e) => e.id), pts, width: l.width });
       });
     }
   }
   return { fahrwege, approaches, exits };
 }
 
-/** Spurmitten aneinanderhängen: an jedem Knoten zurückschneiden und mit einem Bogen verbinden */
-function joinLanes(seq: LaneDef[], lead: number): Vec[] {
-  const last = seq.length - 1;
-  // Rückschnitt am Übergang i → i+1 nach Winkel und Versatz
-  const cutAt = seq.slice(0, -1).map((l, i) => {
-    const nx = seq[i + 1];
-    const th = Math.abs(angle(dirEnd(l.shape), dirStart(nx.shape)));
-    const gap = Math.hypot(l.shape[l.shape.length - 1][0] - nx.shape[0][0], l.shape[l.shape.length - 1][1] - nx.shape[0][1]);
-    return Math.min(12, 2 + (th / 90) * 8 + gap * 0.5);
-  });
-  const parts: (Vec[] | null)[] = seq.map((l, i) => {
-    const L = l.length;
-    const r0 = i > 0 ? Math.min(cutAt[i - 1], i === last ? L - 1 : L * 0.45) : 0;
-    const r1 = i < last ? Math.min(cutAt[i], i === 0 ? L - 1 : L * 0.45) : 0;
+/** ab diesem Winkel (Grad) ist ein Übergang Abbiegen, sonst geradeaus */
+const TURN_DEG = 25;
+const dist = (p: Vec, q: Vec) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+const extendEnd = (pts: Vec[], d: number): Vec[] => {
+  const t = dirEnd(pts), e = pts[pts.length - 1];
+  return [...pts, [e[0] + t[0] * d, e[1] + t[1] * d]];
+};
+const extendStart = (pts: Vec[], d: number): Vec[] => {
+  const t = dirStart(pts), s = pts[0];
+  return [[s[0] - t[0] * d, s[1] - t[1] * d], ...pts];
+};
+
+/** Spuren der nächsten Kante für die Spuren `prev` (Reihenfolge von rechts bleibt) */
+function pickLanes(prev: LaneDef[], cands: LaneDef[], move: Move): LaneDef[] {
+  const k = prev.length, m = cands.length;
+  if (m < k) return prev.map((_, i) => cands[Math.round((i * (m - 1)) / Math.max(1, k - 1))]);
+  const din = dirEnd(prev[0].shape);
+  const turn = Math.abs(angle(din, dirStart(cands[0].shape))) >= TURN_DEG;
+  if (turn && move === 'left') return cands.slice(m - k);
+  if (turn && move === 'right') return cands.slice(0, k);
+  // geradeaus: Block mit dem kleinsten seitlichen Versatz
+  const p0 = prev[0].shape[prev[0].shape.length - 1];
+  const lat = (p: Vec) => (p[0] - p0[0]) * -din[1] + (p[1] - p0[1]) * din[0];
+  const pl = prev.map((l) => lat(l.shape[l.shape.length - 1]));
+  const cl = cands.map((l) => lat(l.shape[0]));
+  let best = 0, cost = Infinity;
+  for (let b = 0; b + k <= m; b++) {
+    const c = pl.reduce((acc, v, i) => acc + Math.abs(cl[b + i] - v), 0);
+    if (c < cost) (cost = c), (best = b);
+  }
+  return cands.slice(best, best + k);
+}
+
+/** Länge ab Anfang von `line`, ab der sie neben allen Spuren `road` liegt (höchstens 70 % der Länge) */
+function clearance(line: Vec[], road: { pts: Vec[]; w: number }[], half: number): number {
+  const L = lengthOf(line);
+  for (let s = 0; s <= L * 0.7; s += 0.5) {
+    const p = pointAt(line, s).p;
+    if (road.every((r) => nearestOn(r.pts, p).d > r.w / 2 + half + 0.2)) return s;
+  }
+  return L * 0.7;
+}
+
+/**
+ * Spurmitten zu einem Fahrweg verbinden. Abbiegen: beide Seiten zurück, bis sie neben der anderen
+ * Fahrbahn liegen (Rampen hängen in OSM in der Mitte der Hauptfahrbahn), dann ein weiter Bogen.
+ * Geradeaus mit Versatz: sanftes S über das Achtfache des Versatzes. Zuletzt geglättet.
+ */
+function joinLanes(seq: { edge: EdgeDef; lane: LaneDef }[], lead: number): Vec[] {
+  const n = seq.length, last = n - 1;
+  const cutS = new Array<number>(n).fill(0), cutE = new Array<number>(n).fill(0);
+  for (let i = 0; i < last; i++) {
+    const [a, b] = [seq[i], seq[i + 1]];
+    const th = Math.abs(angle(dirEnd(a.lane.shape), dirStart(b.lane.shape)));
+    if (th >= TURN_DEG) {
+      const r = Math.min(15, 12 * Math.tan((th * Math.PI) / 360));
+      const outRoad = carLanes(a.edge).map((l) => ({ pts: extendEnd(l.shape, 30), w: l.width }));
+      const inRoad = carLanes(b.edge).map((l) => ({ pts: extendStart(l.shape, 30), w: l.width }));
+      cutS[i + 1] = Math.max(r, clearance(b.lane.shape, outRoad, b.lane.width / 2));
+      cutE[i] = Math.max(r, clearance(a.lane.shape.slice().reverse(), inRoad, a.lane.width / 2));
+    } else cutS[i + 1] = Math.min(25, Math.max(2, dist(a.lane.shape[a.lane.shape.length - 1], b.lane.shape[0]) * 8));
+  }
+  const parts: (Vec[] | null)[] = seq.map(({ lane }, i) => {
+    const L = lane.length;
+    const r0 = i > 0 ? Math.min(cutS[i], L - 0.6) : 0;
+    const r1 = i < last ? Math.min(cutE[i], L - 0.6) : 0;
     const s0 = i === 0 ? Math.max(0, L - r1 - lead) : r0;
     const s1 = i === last ? Math.min(L, r0 + lead) : L - r1;
-    return s1 - s0 > 0.5 ? slicePolyline(l.shape, s0, s1) : null;
+    return s1 - s0 > 0.5 ? slicePolyline(lane.shape, s0, s1) : null;
   });
   const out: Vec[] = [];
   let prev: Vec[] | null = null;
   for (const p of parts) {
     if (!p) continue;
-    if (prev) {
-      const arc = laneCurve(prev[prev.length - 1], dirEnd(prev), p[0], dirStart(p));
-      out.push(...arc.slice(1, -1));
-    }
+    if (prev) out.push(...laneCurve(prev[prev.length - 1], dirEnd(prev), p[0], dirStart(p), 3).slice(1, -1));
     out.push(...p);
     prev = p;
   }
-  return out;
+  return smoothLine(smoothLine(out), 8);
+}
+
+/** gleichmäßig abtasten und gleitend mitteln (Enden bleiben) */
+function smoothLine(pts: Vec[], win = 2.5, step = 0.5): Vec[] {
+  const L = lengthOf(pts);
+  if (L < 1) return pts;
+  const n = Math.max(2, Math.round(L / step) + 1);
+  const res = Array.from({ length: n }, (_, i) => pointAt(pts, (i * L) / (n - 1)).p);
+  const k = Math.max(1, Math.round(win / (L / (n - 1))));
+  return res.map((p, i) => {
+    const kk = Math.min(k, i, n - 1 - i);
+    let x = 0, y = 0;
+    for (let j = i - kk; j <= i + kk; j++) (x += res[j][0]), (y += res[j][1]);
+    return [x / (2 * kk + 1), y / (2 * kk + 1)] as Vec;
+  });
 }
 
 // ---- Fläche aus Bändern ----------------------------------------------------------------
