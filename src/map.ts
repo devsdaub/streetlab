@@ -230,6 +230,7 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
       'lane-links': geo(),
       'lane-ends': geo(),
       'width-handles': geo(),
+      'stop-handles': geo(),
       sim: geo(),
       'import-box': geo(),
       'import-tiles': geo(),
@@ -386,6 +387,18 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
           'circle-radius': 5,
           'circle-color': '#ffffff',
           'circle-stroke-color': '#5b8def',
+          'circle-stroke-width': 2,
+        },
+      },
+      {
+        // Haltlinien der Zufahrten am gewählten Knoten: ziehen verschiebt die Haltlinie
+        id: 'stop-handles',
+        type: 'circle',
+        source: 'stop-handles',
+        paint: {
+          'circle-radius': 6,
+          'circle-color': '#ffffff',
+          'circle-stroke-color': '#111111',
           'circle-stroke-width': 2,
         },
       },

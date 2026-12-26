@@ -137,12 +137,15 @@ export class Editor {
     boundary: number;
   } | null = null;
   private suppressClickUntil = 0;
+  /** Haltlinie einer Zufahrt ziehen: Arm, Mittellinie vom Knoten weg */
+  private stopDrag: { node: string; arm: string; line: LngLat[]; merge: string; moved: boolean; start: { x: number; y: number } } | null = null;
 
   constructor(private map: MapLibre, private store: Store) {
     this.label = document.createElement('div');
     this.label.className = 'snap-label';
     map.getContainer().append(this.label);
     // Reihenfolge = Vorrang bei übereinanderliegenden Griffen
+    map.on('mousedown', 'stop-handles', (e) => this.startStopDrag(e));
     map.on('mousedown', 'edit-vertices', (e) => this.startVertexDrag(e));
     map.on('mousedown', 'edit-midpoints', (e) => this.startMidpointDrag(e));
     map.on('mousedown', 'width-handles', (e) => this.startWidthDrag(e));
@@ -357,6 +360,7 @@ export class Editor {
       for (const s of ['edit-line', 'edit-vertices', 'edit-midpoints', 'width-handles']) setData(this.map, s, EMPTY);
       if (node) setData(this.map, 'edit-vertices', { type: 'FeatureCollection', features: [point(node, { index: -1 })] });
     }
+    setData(this.map, 'stop-handles', { type: 'FeatureCollection', features: !road && this.selectedNode && this.mode === 'select' && !this.laneEdit ? this.stopHandles(this.selectedNode) : [] });
 
     this.refreshLaneOverlay();
 
@@ -487,8 +491,42 @@ export class Editor {
 
   /** läuft schon ein Zug (anderer Griff an derselben Stelle)? */
   private dragging() {
-    return !!(this.drag || this.roadDrag || this.widthDrag);
+    return !!(this.drag || this.roadDrag || this.widthDrag || this.stopDrag);
   }
+
+  /** Haltlinien der Zufahrten (Mitte der Zufahrtsstreifen) am gewählten Knoten bzw. seiner Anlage */
+  private stopHandles(id: string): Feature[] {
+    const info = this.getInfo(id);
+    if (!info) return [];
+    const parts = info.anlage?.parts ?? [info.key];
+    const out: Feature[] = [];
+    for (const part of parts) {
+      const pi = this.getInfo(part);
+      if (!pi) continue;
+      const byArm = new Map<string, LngLat[]>();
+      for (const l of pi.lanes) if (l.kind === 'in' && !l.bike && l.stop) (byArm.get(l.armId) ?? byArm.set(l.armId, []).get(l.armId)!).push(l.stop);
+      for (const [armId, pts] of byArm) {
+        const arm = pi.arms.find((a) => a.armId === armId);
+        if (!arm || arm.free) continue;
+        out.push(point([pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length], { arm: armId, node: arm.node }));
+      }
+    }
+    return out;
+  }
+
+  private startStopDrag(e: MapLayerMouseEvent) {
+    const f = e.features?.[0];
+    if (this.mode !== 'select' || !f || e.originalEvent.button !== 0 || this.dragging() || this.laneEdit) return;
+    const { arm, node } = f.properties as { arm: string; node: string };
+    const net = this.store.project.net;
+    const i = arm.lastIndexOf(':');
+    const c = net.corridors[arm.slice(0, i)];
+    if (!c || c[arm.slice(i + 1) as 'a' | 'b'] !== node) return;
+    e.preventDefault();
+    const pts = corridorPoints(net, c);
+    this.stopDrag = { node, arm, line: arm.endsWith(':a') ? pts : pts.slice().reverse(), merge: `drag:${++this.dragSeq}`, moved: false, start: { x: e.point.x, y: e.point.y } };
+  }
+
 
   private startVertexDrag(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
@@ -556,7 +594,7 @@ export class Editor {
   private startRoadDrag(e: MapMouseEvent) {
     if (this.mode !== 'select' || !this.selectedId || e.originalEvent.button !== 0 || this.laneEdit || this.dragging()) return;
     const p = e.point;
-    const handles = this.map.queryRenderedFeatures([p.x, p.y], { layers: ['edit-vertices', 'edit-midpoints', 'width-handles'] });
+    const handles = this.map.queryRenderedFeatures([p.x, p.y], { layers: ['edit-vertices', 'edit-midpoints', 'width-handles', 'stop-handles'] });
     if (handles.length) return;
     const box: [PointLike, PointLike] = [
       [p.x - 2, p.y - 2],
@@ -648,6 +686,39 @@ export class Editor {
       );
       return;
     }
+    if (this.stopDrag) {
+      const d = this.stopDrag;
+      if (!d.moved) {
+        if (Math.hypot(e.point.x - d.start.x, e.point.y - d.start.y) < 2) return;
+        d.moved = true;
+        this.map.getCanvas().style.cursor = 'grabbing';
+      }
+      // Abstand vom Knoten entlang der Mittellinie des Arms
+      const proj = localProjection(d.line[0]);
+      const q = d.line.map(proj.fwd), m = proj.fwd(e.lngLat.toArray() as LngLat);
+      let best = { d: Infinity, s: 0 }, acc = 0;
+      for (let i = 1; i < q.length; i++) {
+        const [a, b] = [q[i - 1], q[i]];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+        if (l < 1e-9) continue;
+        const t = Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / (l * l)));
+        const dd = Math.hypot(a[0] + dx * t - m[0], a[1] + dy * t - m[1]);
+        if (dd < best.d) best = { d: dd, s: acc + t * l };
+        acc += l;
+      }
+      const s = Math.round(Math.min(best.s, 60) * 2) / 2;
+      const info = this.getInfo(d.node);
+      this.store.edit(
+        (net) => {
+          const area = areaOf(net, d.node, info);
+          const st = structuredClone(area.settings ?? defaultJunction());
+          st.stopAt = { ...st.stopAt, [d.arm]: s };
+          setClusterJunction(net, area.members, st);
+        },
+        { reason: 'structure', merge: d.merge },
+      );
+      return;
+    }
     if (this.widthDrag) {
       const w = this.widthDrag;
       const profile = this.store.project.net.corridors[w.cid]?.cross[w.event]?.profile;
@@ -716,12 +787,21 @@ export class Editor {
     }
     const overVertex =
       this.selectedId || this.selectedNode
-        ? this.map.queryRenderedFeatures(e.point, { layers: ['edit-vertices', 'edit-midpoints', 'width-handles'] }).length > 0
+        ? this.map.queryRenderedFeatures(e.point, { layers: ['edit-vertices', 'edit-midpoints', 'width-handles', 'stop-handles'] }).length > 0
         : false;
     this.map.getCanvas().style.cursor = overVertex ? 'move' : '';
   }
 
   private endDrag() {
+    if (this.stopDrag) {
+      const { moved } = this.stopDrag;
+      this.stopDrag = null;
+      if (!moved) return;
+      this.map.getCanvas().style.cursor = '';
+      this.suppressClickUntil = performance.now() + 100;
+      this.onChange();
+      return;
+    }
     if (this.roadDrag) {
       const { moved } = this.roadDrag;
       this.roadDrag = null;
