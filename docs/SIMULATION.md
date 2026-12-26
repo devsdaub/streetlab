@@ -111,6 +111,24 @@ Je Ampelknoten (Kreuzungseditor → „Signalprogramm“):
   diesem Straßenzug (stromauf und stromab) auf einen gemeinsamen Umlauf gebracht (Mehrzeit an die
   Phase der Welle) und so versetzt, dass eine Kolonne mit 50 km/h bei Grünbeginn ankommt.
 
+### Kreuzungsanlagen
+
+Große Kreuzungen bestehen oft aus mehreren Kreuzungsbereichen (Verbindungsstücke über 25 m,
+Spanne über 35 m). Bereiche, die über kurze Verbindungsstücke zusammenhängen (eine Richtung bis
+42 m, beide Richtungen bis 30 m) und auf mindestens einem davon eine OSM-Ampel tragen, bilden
+eine **Anlage** (`render.ts`, `updateAnlagen`): ein Signalprogramm am Bereich mit Ampel, Haltlinien
+nur an den Außenzufahrten, innen frei (keine Haltlinie, kein Schild — wer bei Grün einfährt,
+räumt durch). Eine Zufahrt mit Ampel auf einem Ast dahinter bekommt das Signal der Anlage. Teilt
+sich eine Zufahrt ohne Konflikt auf (ein Knoten, nur sie fährt hinein) und stehen auf allen Ästen
+Ampeln, liegen die Haltlinien auf den Ästen; die Äste teilen ihre Phasen.
+
+Phasen: bis drei Zufahrten so, dass sich keine Wege durch die Anlage kreuzen (wenigste Phasen,
+dann jede Zufahrt in jede verträgliche Phase dazu), sonst nach Achsen wie oben. Inspektor:
+„Anlage trennen“ (`anlage: 'solo'` an allen Knoten) bzw. „Zusammenfassen“ (`anlage: 'join'`,
+Verbindungen bis 80 m auch ohne Ampel). Haltlinie je Zufahrt: `stopAt` (Abstand vom Knoten, m) aus
+der OSM-Ampel bzw. dem Stoppschild oder gezogen; gilt, wenn sie vor der Fläche und höchstens 30 m
+davor liegt.
+
 Gespeichert in `project.sim.signals` je Knoten-ID des Straßennetzes:
 `{ mode?: 'zwei'|'geschuetzt'|'arme', greens?: number[], offset?: number }` (ohne `greens`:
 automatisch).
