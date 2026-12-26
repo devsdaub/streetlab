@@ -293,12 +293,15 @@ map.on('load', () => {
       if (c) nodes.add(c.a).add(c.b);
     }
     active = new Set(roads.itemsOf(ids, nodes));
+    // Kreuzungsbereiche ordnen sich erst nach dem Loslassen neu
+    roads.holdClusters(true);
     sync(active);
     showActive();
   };
   editor.onDragEnd = () => {
     const keys = active ?? new Set<string>();
     active = null;
+    roads.holdClusters(false);
     sync(keys);
     for (const kind of FEATURE_KINDS) setData(map, `${kind}-active`, EMPTY);
     renderRoads();

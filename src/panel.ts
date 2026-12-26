@@ -846,6 +846,7 @@ export class Panel {
               { kind: 'ghost', action: 'anlage-join', title: 'Mit den nahen Teilknoten eine Anlage bilden (ein Signalprogramm, innen frei)' },
             ),
       ),
+      anl ? h('p', { class: 'muted small' }, 'Oranger Punkt: ganze Anlage verschieben · weiße Punkte: Haltlinien der Zufahrten ziehen.') : null,
     );
   }
 

@@ -1321,6 +1321,9 @@ export class RoadRenderer {
   private members = new Map<string, string[]>();
   /** Bereich → seine Kreuzungsanlage */
   private anlageOf = new Map<string, AnlageRec>();
+  /** beim Ziehen: Bereiche und Anlagen bleiben; danach die berührten Knoten einmal neu ordnen */
+  private hold = false;
+  private held = new Set<string>();
   /** beim letzten Bilden weggefallene Bereiche */
   private goneClusters = new Set<string>();
   /** Kreuzungsdaten für den Editor, Schlüssel = Knoten-ID (alle Knoten eines Bereichs teilen sie) */
@@ -1495,6 +1498,14 @@ export class RoadRenderer {
    */
   private updateClusters(touched: Set<string>, junctions: Record<string, JunctionSettings>): Set<string> {
     const build = new Set<string>();
+    // beim Ziehen: Zusammensetzung bleibt, nur neu bauen
+    if (this.hold && [...touched].every((k) => isBoundary(k) || !this.nodeOn.has(k) || this.clusterOf.has(k))) {
+      for (const k of touched) {
+        const key = this.clusterOf.get(k);
+        if (key && this.members.has(key)) build.add(key);
+      }
+      return build;
+    }
     const cand = new Map<string, boolean>();
     const isCand = (k: string) => {
       let v = cand.get(k);
@@ -1616,6 +1627,11 @@ export class RoadRenderer {
     return out;
   }
 
+  /** Ziehen beginnt bzw. endet: Bereiche und Anlagen bis dahin festhalten */
+  holdClusters(on: boolean) {
+    this.hold = on;
+  }
+
   /** Nachbarbereiche, mit denen sich ein Bereich zu einer Anlage zusammenfassen ließe */
   anlageNeighbors(node: string): string[] {
     const k = this.clusterOf.get(node) ?? node;
@@ -1650,6 +1666,10 @@ export class RoadRenderer {
    */
   private updateAnlagen(seeds: Iterable<string>, junctions: Record<string, JunctionSettings>): Set<string> {
     const out = new Set<string>();
+    if (this.hold) {
+      for (const k of seeds) for (const p of this.anlageOf.get(k)?.parts ?? []) if (this.members.has(p)) out.add(p);
+      return out;
+    }
     const comp = new Set<string>();
     const stack = [...seeds, ...this.goneClusters];
     this.goneClusters.clear();
@@ -1822,6 +1842,14 @@ export class RoadRenderer {
     if (roads !== this.lastRoads) {
       this.topology(roads, junctions, this.lastRoads ? hint : undefined);
       this.lastRoads = roads;
+    }
+    // nach dem Ziehen: berührte Knoten einmal neu ordnen
+    if (!this.hold && this.held.size) {
+      const nodes = new Set([...this.held].filter((k) => this.nodeOn.has(k)));
+      this.held.clear();
+      const builtJ = this.updateClusters(nodes, junctions);
+      for (const key of builtJ) this.markJ(key);
+      for (const key of this.updateAnlagen(builtJ, junctions)) this.markJ(key);
     }
     this.stat.topoMs = performance.now() - t0;
     this.flush(t0 + budget);
@@ -2064,6 +2092,7 @@ export class RoadRenderer {
         if (o && o !== k && shorter(c, SHARE_RANGE)) nodesToBuild.add(o);
       }
     }
+    if (this.hold) for (const k of nodesToBuild) this.held.add(k);
     const builtJ = this.updateClusters(nodesToBuild, junctions);
     for (const key of builtJ) this.markJ(key);
     for (const key of this.updateAnlagen(builtJ, junctions)) this.markJ(key);

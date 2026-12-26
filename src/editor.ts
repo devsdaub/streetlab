@@ -137,6 +137,8 @@ export class Editor {
     boundary: number;
   } | null = null;
   private suppressClickUntil = 0;
+  /** ganze Kreuzungsanlage verschieben: Ausgangslage ihrer Knoten und inneren Stützpunkte */
+  private groupDrag: { origin: LngLat; start: { x: number; y: number }; moved: boolean; merge: string; nodes: Map<string, LngLat>; shapes: Map<string, LngLat[]> } | null = null;
   /** Haltlinie einer Zufahrt ziehen: Arm, Mittellinie vom Knoten weg */
   private stopDrag: { node: string; arm: string; line: LngLat[]; merge: string; moved: boolean; start: { x: number; y: number } } | null = null;
 
@@ -358,7 +360,10 @@ export class Editor {
       });
     } else {
       for (const s of ['edit-line', 'edit-vertices', 'edit-midpoints', 'width-handles']) setData(this.map, s, EMPTY);
-      if (node) setData(this.map, 'edit-vertices', { type: 'FeatureCollection', features: [point(node, { index: -1 })] });
+      if (node) {
+        const whole = this.anlagePoint(this.selectedNode!);
+        setData(this.map, 'edit-vertices', { type: 'FeatureCollection', features: [point(node, { index: -1 }), ...(whole ? [point(whole, { index: -2, section: true })] : [])] });
+      }
     }
     setData(this.map, 'stop-handles', { type: 'FeatureCollection', features: !road && this.selectedNode && this.mode === 'select' && !this.laneEdit ? this.stopHandles(this.selectedNode) : [] });
 
@@ -491,7 +496,21 @@ export class Editor {
 
   /** läuft schon ein Zug (anderer Griff an derselben Stelle)? */
   private dragging() {
-    return !!(this.drag || this.roadDrag || this.widthDrag || this.stopDrag);
+    return !!(this.drag || this.roadDrag || this.widthDrag || this.groupDrag || this.stopDrag);
+  }
+
+  /** Kreuzungsanlage des gewählten Knotens (aus der Darstellung) */
+  private anlageOf(id: string | null) {
+    return id ? this.getInfo(id)?.anlage : undefined;
+  }
+
+  /** Griff der ganzen Anlage: Mitte ihrer Knoten */
+  private anlagePoint(id: string): LngLat | null {
+    const a = this.anlageOf(id);
+    const net = this.store.project.net;
+    const pts = a?.nodes.map((n) => net.nodes[n]?.pos).filter((p): p is LngLat => !!p) ?? [];
+    if (!pts.length) return null;
+    return [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
   }
 
   /** Haltlinien der Zufahrten (Mitte der Zufahrtsstreifen) am gewählten Knoten bzw. seiner Anlage */
@@ -527,13 +546,22 @@ export class Editor {
     this.stopDrag = { node, arm, line: arm.endsWith(':a') ? pts : pts.slice().reverse(), merge: `drag:${++this.dragSeq}`, moved: false, start: { x: e.point.x, y: e.point.y } };
   }
 
-
   private startVertexDrag(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
     if (this.mode !== 'select' || !f || e.originalEvent.button !== 0 || this.dragging()) return;
     const index = f.properties!.index as number;
     const net = this.store.project.net;
     let target: NetDrag | null = null;
+    if (index === -2) {
+      const a = this.anlageOf(this.selectedNode);
+      if (!a) return;
+      e.preventDefault();
+      const nodes = new Map(a.nodes.filter((n) => net.nodes[n]).map((n) => [n, [...net.nodes[n].pos] as LngLat]));
+      // Verbindungsstücke zwischen den Knoten der Anlage wandern mit
+      const shapes = new Map(Object.values(net.corridors).filter((c) => nodes.has(c.a) && nodes.has(c.b)).map((c) => [c.id, c.shape.map((q) => [q[0], q[1]] as LngLat)]));
+      this.groupDrag = { origin: e.lngLat.toArray() as LngLat, start: { x: e.point.x, y: e.point.y }, moved: false, merge: `drag:${++this.dragSeq}`, nodes, shapes };
+      return;
+    }
     if (index < 0) {
       if (this.selectedNode && net.nodes[this.selectedNode]) target = { kind: 'node', id: this.selectedNode };
     } else if (this.selectedId) {
@@ -686,6 +714,30 @@ export class Editor {
       );
       return;
     }
+    if (this.groupDrag) {
+      const g = this.groupDrag;
+      const net = this.store.project.net;
+      if (!g.moved) {
+        if (Math.hypot(e.point.x - g.start.x, e.point.y - g.start.y) < 3) return;
+        g.moved = true;
+        this.map.getCanvas().style.cursor = 'grabbing';
+        this.onDragStart(new Set([...g.nodes.keys()].flatMap((k) => (net.nodes[k] ? corridorsAt(net, k).map((c) => c.id) : []))));
+      }
+      const [lng, lat] = e.lngLat.toArray();
+      const [dx, dy] = [lng - g.origin[0], lat - g.origin[1]];
+      this.store.edit(
+        (n) => {
+          for (const [id, shape] of g.shapes) {
+            if (!n.corridors[id]) continue;
+            touchCorridor(n, id);
+            n.corridors[id].shape = shape.map((q) => [q[0] + dx, q[1] + dy] as LngLat);
+          }
+          for (const [k, q] of g.nodes) if (n.nodes[k]) moveNode(n, k, [q[0] + dx, q[1] + dy]);
+        },
+        { reason: 'geometry', merge: g.merge },
+      );
+      return;
+    }
     if (this.stopDrag) {
       const d = this.stopDrag;
       if (!d.moved) {
@@ -793,11 +845,14 @@ export class Editor {
   }
 
   private endDrag() {
-    if (this.stopDrag) {
-      const { moved } = this.stopDrag;
+    if (this.groupDrag || this.stopDrag) {
+      const moved = (this.groupDrag ?? this.stopDrag)!.moved;
+      const group = !!this.groupDrag;
+      this.groupDrag = null;
       this.stopDrag = null;
       if (!moved) return;
       this.map.getCanvas().style.cursor = '';
+      if (group) this.onDragEnd();
       this.suppressClickUntil = performance.now() + 100;
       this.onChange();
       return;
