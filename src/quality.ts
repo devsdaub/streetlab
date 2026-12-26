@@ -2,7 +2,8 @@
  * Adaptive Qualität: misst die Bildzeit, solange die Simulation läuft, und schaltet bei
  * p95 über 33 ms schrittweise Teure ab — Dekor, Schatten, Kantenglättung (samt halber Auflösung
  * auf hochauflösenden Schirmen), 3D-Gebäude (nur „automatisch“), Fahrzeugkörper. Erholt sich die
- * Bildzeit (p95 unter 20 ms über längere Zeit), kommt eine Stufe zurück.
+ * Bildzeit (p95 unter 20 ms über längere Zeit), kommt eine Stufe zurück. Pausiert beim Bewegen der
+ * Karte und solange Kacheln der Grundkarte laden.
  */
 import type { Map as MapLibre } from 'maplibre-gl';
 import type { Buildings } from './buildings';
@@ -27,12 +28,20 @@ export class Quality {
   private fast = 0;
   private lastChange = 0;
   private raf = 0;
+  /** Kachelquellen der Grundkarte (GeoJSON-Quellen laden bei laufender Simulation ständig nach) */
+  private tileSources: string[] = [];
 
   constructor(
     private map: MapLibre,
     private sim: SimView,
     private buildings: Buildings,
   ) {
+    const sources = () => {
+      const all = this.map.getStyle()?.sources ?? {};
+      this.tileSources = Object.keys(all).filter((id) => ['vector', 'raster', 'raster-dem'].includes(all[id].type));
+    };
+    map.on('styledata', sources);
+    if (map.isStyleLoaded()) sources();
     const tick = (now: number) => {
       this.raf = requestAnimationFrame(tick);
       const dt = now - this.last;
@@ -40,7 +49,7 @@ export class Quality {
       // nur während der Simulation (dann zeichnet die Karte ständig); nicht beim Bewegen der Karte
       // oder Laden von Kacheln (vorübergehend), keine Ausreißer nach Pausen
       if (!this.sim.running || document.hidden || dt > 1000) return;
-      if (this.map.isMoving() || !this.map.areTilesLoaded()) {
+      if (this.map.isMoving() || this.tileSources.some((id) => this.map.getSource(id) && !this.map.isSourceLoaded(id))) {
         this.frames = [];
         this.slow = 0;
         return;
