@@ -4,6 +4,7 @@
 // (c) keine Fahrwege über Insel, Mittelstreifen, Gehweg  (d) Fahrwege einer Zufahrt kreuzen sich nicht
 // (e) Kreuzungsfläche innerhalb der Hülle der Armenden mit Eckbögen  (f) keine Verbindung zwischen Ebenen
 // (g) keine umschlossenen Lücken (Kartengrund zwischen Flächen) bis 500 m²
+// anlagen: Kreuzungsanlagen innen ohne Haltlinie und Schild (Heslach muss eine haben)
 // Aufruf: node scripts/geometry-test.mjs [stelle…] [--list]
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -458,6 +459,41 @@ if (/geometry-test\.mjs$/.test(process.argv[1] ?? '')) {
     const bad = only < 2;
     if (bad) failed++;
     console.log(`${bad ? 'FEHLER' : 'ok    '} abbieger: Stuttgart-Mitte ${only} Zufahrten ohne turn:lanes mit eigenem Linksabbieger (mindestens 2)`);
+  }
+  // Kreuzungsanlagen: innen (freie Arme) keine Haltlinie, kein Schild, Fahrwege ohne Haltlinie und Vorfahrt
+  if (!picks.length || picks.includes('anlagen')) {
+    const found = [], bad = [];
+    for (const [key, area] of Object.entries(AREAS)) {
+      const net = importArea(area.data(), area.box);
+      const view = N.toRoads(net);
+      const built = new RoadRenderer().build(view.roads, view.junctions);
+      const sn = buildNetwork(view, built.junctions);
+      const kx = 111320 * Math.cos((area.box[1] * Math.PI) / 180);
+      const m = (p, q) => Math.hypot((p[0] - q[0]) * kx, (p[1] - q[1]) * 111320);
+      const centre = (f) => {
+        const r = f.geometry.coordinates[0];
+        return [r.reduce((a, q) => a + q[0], 0) / r.length, r.reduce((a, q) => a + q[1], 0) / r.length];
+      };
+      const infos = new Map([...built.junctions.values()].map((i) => [i.key, i]));
+      for (const a of new Map([...infos.values()].filter((i) => i.anlage).map((i) => [i.anlage.key, i.anlage])).values()) {
+        found.push(`${key}:${a.parts.length}`);
+        for (const part of a.parts) {
+          const info = infos.get(part);
+          const free = new Set(info.arms.filter((x) => x.free).map((x) => x.armId));
+          const ends = info.lanes.filter((l) => l.kind === 'in' && !l.bike && free.has(l.armId)).map((l) => l.pos);
+          const lines = built.markings.features.filter((f) => f.properties.node === part && f.properties.kind === 'stopline').map(centre);
+          if (lines.some((c) => ends.some((p) => m(c, p) < 2.5))) bad.push(`${key}: Haltlinie an einem freien Arm (${part})`);
+          const sids = new Set(built.decor.features.filter((f) => f.properties.node === part && f.properties.kind === 'sign').map((f) => f.properties.sid));
+          const held = info.arms.filter((x) => !x.free && info.lanes.some((l) => l.kind === 'in' && !l.bike && l.armId === x.armId)).length;
+          if (sids.size > held) bad.push(`${key}: ${sids.size} Schilder an ${held} haltenden Zufahrten (${part})`);
+        }
+      }
+      for (const c of sn.conns) if (c.free && (c.stop || c.role || !c.unsignalled)) bad.push(`${key}: freier Fahrweg mit Haltlinie/Vorfahrt ${c.from}>${c.to}`);
+    }
+    const fail = !found.some((x) => x.startsWith('heslach:')) || bad.length > 0;
+    if (fail) failed++;
+    console.log(`${fail ? 'FEHLER' : 'ok    '} anlagen: ${found.join(' ') || 'keine'} · innen ${bad.length} Haltlinien/Schilder/Vorfahrt`);
+    for (const x of bad.slice(0, 5)) console.log(`   ${x}`);
   }
   console.log(`Summe: a${total.a} b${total.b} c${total.c} d${total.d} e${total.e} f${total.f} g${total.g}`);
   process.exitCode = failed ? 1 : 0;

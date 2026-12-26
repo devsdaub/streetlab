@@ -271,5 +271,128 @@ for (const [spot, id, want, what] of EXPECT) {
   check(both.size === 2, 'Süden fährt in beiden Phasen (folgt keinem Signal)');
 }
 
+// ---- Kreuzungsanlage B 14 / Burgstallstraße (Heslach): eine Regel-Einheit ----
+{
+  const { mergeTile, tidyTiles, newSession } = await import('./.build-control/osmtiles.js');
+  const { gridAt } = await import('./.build-control/osm.js');
+  const data = load(SPOTS.heslach.file);
+  const [w, s, e, n] = [9.1416, 48.7525, 9.1484, 48.7565];
+  // Import wie in der App (Raster, Nähte, Aufräumen), fester Zufall
+  let seed = 12345;
+  const rnd = Math.random;
+  Math.random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const net = N.emptyNet();
+  const session = newSession();
+  mergeTile(net, osmToRoads(data, [[w, s], [e, s], [e, n], [w, n]], { grid: gridAt((s + n) / 2) }), session);
+  tidyTiles(net, session);
+  const build = () => {
+    const view = N.toRoads(net);
+    const built = new RoadRenderer().build(view.roads, view.junctions);
+    return { view, built, sn: buildNetwork(view, built.junctions) };
+  };
+  let { built, sn } = build();
+  const L = sn.toLocal;
+  const osmAt = (id) => {
+    const x = data.elements.find((el) => el.type === 'node' && el.id === id);
+    return L([x.lon, x.lat]);
+  };
+  // Anlage der Fläche B 14 / Burgstallstraße
+  const anl = [...new Map([...built.junctions.values()].filter((i) => i.anlage).map((i) => [i.anlage.key, i.anlage])).values()];
+  const big = anl.find((a) => a.parts.length >= 5);
+  check(!!big, `Heslach: eine Anlage aus ${big?.parts.length ?? 0} Teilknoten (≥ 5)`);
+  const nodeById = new Map([...sn.nodes.values()].map((x) => [x.id, x]));
+  const edgeById = new Map(sn.edges.map((x) => [x.id, x]));
+  const inA = (id) => nodeById.get(id)?.anlage === big?.key;
+  const lead = sn.nodes.get(big?.key);
+  // Zufahrten: Verbindungen mit Haltlinie an Knoten der Anlage; innen frei
+  const entries = sn.conns.filter((c) => !c.free && c.stop && inA(edgeById.get(c.from)?.to));
+  const inner = sn.conns.filter((c) => inA(edgeById.get(c.from)?.to) && inA(edgeById.get(c.from)?.from));
+  const units = new Set(entries.map((c) => (lead?.bundle ?? []).find((g) => g.includes(c.from))?.[0] ?? c.from));
+  check(units.size === 3, `Heslach: drei Außenzufahrten mit Haltlinie (${units.size})`);
+  const bad = inner.filter((c) => c.stop && !c.free && !(lead?.bundle ?? []).some((g) => g.includes(c.from)));
+  check(!bad.length && inner.some((c) => c.free), `Heslach: innen keine Haltlinie, kein Schild (${bad.length} innere Haltlinien, ${inner.filter((c) => c.free).length} freie Fahrwege)`);
+  check(!sn.conns.some((c) => c.free && (c.role || c.stop)), 'Heslach: freie Fahrwege ohne Vorfahrt-Schild');
+  // Darstellung: in der Anlage kein Vorfahrt-gewähren- oder Stopp-Schild
+  const parts = new Set(big?.parts ?? []);
+  const red = built.decor.features.filter((f) => f.properties.kind === 'sign' && parts.has(f.properties.node) && f.properties.color === '#c8262c');
+  check(!red.length, `Heslach: keine roten Schilder in der Anlage (${red.length})`);
+  // Haltlinien an den Ampeln aus OSM: B 14 aus dem Tunnel (Spitze der Mittelinsel), Burgstallstraße Süd (Dreiecksinsel)
+  const nearest = (q) => Math.min(...entries.map((c) => Math.hypot(c.stop[0] - q[0], c.stop[1] - q[1])));
+  for (const [id, what] of [[1680013172, 'B 14 aus dem Tunnel, geradeaus'], [69329087, 'B 14 aus dem Tunnel, rechts'], [69330399, 'Burgstallstraße Süd, links'], [1680013167, 'Burgstallstraße Süd, geradeaus']]) {
+    const d = nearest(osmAt(id));
+    check(d <= 5, `Heslach: Haltlinie ${what} an der Ampel ${id} (${d.toFixed(1)} m, ±5 m)`);
+  }
+  // Burgstallstraße Nord: drei Streifen, Haltlinie vor Beginn der Fläche
+  const nord = entries.filter((c) => edgeById.get(c.from).lanes.filter((l) => l.cls === 'car').length === 3 && !(lead?.bundle ?? []).some((g) => g.includes(c.from)));
+  const nordGap = nord.length ? Math.max(...nord.map((c) => Math.hypot(c.stop[0] - c.pts[0][0], c.stop[1] - c.pts[0][1]))) : Infinity;
+  check(nord.length >= 3 && nordGap <= 15, `Heslach: Burgstallstraße Nord hält auf allen drei Streifen vor der Fläche (${nord.length} Fahrwege, Haltlinie ${nordGap.toFixed(1)} m davor)`);
+  const prog = new S.Simulation(sn, { profile: null }).program(big?.key);
+  check(!!prog && prog.phases.length >= 2 && prog.phases.length <= 4, `Heslach: ein Signalprogramm für die Anlage (${prog?.phases.length} Phasen)`);
+
+  // Simulation 10 min: wer bei Grün einfährt, hält innen nicht mehr wegen Ampel oder Schild
+  const sim = new S.Simulation(sn, { profile: null, seed: 1 });
+  const state = new Map();
+  const why = {};
+  let entered = 0, again = 0;
+  const lanesFor = new Map();
+  for (let i = 0; i < 6000; i++) {
+    sim.step(0.1);
+    for (const v of sim.vehicles) {
+      const t = v.track;
+      let st = state.get(v);
+      if (!st && t.conn && t.conn.node.anlage === big?.key && t.conn.prog) state.set(v, (st = { moving: true })), entered++;
+      // Spurwahl auf der Burgstallstraße Nord (dreistreifig, vor der Haltlinie)
+      if (t.lane && v.exit && nord.some((c) => c.from === t.lane.edge.id) && v.s > t.length - 20) {
+        const k = v.exit.conn.conn.to.lane.edge.id;
+        (lanesFor.get(k) ?? lanesFor.set(k, new Map()).get(k)).set(v.id, t.lane.lane.index);
+      }
+      if (!st || st.done) continue;
+      if (t.lane && !inA(t.lane.edge.to)) {
+        st.done = true;
+        continue;
+      }
+      const inside = t.conn ? !t.conn.prog : inA(t.lane.edge.from);
+      if (!inside) continue;
+      if (st.moving && v.v < 0.3) {
+        st.moving = false;
+        if (v.why) (why[v.why] = (why[v.why] ?? 0) + 1), again++;
+      } else if (v.v > 2) st.moving = true;
+    }
+  }
+  const rule = Object.entries(why).filter(([k]) => ['red', 'amber', 'yield', 'stop', 'oncoming'].includes(k)).reduce((a, [, v]) => a + v, 0);
+  check(entered > 60 && rule === 0 && again <= Math.ceil(entered * 0.02), `Heslach 10 min: ${entered} eingefahren, innen ${rule}× wegen Ampel/Schild angehalten, ${again}× insgesamt (Gründe ${JSON.stringify(why)})`);
+  // rechte und mittlere Spur der Burgstallstraße Nord für dieselbe Richtung genutzt
+  let shared = null;
+  for (const [k, m] of lanesFor) {
+    const r = [...m.values()].filter((x) => x === 0).length, c = [...m.values()].filter((x) => x === 1).length;
+    if (r >= 5 && c >= 5) shared = { k, r, c };
+  }
+  check(!!shared, `Heslach: Burgstallstraße Nord rechte und mittlere Spur beide für dieselbe Richtung genutzt (${shared ? `${shared.r} / ${shared.c} Fahrzeuge` : JSON.stringify([...lanesFor].map(([k, m]) => [k, [...m.values()]]))})`);
+
+  // Anlage trennen (alle Teile „solo“) und wieder zusammenfassen
+  const nodesOf = (part) => built.junctions.get(part)?.nodes ?? [part];
+  const setAll = (value) => {
+    for (const p of big.parts)
+      for (const k of nodesOf(p)) {
+        const st = { ...(net.nodes[k].junction ?? {}) };
+        if (value) st.anlage = value;
+        else delete st.anlage;
+        N.setJunction(net, k, { kind: 'cross', radius: 6, crossing: 'none', bikeCrossing: true, stopLines: true, rbRadius: 15, rbLane: 6.5, ...st });
+      }
+  };
+  setAll('solo');
+  ({ built } = build());
+  check(![...built.junctions.values()].some((i) => i.anlage && i.anlage.parts.some((p) => parts.has(p))), 'Heslach: Anlage getrennt — jeder Teilknoten regelt für sich');
+  setAll(undefined);
+  ({ built } = build());
+  check([...built.junctions.values()].some((i) => i.anlage?.parts.length === big.parts.length), 'Heslach: wieder zusammengefasst');
+  Math.random = rnd;
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nalles ok');
 process.exit(failed ? 1 : 0);
