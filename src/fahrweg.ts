@@ -646,14 +646,21 @@ export function bendLine(pts: Vec[], bends: FahrwegBend[] | undefined): Vec[] {
     const p = pointAt(pts, s).p;
     let x = p[0], y = p[1];
     for (const b of bends) {
-      const u = (s - b.at * L) / Math.max(1, b.reach);
-      if (Math.abs(u) >= 1) continue;
-      const w = 0.5 * (1 + Math.cos(Math.PI * u));
+      const w = bendWeight(Math.abs(s - b.at * L), b);
+      if (w <= 0) continue;
       x += b.dx * w;
       y += b.dy * w;
     }
     return [x, y] as Vec;
   });
+}
+
+/** Gewicht einer Verschiebung im Abstand d (m) von ihrer Mitte: Plateau, dann weicher Übergang */
+export function bendWeight(d: number, b: { reach: number; flat?: number }): number {
+  const f = b.flat ?? 0;
+  if (d <= f) return 1;
+  const u = (d - f) / Math.max(1, b.reach);
+  return u >= 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * u));
 }
 
 /** Fahrweg für den Editor (Länge/Breite) */
@@ -666,6 +673,23 @@ export interface FahrwegPath {
   auto: LngLat[];
   /** Haltlinie (Lage) bzw. keine */
   stop?: LngLat;
+  /** in der Kreuzung: vom Ende der Zufahrt bis zum Anfang der Ausfahrt (Anteile 0…1) */
+  span: [number, number];
+}
+
+/** Haltlinie einer Gruppe (Zufahrt und Regel) bzw. einer Fahrbeziehung mit eigener Haltlinie */
+export interface FahrwegStop {
+  group: string;
+  /** Fahrbeziehung mit eigener Haltlinie */
+  move?: string;
+  rule: FahrwegRule;
+  /** Griff: Haltlinie auf der rechten Spur */
+  p: LngLat;
+  /** Bezugsspur wie gezeichnet und deren Länge; Ende der Zufahrt darauf (m); Länge ohne Verschiebung */
+  ref: LngLat[];
+  drawn: number;
+  sIn: number;
+  length: number;
 }
 
 /** Fahrbeziehung für Editor und Inspektor */
@@ -679,6 +703,9 @@ export interface FahrwegMoveInfo {
   /** Haltlinie als Anteil 0…1 (wie gezeichnet) */
   stop: number;
   edited: boolean;
+  /** Gruppe der Haltlinie */
+  group: string;
+  ownStop: boolean;
 }
 
 export interface FahrwegBuild {
@@ -687,6 +714,7 @@ export interface FahrwegBuild {
   decor: Feature<Polygon>[];
   paths: FahrwegPath[];
   moves: FahrwegMoveInfo[];
+  stops: FahrwegStop[];
   /** Inseln (Fläche m², Art) — für Prüfungen */
   islands: { area: number; kind: 'green' | 'paved' }[];
 }
@@ -700,6 +728,9 @@ const LEAD = 45;
  * Spurlinien, Leitlinien, Halt- und Wartelinien, Pfeile, Schilder und Ampeln. Ausgabe in
  * Länge/Breite, Eigenschaft `node` = Schlüssel der Kreuzung (Auswahl in der Karte).
  */
+/** Fahrwege einer Kreuzung (unabhängig von den Einstellungen; teuer, zum Zwischenspeichern) */
+export const fahrwegeKreuzung = (net: Network, inside: Set<string>, stripOf: (id: string) => Strip | undefined) => fahrwegeDurch(net, inside, stripOf, LEAD);
+
 export function buildFahrwegKreuzung(
   net: Network,
   inside: Set<string>,
@@ -708,13 +739,14 @@ export function buildFahrwegKreuzung(
   junctions: Record<string, JunctionSettings>,
   key: string,
   nameOf: (roadId: string) => string,
-  cell = Number((globalThis as { FW_CELL?: number }).FW_CELL ?? 0.2),
+  cell = 0.2,
+  durch?: ReturnType<typeof fahrwegeKreuzung>,
 ): FahrwegBuild {
-  const { fahrwege, approaches, exits } = fahrwegeDurch(net, inside, stripOf, LEAD);
+  const { fahrwege, approaches, exits } = durch ?? fahrwegeKreuzung(net, inside, stripOf);
   const edgeById = new Map(net.edges.map((e) => [e.id, e]));
   const nodeById = new Map([...net.nodes.values()].map((x) => [x.id, x]));
   const ll = (p: Vec) => net.toLngLat(p);
-  const out: FahrwegBuild = { surfaces: [], markings: [], decor: [], paths: [], moves: [], islands: [] };
+  const out: FahrwegBuild = { surfaces: [], markings: [], decor: [], paths: [], moves: [], stops: [], islands: [] };
   if (!fahrwege.length) return out;
   const push = (list: Feature<Polygon>[], ring: Vec[], color: string, rank: number, kind: string, extra: Record<string, unknown> = {}) => {
     if (ring.length < 3) return;
@@ -764,19 +796,92 @@ export function buildFahrwegKreuzung(
   };
   const ruleOfMove = new Map<string, FahrwegRule>();
   const stopOf = new Map<number, number>();
+  // Haltlinie: gemeinsam je Zufahrt und Regel (eine Linie quer über alle Spuren), außer eigene
+  const groupOf = new Map<string, string>();
+  const members = new Map<string, number[]>();
   for (const [mk, idx] of groups) {
     idx.sort((a, b) => fahrwege[a].fromLane - fahrwege[b].fromLane);
     const own = fs.moves?.[mk];
-    const a0 = auto[idx[0]];
-    const autoRule = a0.rule;
-    let rule = own?.rule ?? autoRule;
+    let rule = own?.rule ?? auto[idx[0]].rule;
     if (fs.noSignals && rule === 'signal') rule = 'none';
     ruleOfMove.set(mk, rule);
-    // Haltlinie: Anteil auf der ersten Spur, die anderen Spuren auf gleicher Höhe
-    const ref = bent[idx[0]];
-    const frac = own?.stop ?? a0.stop / a0.L;
-    const refP = pointAt(ref, frac * lengthOf(ref)).p;
-    for (const i of idx) stopOf.set(i, nearestOn(bent[i], refP).s);
+    const gk = own?.ownStop ? `own:${mk}` : `${fahrwege[idx[0]].fromArm}#${rule}`;
+    groupOf.set(mk, gk);
+    (members.get(gk) ?? members.set(gk, []).get(gk)!).push(...idx);
+  }
+  // Lage ohne Verschiebung → Lage auf der gezeichneten Spur (bendLine tastet gleichmäßig ab)
+  const cum = bent.map((pts) => pts.reduce<number[]>((c, q, k) => (c.push(k ? c[k - 1] + Math.hypot(q[0] - pts[k - 1][0], q[1] - pts[k - 1][1]) : 0), c), []));
+  const drawnAt = (i: number, sAuto: number) => {
+    const c = cum[i], n = c.length;
+    if (bent[i] === fahrwege[i].pts) return Math.max(0, Math.min(c[n - 1], sAuto));
+    const u = Math.max(0, Math.min(n - 1, (sAuto / auto[i].L) * (n - 1)));
+    const k = Math.min(n - 2, Math.floor(u));
+    return c[k] + (c[k + 1] - c[k]) * (u - k);
+  };
+  const clampOn = (i: number, s: number) => Math.max(0, Math.min(cum[i][cum[i].length - 1], s));
+  /** Lage, an der Spur i die Querlinie durch die Haltlinie der Bezugsspur schneidet (null = keine in Reichweite) */
+  const across = (i: number, p: Vec, t: Vec, range: number): number | null => {
+    const q: Vec = [p[0] - t[1] * range, p[1] + t[0] * range], r: Vec = [p[0] + t[1] * range, p[1] - t[0] * range];
+    const pts = bent[i];
+    let best: number | null = null, bd = Infinity, s0 = 0;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const den = (b[0] - a[0]) * (r[1] - q[1]) - (b[1] - a[1]) * (r[0] - q[0]);
+      if (Math.abs(den) > 1e-9) {
+        const u = ((q[0] - a[0]) * (r[1] - q[1]) - (q[1] - a[1]) * (r[0] - q[0])) / den;
+        const v = ((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / den;
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+          const x: Vec = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+          const dd = Math.hypot(x[0] - p[0], x[1] - p[1]);
+          if (dd < bd) (bd = dd), (best = s0 + l * u);
+        }
+      }
+      s0 += l;
+    }
+    return best;
+  };
+  for (const [gk, idx] of members) {
+    idx.sort((a, b) => fahrwege[a].fromLane - fahrwege[b].fromLane);
+    const ref = idx[0];
+    const mk = moveKeyOf(fahrwege[ref]);
+    if (gk.startsWith('own:')) {
+      // eigene Haltlinie: Anteil auf der ersten Spur, die anderen Spuren auf gleicher Höhe
+      const frac = fs.moves?.[mk]?.stop ?? auto[ref].stop / auto[ref].L;
+      const { p: refP, t: refT } = pointAt(bent[ref], frac * lengthOf(bent[ref]));
+      for (const i of idx) stopOf.set(i, i === ref ? frac * lengthOf(bent[ref]) : across(i, refP, refT, 4 * idx.length + 4) ?? nearestOn(bent[i], refP).s);
+    } else {
+      // Abstand vor dem Ende der Zufahrt (auf der gezeichneten Spur); ohne Angabe die erste Haltlinie der Gruppe
+      const d = fs.stops?.[gk] ?? Math.max(...idx.map((i) => auto[i].sIn - auto[i].stop));
+      const sRef = clampOn(ref, drawnAt(ref, auto[ref].sIn) - d);
+      const { p: refP, t: refT } = pointAt(bent[ref], sRef);
+      for (const i of idx) {
+        if (i === ref) {
+          stopOf.set(i, sRef);
+          continue;
+        }
+        // gerade Linie quer zur rechten Spur über alle Spuren der Zufahrt; weit abgezweigte Spur: eigener Abstand
+        const own = clampOn(i, drawnAt(i, auto[i].sIn) - d);
+        const beside = (Math.abs(fahrwege[i].fromLane - fahrwege[ref].fromLane) + 1) * Math.max(fahrwege[i].width, fahrwege[ref].width) + 1.5;
+        const x = across(i, refP, refT, Math.max(beside, 20));
+        stopOf.set(i, x !== null && Math.abs(x - own) <= 15 ? x : own);
+      }
+    }
+    const rule = ruleOfMove.get(mk)!;
+    out.stops.push({
+      group: gk,
+      ...(gk.startsWith('own:') ? { move: mk } : {}),
+      rule,
+      p: ll(pointAt(bent[ref], stopOf.get(ref)!).p),
+      ref: bent[ref].map(ll),
+      drawn: lengthOf(bent[ref]),
+      sIn: drawnAt(ref, auto[ref].sIn),
+      length: auto[ref].L,
+    });
+  }
+  for (const [mk, idx] of groups) {
+    const own = fs.moves?.[mk];
+    const a0 = auto[idx[0]];
     const f0 = fahrwege[idx[0]];
     // Himmelsrichtung: woher der Fahrweg kommt und wohin er führt (Fahrtrichtung an den Enden)
     const t0 = dirStart(f0.pts), t1 = dirEnd(f0.pts);
@@ -785,10 +890,12 @@ export function buildFahrwegKreuzung(
       key: mk,
       label: `${nameOf(edgeById.get(f0.from)!.roadId) || 'Zufahrt'} (${compass(ap)}) → ${nameOf(edgeById.get(f0.to)!.roadId) || 'Ausfahrt'} (${compass(ex)})`,
       lanes: idx.length,
-      rule,
-      auto: autoRule,
-      stop: frac,
-      edited: !!own && (!!own.bends?.length || own.rule !== undefined || own.stop !== undefined),
+      rule: ruleOfMove.get(mk)!,
+      auto: a0.rule,
+      stop: stopOf.get(idx[0])! / lengthOf(bent[idx[0]]),
+      edited: !!own && (!!own.bends?.length || own.rule !== undefined || own.stop !== undefined || !!own.ownStop),
+      group: groupOf.get(mk)!,
+      ownStop: !!own?.ownStop,
     });
   }
   out.moves.sort((a, b) => a.label.localeCompare(b.label));
@@ -879,13 +986,25 @@ export function buildFahrwegKreuzung(
         const d: Vec = [t[0] * 0.25, t[1] * 0.25];
         push(out.markings, [[across[0][0] - d[0], across[0][1] - d[1]], [across[0][0] + d[0], across[0][1] + d[1]], [across[1][0] + d[0], across[1][1] + d[1]], [across[1][0] - d[0], across[1][1] - d[1]]], WHITE, 0, 'stopline');
       } else if (rule === 'yield') for (const poly of linePolygons(across, 0.3, [0.5, 0.25])) push(out.markings, poly, WHITE, 0, 'stopline');
-      out.paths.push({ move: mk, lane: f.fromLane, width: f.width, pts: pts.map(ll), auto: f.pts.map(ll), ...(rule !== 'none' && rule !== 'main' ? { stop: ll(p) } : {}) });
+      const L = lengthOf(f.pts);
+      const a = auto[i];
+      out.paths.push({ move: mk, lane: f.fromLane, width: f.width, pts: pts.map(ll), auto: f.pts.map(ll), ...(rule !== 'none' && rule !== 'main' ? { stop: ll(p) } : {}), span: [a.sIn / L, a.sOut / L] });
     }
-    // Schild bzw. Ampel an der rechten Spur
+  }
+  // Schild bzw. Ampel je Haltlinie am rechten Rand der Zufahrt (rechte Spur der Gruppe)
+  for (const [, idx] of members) {
     const right = idx[0];
+    const rule = ruleOfMove.get(moveKeyOf(fahrwege[right]))!;
     const { p, t } = pointAt(bent[right], stopOf.get(right)!);
+    // rechts daneben noch eine Spur derselben Zufahrt (andere Gruppe): Schild hinter deren Rand
+    let off = fahrwege[right].width / 2 + 1.3;
+    for (let j = 0; j < fahrwege.length; j++) {
+      if (j === right || fahrwege[j].from !== fahrwege[right].from) continue;
+      const h = nearestOn(bent[j], [p[0] + t[1] * fahrwege[right].width, p[1] - t[0] * fahrwege[right].width]);
+      if (h.d < fahrwege[j].width / 2) off = Math.max(off, fahrwege[right].width + fahrwege[j].width / 2 + 1.3);
+    }
     const shapes = rule === 'signal' ? trafficLight() : rule === 'stop' ? stopSign() : rule === 'yield' ? yieldSign() : rule === 'main' ? mainSign() : null;
-    if (shapes) place(p, t, -(fahrwege[right].width / 2 + 1.3), shapes, out.decor, 'sign');
+    if (shapes) place(p, t, -off, shapes, out.decor, 'sign');
   }
   // Abbiegepfeile je Zufahrtsspur, 6 m und 26 m vor der Haltlinie
   const byLane = new Map<string, number[]>();

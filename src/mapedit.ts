@@ -5,18 +5,19 @@
  */
 import type { LngLatLike } from 'maplibre-gl';
 import type { Editor } from './editor';
-import { CONTROL_LABELS, KIND_LABELS, controlOf, defaultJunction, type Control, type JunctionKind, type JunctionSettings, type Strip } from './model';
+import { CONTROL_LABELS, FAHRWEG_RULE_LABELS, KIND_LABELS, controlOf, defaultJunction, type Control, type FahrwegRule, type JunctionKind, type JunctionSettings, type Strip } from './model';
 import { setStripLink, setTransition, type Corridor } from './core/net';
 import { areaOf, setClusterJunction } from './core/cluster';
 import type { Built } from './render';
 import type { Store } from './store';
 import { stripDetails, stripLabel } from './stripeditor';
-import { button, field, h, icon, segmented, select, slider } from './ui';
+import { button, field, h, icon, segmented, select, slider, toggle } from './ui';
 
 type Target =
   | { kind: 'strip'; roadId: string; stripId: string; at: LngLatLike }
   | { kind: 'transition'; key: string; at: LngLatLike }
-  | { kind: 'node'; key: string; at: LngLatLike };
+  | { kind: 'node'; key: string; at: LngLatLike }
+  | { kind: 'fahrweg'; key: string; move: string; at: LngLatLike };
 
 /** Streifen per ID in einem Straßenzug finden (alle Querschnitte) — liefert die Netz-Objekte */
 function findStrip(c: Corridor, id: string): { profile: Strip[]; index: number } | null {
@@ -76,7 +77,7 @@ export class MapEditor {
     const focused = active instanceof HTMLInputElement && this.dock.contains(active) ? active : null;
     if (focused && focused.type !== 'range' && focused.type !== 'checkbox') return;
     const at = focused ? [...this.dock.querySelectorAll('input')].indexOf(focused) : -1;
-    const content = t.kind === 'strip' ? this.stripView(t) : t.kind === 'transition' ? this.transitionView(t.key) : this.nodeView(t.key);
+    const content = t.kind === 'strip' ? this.stripView(t) : t.kind === 'transition' ? this.transitionView(t.key) : t.kind === 'fahrweg' ? this.fahrwegView(t) : this.nodeView(t.key);
     if (!content) return this.close();
     content.prepend(h('button', { class: 'dock-close', title: 'Schließen (Esc)', onclick: () => this.close() }, icon('close', 14)));
     this.dock.replaceChildren(h('div', { class: 'dock-card' }, content));
@@ -162,6 +163,89 @@ export class MapEditor {
         }),
       ),
       ending.length ? h('div', { class: 'me-sub' }, `Läuft aus: ${ending.map(stripLabel).join(', ')}`) : null,
+    );
+  }
+
+  /** Fahrweg einer Fahrweg-Kreuzung: wie gezogen wird, Regelung, Haltlinie, Punkte */
+  private fahrwegView(t: Extract<Target, { kind: 'fahrweg' }>) {
+    const e = this.editor;
+    const info = this.getBuilt().junctions?.get(t.key)?.fahrweg;
+    const m = info?.moves.find((x) => x.key === t.move);
+    if (!info || !m) return null;
+    const own = e.fahrwegSettings(info.nodes)?.moves?.[m.key];
+    const bends = own?.bends ?? [];
+    const metres = (v: number) => `${v.toFixed(1).replace('.', ',')} m`;
+    return h(
+      'div',
+      { class: 'me', 'data-info': 'fahrweg-dock' },
+      h('div', { class: 'me-head' }, h('span', { class: 'kicker' }, `Fahrweg${m.lanes > 1 ? ` · ${m.lanes} Spuren` : ''}`), h('span', {}, m.label)),
+      field(
+        'Ziehen',
+        segmented(
+          [
+            { value: 'part', label: 'Teilstück', title: 'Nur ein Stück verbiegt sich, weich auslaufend' },
+            { value: 'whole', label: 'Ganzes Stück', title: 'Das Stück in der Kreuzung verschiebt sich als Ganzes, die Enden bleiben' },
+          ],
+          e.fwMode,
+          (v) => {
+            e.fwMode = v as 'part' | 'whole';
+            this.render();
+          },
+          'fahrweg-mode',
+        ),
+      ),
+      e.fwMode === 'part' ? field('Reichweite', slider(Math.round(e.fwReach * 100), 10, 100, 5, (v) => (e.fwReach = v / 100), (v) => `${Math.round(v)} %`, true)) : null,
+      field(
+        'Richtung',
+        segmented(
+          [
+            { value: 'free', label: 'Frei' },
+            { value: 'across', label: 'Nur quer' },
+          ],
+          e.fwDir,
+          (v) => {
+            e.fwDir = v as 'free' | 'across';
+            this.render();
+          },
+          'fahrweg-dir',
+        ),
+      ),
+      field(
+        'Regelung',
+        select(
+          [{ value: '', label: `${FAHRWEG_RULE_LABELS[m.auto]} (automatisch)` }, ...(Object.entries(FAHRWEG_RULE_LABELS) as [FahrwegRule, string][]).map(([value, label]) => ({ value, label }))],
+          (own?.rule ?? '') as FahrwegRule | '',
+          (v) =>
+            e.editFahrwegMove(info.nodes, m.key, (x) => {
+              if (v) x.rule = v as FahrwegRule;
+              else delete x.rule;
+            }),
+          'fahrweg-rule',
+        ),
+      ),
+      toggle(
+        'Eigene Haltlinie',
+        !!own?.ownStop,
+        (v) =>
+          e.editFahrwegMove(info.nodes, m.key, (x) => {
+            if (v) x.ownStop = true;
+            else {
+              delete x.ownStop;
+              delete x.stop;
+            }
+          }),
+        'fahrweg-ownstop',
+      ),
+      h('div', { class: 'me-sub' }, bends.length ? `Punkte (${bends.length}): Rechtsklick oder Entf entfernt den gewählten.` : 'Linie greifen und ziehen; gesetzte Punkte erscheinen weiß.'),
+      ...bends.map((b, i) =>
+        h(
+          'div',
+          { class: 'me-map-row', 'data-point': String(i) },
+          h('span', { class: 'me-b' }, `${b.flat ? 'Ganzes Stück' : `Teilstück ${i + 1}`} · ${metres(Math.hypot(b.dx, b.dy))}`),
+          button('Entfernen', () => e.removeFahrwegPoint(info.nodes, m.key, i), { kind: 'ghost', action: 'fahrweg-point-remove' }),
+        ),
+      ),
+      bends.length > 1 ? button('Alle Punkte entfernen', () => e.editFahrwegMove(info.nodes, m.key, (x) => delete x.bends), { kind: 'ghost', action: 'fahrweg-points-clear' }) : null,
     );
   }
 

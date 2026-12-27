@@ -3,8 +3,8 @@ import type { Feature } from 'geojson';
 import { EMPTY, SURFACE_LAYERS, setData, setStripHighlight } from './map';
 import type { JunctionInfo } from './junction';
 import type { TransitionInfo } from './render';
-import { defaultJunction, leftEdge, levelOf, presetProfile, sectionProfile, type FahrwegMove, type FahrwegSettings, type LngLat, type Road, type Strip, type Structure } from './model';
-import { bendLine, nearestOn } from './fahrweg';
+import { defaultJunction, leftEdge, levelOf, presetProfile, sectionProfile, type FahrwegBend, type FahrwegMove, type FahrwegSettings, type LngLat, type Road, type Strip, type Structure } from './model';
+import { bendLine, bendWeight, nearestOn, type FahrwegStop } from './fahrweg';
 import { localProjection, tangentArc, type Vec } from './geometry';
 import { locateOnCorridor, roadOutline } from './brush';
 import type { Store } from './store';
@@ -142,24 +142,47 @@ export class Editor {
   private suppressClickUntil = 0;
   /** ganze Kreuzungsanlage verschieben: Ausgangslage ihrer Knoten und inneren Stützpunkte */
   private groupDrag: { origin: LngLat; start: { x: number; y: number }; moved: boolean; merge: string; nodes: Map<string, LngLat>; shapes: Map<string, LngLat[]> } | null = null;
-  /** Fahrweg-Kreuzung: Teilstück (bend) bzw. Haltlinie (stop) einer Fahrbeziehung ziehen */
+  /** Fahrweg-Kreuzung: Stück (bend) bzw. Haltlinie (stop) ziehen; Änderungen gehen sofort ins Netz */
   private fwDrag: {
     kind: 'bend' | 'stop';
     move: string;
     nodes: string[];
-    /** Lage als Anteil 0…1; beim Verschieben einer vorhandenen Delle deren Nummer */
-    at: number;
+    /** Verschiebung, die gerade geändert wird (nach dem ersten Schritt immer gesetzt) */
     index?: number;
-    reach: number;
+    bend?: FahrwegBend;
+    base: { dx: number; dy: number };
+    /** quer zur Fahrtrichtung an der gegriffenen Stelle (lokal) */
+    normal?: Vec;
+    stop?: FahrwegStop;
+    fromHandle: boolean;
     origin: LngLat;
     start: { x: number; y: number };
     moved: boolean;
-    /** Spuren der Fahrbeziehung ohne Verschiebung und wie gezeichnet */
-    lanes: { auto: LngLat[]; pts: LngLat[] }[];
-    preview?: { dx: number; dy: number; at: number };
+    merge: string;
+    last?: string;
+    /** Vorschau beim Ziehen (lokal, m um origin): Spuren ohne Verschiebung, Verschiebungen davor/jetzt */
+    proj: ReturnType<typeof localProjection>;
+    lanes: { lane: number; auto: Vec[] }[];
+    bends0: FahrwegBend[];
+    bends: FahrwegBend[];
+    /** Haltlinie: Lage auf der gezeichneten Bezugsspur (m) und Wert zum Übernehmen */
+    stopS?: number;
+    stopValue?: number;
+    /** noch nicht übernommen; Übernahme nach kurzer Pause */
+    dirty: boolean;
+    timer?: ReturnType<typeof setTimeout>;
   } | null = null;
   /** im Inspektor hervorgehobene Fahrbeziehung */
   fahrwegFocus: string | null = null;
+  /** gewählte Fahrbeziehung (Kartenfenster) und gewählter Punkt (Entf entfernt ihn) */
+  fwSel: string | null = null;
+  fwSelPoint: { move: string; index: number } | null = null;
+  /** Ziehen: Teilstück oder ganze Fahrbeziehung; Reichweite als Anteil der Länge; Richtung */
+  fwMode: 'part' | 'whole' = 'part';
+  fwReach = 0.5;
+  fwDir: 'free' | 'across' = 'free';
+  /** Fahrweg unter der Maus (Greif-Symbol) */
+  private fwHover: LngLat | null = null;
   /** Haltlinie einer Zufahrt ziehen: Arm, Mittellinie vom Knoten weg */
   private stopDrag: { node: string; arm: string; line: LngLat[]; merge: string; moved: boolean; start: { x: number; y: number } } | null = null;
 
@@ -168,9 +191,10 @@ export class Editor {
     this.label.className = 'snap-label';
     map.getContainer().append(this.label);
     // Reihenfolge = Vorrang bei übereinanderliegenden Griffen
-    map.on('mousedown', 'fahrweg-handles', (e) => this.startFahrwegHandle(e));
-    map.on('mousedown', 'fahrweg-lines', (e) => this.startFahrwegBend(e));
-    map.on('dblclick', 'fahrweg-handles', (e) => this.resetFahrwegBend(e));
+    map.on('mousedown', 'fahrweg-handles-hit', (e) => this.startFahrwegHandle(e));
+    map.on('mousedown', 'fahrweg-hit', (e) => this.startFahrwegBend(e));
+    map.on('dblclick', 'fahrweg-handles-hit', (e) => this.removeFahrwegHandle(e));
+    map.on('contextmenu', 'fahrweg-handles-hit', (e) => this.removeFahrwegHandle(e));
     map.on('mousedown', 'stop-handles', (e) => this.startStopDrag(e));
     map.on('mousedown', 'edit-vertices', (e) => this.startVertexDrag(e));
     map.on('mousedown', 'edit-midpoints', (e) => this.startMidpointDrag(e));
@@ -264,6 +288,10 @@ export class Editor {
     if (key !== this.selectedNode) {
       this.laneEdit = false;
       this.selectedLane = null;
+    }
+    if (key !== this.selectedNode) {
+      this.fwSel = null;
+      this.fwSelPoint = null;
     }
     this.selectedNode = key;
     this.selectedId = null;
@@ -481,159 +509,280 @@ export class Editor {
     this.refreshOverlays();
   }
 
-  /** Linien, Verschiebungen und Haltlinien der gewählten Fahrweg-Kreuzung */
+  /** Linien, Verschiebungen und Haltlinien der gewählten Fahrweg-Kreuzung (beim Ziehen: Vorschau) */
   private refreshFahrwegOverlay(info: JunctionInfo['fahrweg'] | undefined) {
     if (!info) {
       setData(this.map, 'fahrweg-lines', EMPTY);
       setData(this.map, 'fahrweg-handles', EMPTY);
+      setData(this.map, 'fahrweg-hover', EMPTY);
       return;
     }
-    const d = this.fwDrag;
-    const focus = d?.move ?? this.fahrwegFocus;
+    const d = this.fwDrag?.moved ? this.fwDrag : null;
+    const focus = this.fwDrag?.kind === 'bend' ? this.fwDrag.move : this.fwSel ?? this.fahrwegFocus;
     const edited = new Set(info.moves.filter((m) => m.edited).map((m) => m.key));
-    // beim Ziehen: Vorschau der Fahrbeziehung
-    const preview = d?.kind === 'bend' && d.preview ? this.previewLanes(d) : null;
-    const lines: Feature[] = [];
-    info.paths.forEach((p) => {
-      if (preview && p.move === d!.move) return;
-      lines.push({ type: 'Feature', properties: { move: p.move, lane: p.lane, edited: edited.has(p.move), active: p.move === focus, dim: !!focus && p.move !== focus }, geometry: { type: 'LineString', coordinates: p.pts } });
-    });
-    for (const pts of preview ?? []) lines.push({ type: 'Feature', properties: { move: d!.move, active: true }, geometry: { type: 'LineString', coordinates: pts } });
-    setData(this.map, 'fahrweg-lines', { type: 'FeatureCollection', features: lines });
     const fs = this.fahrwegSettings(info.nodes);
+    // gezogene Fahrbeziehung: sofort aus den Verschiebungen (ohne Neuberechnung)
+    const preview = (move: string, lane: number) => {
+      if (d?.kind !== 'bend' || move !== d.move) return null;
+      const l = d.lanes.find((x) => x.lane === lane);
+      return l ? bendLine(l.auto, d.bends).map(d.proj.inv) : null;
+    };
+    setData(this.map, 'fahrweg-lines', {
+      type: 'FeatureCollection',
+      features: info.paths.map((p) => ({
+        type: 'Feature',
+        properties: { move: p.move, lane: p.lane, edited: edited.has(p.move) || (d?.kind === 'bend' && d.move === p.move), active: p.move === focus, dim: !!focus && p.move !== focus },
+        geometry: { type: 'LineString', coordinates: preview(p.move, p.lane) ?? p.pts },
+      })),
+    });
     const handles: Feature[] = [];
     for (const m of info.moves) {
       const lane = info.paths.find((p) => p.move === m.key);
       if (!lane) continue;
-      const proj = localProjection(lane.pts[0]);
-      const loc = lane.pts.map(proj.fwd);
-      const L = loc.reduce((a, q, i) => (i ? a + Math.hypot(q[0] - loc[i - 1][0], q[1] - loc[i - 1][1]) : 0), 0);
-      (fs?.moves?.[m.key]?.bends ?? []).forEach((b, index) => {
-        const at = d?.kind === 'bend' && d.move === m.key && d.index === index && d.preview ? d.preview.at : b.at;
-        handles.push(point(proj.inv(pointOn(loc, at * L)), { kind: 'bend', move: m.key, index }));
+      const bends = d?.kind === 'bend' && d.move === m.key ? d.bends : fs?.moves?.[m.key]?.bends ?? [];
+      if (!bends.length) continue;
+      // Punkt genau auf der verschobenen Linie (Mitte der Verschiebung)
+      const proj = localProjection(lane.auto[0]);
+      const loc = lane.auto.map(proj.fwd);
+      const L = lengthOf(loc);
+      bends.forEach((b, index) => {
+        const s = b.at * L;
+        const q = pointOn(loc, s);
+        let x = q[0], y = q[1];
+        for (const c of bends) {
+          const w = bendWeight(Math.abs(s - c.at * L), c);
+          x += c.dx * w;
+          y += c.dy * w;
+        }
+        const sel = this.fwSelPoint?.move === m.key && this.fwSelPoint.index === index;
+        handles.push(point(proj.inv([x, y]), { kind: 'bend', move: m.key, index, selected: sel }));
       });
-      const stopFrac = d?.kind === 'stop' && d.move === m.key && d.preview ? d.preview.at : m.stop;
-      if (m.rule !== 'none' && m.rule !== 'main') handles.push(point(proj.inv(pointOn(loc, stopFrac * L)), { kind: 'stop', move: m.key }));
+    }
+    for (const st of info.stops) {
+      if (st.rule === 'none' || st.rule === 'main') continue;
+      let p = st.p;
+      if (d?.kind === 'stop' && d.stop?.group === st.group && d.stopS !== undefined) {
+        const proj = localProjection(st.ref[0]);
+        p = proj.inv(pointOn(st.ref.map(proj.fwd), d.stopS));
+      }
+      handles.push(point(p, { kind: 'stop', group: st.group }));
     }
     setData(this.map, 'fahrweg-handles', { type: 'FeatureCollection', features: handles });
+    setData(this.map, 'fahrweg-hover', { type: 'FeatureCollection', features: this.fwHover && !this.fwDrag ? [point(this.fwHover, {})] : [] });
   }
 
-  /** Spuren der gezogenen Fahrbeziehung mit der neuen Verschiebung */
-  private previewLanes(d: NonNullable<Editor['fwDrag']>): LngLat[][] {
-    const fs = this.fahrwegSettings(d.nodes);
-    const own = (fs?.moves?.[d.move]?.bends ?? []).filter((_, i) => i !== d.index);
-    const bends = [...own, { at: d.preview!.at, dx: d.preview!.dx, dy: d.preview!.dy, reach: d.reach }];
-    return d.lanes.map((l) => {
-      const proj = localProjection(l.auto[0]);
-      return bendLine(l.auto.map(proj.fwd), bends).map(proj.inv);
-    });
+  /** Maus über einem Fahrweg: Hand und Greif-Symbol an der Stelle */
+  private hoverFahrweg(e: MapMouseEvent): boolean {
+    const info = this.selectedNode && this.mode === 'select' && !this.laneEdit ? this.getInfo(this.selectedNode)?.fahrweg : undefined;
+    if (!info) return false;
+    const box: [PointLike, PointLike] = [
+      [e.point.x - 2, e.point.y - 2],
+      [e.point.x + 2, e.point.y + 2],
+    ];
+    const onHandle = this.map.queryRenderedFeatures(box, { layers: ['fahrweg-handles-hit'] }).length > 0;
+    const hits = onHandle ? [] : this.map.queryRenderedFeatures(box, { layers: ['fahrweg-hit'] });
+    const f = hits.find((x) => x.properties?.move === this.fwSel) ?? hits[0];
+    let hover: LngLat | null = null;
+    if (f) {
+      const p = info.paths.find((x) => x.move === f.properties?.move && x.lane === f.properties?.lane);
+      if (p) {
+        const proj = localProjection(p.pts[0]);
+        const loc = p.pts.map(proj.fwd);
+        hover = proj.inv(pointOn(loc, nearestOn(loc, proj.fwd(e.lngLat.toArray() as LngLat)).s));
+      }
+    }
+    const changed = !!hover !== !!this.fwHover || (hover && this.fwHover && (hover[0] !== this.fwHover[0] || hover[1] !== this.fwHover[1]));
+    this.fwHover = hover;
+    if (changed) setData(this.map, 'fahrweg-hover', { type: 'FeatureCollection', features: hover ? [point(hover, {})] : [] });
+    if (!onHandle && !hover) return false;
+    this.map.getCanvas().style.cursor = 'grab';
+    return true;
   }
 
-  /** Linie einer Fahrbeziehung greifen: neues Teilstück verschieben */
+  /** Linie einer Fahrbeziehung greifen: Teilstück bzw. ganze Fahrbeziehung verschieben */
   private startFahrwegBend(e: MapLayerMouseEvent) {
-    const f = e.features?.[0];
-    if (this.mode !== 'select' || !f || e.originalEvent.button !== 0 || this.dragging() || this.laneEdit || !this.selectedNode) return;
+    if (this.mode !== 'select' || e.originalEvent.button !== 0 || this.dragging() || this.laneEdit || !this.selectedNode) return;
     const info = this.getInfo(this.selectedNode)?.fahrweg;
-    const move = f.properties?.move as string | undefined;
+    const feats = e.features ?? [];
+    // übereinander: gewählte Fahrbeziehung zuerst
+    const f = feats.find((x) => x.properties?.move === this.fwSel) ?? feats[0];
+    const move = f?.properties?.move as string | undefined;
     if (!info || !move) return;
     const lane = info.paths.find((p) => p.move === move && p.lane === f.properties?.lane) ?? info.paths.find((p) => p.move === move)!;
     const proj = localProjection(lane.pts[0]);
     const loc = lane.pts.map(proj.fwd);
-    const L = loc.reduce((a, q, i) => (i ? a + Math.hypot(q[0] - loc[i - 1][0], q[1] - loc[i - 1][1]) : 0), 0);
-    const at = Math.max(0, Math.min(1, nearestOn(loc, proj.fwd(e.lngLat.toArray() as LngLat)).s / Math.max(1, L)));
+    const L = Math.max(1, lengthOf(loc));
+    const s = nearestOn(loc, proj.fwd(e.lngLat.toArray() as LngLat)).s;
+    const t = tangentOn(loc, s);
+    const bends = this.fahrwegSettings(info.nodes)?.moves?.[move]?.bends ?? [];
+    let index: number | undefined;
+    let bend: FahrwegBend;
+    if (this.fwMode === 'whole') {
+      // ganzes Stück in der Kreuzung parallel verschieben, Enden bleiben
+      const [a, b] = lane.span;
+      const s0 = a * L, s1 = Math.max(a * L + 4, b * L), half = (s1 - s0) / 2;
+      const ramp = Math.min(25, Math.max(6, half * 0.6));
+      const k = bends.findIndex((x) => (x.flat ?? 0) > 0);
+      index = k >= 0 ? k : undefined;
+      bend = index !== undefined ? bends[index] : { at: (s0 + half) / L, dx: 0, dy: 0, reach: ramp, flat: Math.max(0, half - ramp * 0.5) };
+    } else {
+      const half = Math.max(8, (this.fwReach * L) / 2);
+      // nahe vorhandene Verschiebung ändern statt eine neue setzen (keine Wellen); höchstens drei
+      const near = bends.map((x, i) => ({ i, d: Math.abs(x.at * L - s) })).sort((x, y) => x.d - y.d);
+      if (near[0] && (near[0].d < Math.max(8, half * 0.6) || bends.length >= 3)) index = near[0].i;
+      bend = index !== undefined ? bends[index] : { at: s / L, dx: 0, dy: 0, reach: half };
+    }
     e.preventDefault();
-    this.fwDrag = {
-      kind: 'bend',
-      move,
-      nodes: info.nodes,
-      at,
-      reach: e.originalEvent.altKey ? 30 : 15,
-      origin: e.lngLat.toArray() as LngLat,
-      start: { x: e.point.x, y: e.point.y },
-      moved: false,
-      lanes: info.paths.filter((p) => p.move === move).map((p) => ({ auto: p.auto, pts: p.pts })),
-    };
+    this.fwSel = move;
+    const origin = e.lngLat.toArray() as LngLat;
+    this.fwDrag = { kind: 'bend', move, nodes: info.nodes, index, bend, base: { dx: bend.dx, dy: bend.dy }, normal: [-t[1], t[0]], fromHandle: false, origin, start: { x: e.point.x, y: e.point.y }, moved: false, merge: `drag:${++this.dragSeq}`, ...this.dragPreview(info, move, origin, bends) };
   }
 
-  /** Griff: vorhandenes Teilstück weiter verschieben bzw. Haltlinie ziehen */
+  /** Vorschau-Daten: Spuren der Fahrbeziehung ohne Verschiebung (lokal um origin) */
+  private dragPreview(info: NonNullable<JunctionInfo['fahrweg']>, move: string, origin: LngLat, bends: FahrwegBend[]) {
+    const proj = localProjection(origin);
+    const lanes = info.paths.filter((p) => p.move === move).map((p) => ({ lane: p.lane, auto: p.auto.map(proj.fwd) }));
+    return { proj, lanes, bends0: structuredClone(bends), bends: structuredClone(bends), dirty: false };
+  }
+
+  /** Griff: vorhandenen Punkt weiter verschieben bzw. Haltlinie ziehen */
   private startFahrwegHandle(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
     if (this.mode !== 'select' || !f || e.originalEvent.button !== 0 || this.dragging() || !this.selectedNode) return;
     const info = this.getInfo(this.selectedNode)?.fahrweg;
-    const { kind, move, index } = f.properties as { kind: 'bend' | 'stop'; move: string; index?: number };
-    if (!info || !move) return;
+    if (!info) return;
     e.preventDefault();
-    const fs = this.fahrwegSettings(info.nodes);
-    const b = kind === 'bend' ? fs?.moves?.[move]?.bends?.[index!] : undefined;
-    this.fwDrag = {
-      kind,
-      move,
-      nodes: info.nodes,
-      at: b?.at ?? info.moves.find((m) => m.key === move)?.stop ?? 0,
-      ...(b ? { index } : {}),
-      reach: b?.reach ?? 15,
-      origin: e.lngLat.toArray() as LngLat,
-      start: { x: e.point.x, y: e.point.y },
-      moved: false,
-      lanes: info.paths.filter((p) => p.move === move).map((p) => ({ auto: p.auto, pts: p.pts })),
-    };
-    if (b) this.fwDrag.preview = { dx: b.dx, dy: b.dy, at: b.at };
+    const origin = e.lngLat.toArray() as LngLat;
+    const base = { origin, start: { x: e.point.x, y: e.point.y }, moved: false, merge: `drag:${++this.dragSeq}`, nodes: info.nodes, fromHandle: true };
+    if (f.properties?.kind === 'stop') {
+      const stop = info.stops.find((x) => x.group === f.properties?.group);
+      if (!stop) return;
+      this.fwDrag = { kind: 'stop', move: stop.group, stop, base: { dx: 0, dy: 0 }, ...base, ...this.dragPreview(info, '', origin, []) };
+      return;
+    }
+    const { move, index } = f.properties as { move: string; index: number };
+    const bends = this.fahrwegSettings(info.nodes)?.moves?.[move]?.bends ?? [];
+    const b = bends[index];
+    if (!b) return;
+    const lane = info.paths.find((p) => p.move === move)!;
+    const proj = localProjection(lane.pts[0]);
+    const loc = lane.pts.map(proj.fwd);
+    const t = tangentOn(loc, b.at * lengthOf(loc));
+    this.fwSel = move;
+    this.fwDrag = { kind: 'bend', move, index, bend: b, base: { dx: b.dx, dy: b.dy }, normal: [-t[1], t[0]], ...base, ...this.dragPreview(info, move, origin, bends) };
   }
 
-  /** Doppelklick auf eine Verschiebung: Teilstück zurücksetzen */
-  private resetFahrwegBend(e: MapLayerMouseEvent) {
+  /** Doppelklick bzw. Rechtsklick auf einen weißen Punkt: entfernen */
+  private removeFahrwegHandle(e: MapLayerMouseEvent) {
     const f = e.features?.[0];
     if (!f || f.properties?.kind !== 'bend' || !this.selectedNode) return;
     e.preventDefault();
     const info = this.getInfo(this.selectedNode)?.fahrweg;
     if (!info) return;
-    const { move, index } = f.properties as { move: string; index: number };
     this.fwDrag = null;
-    this.editFahrwegMove(info.nodes, move, (m) => {
-      m.bends = (m.bends ?? []).filter((_, i) => i !== index);
-    });
+    this.removeFahrwegPoint(info.nodes, f.properties.move as string, f.properties.index as number);
     this.suppressClickUntil = performance.now() + 300;
   }
 
-  /** Ziehen an einer Fahrweg-Linie bzw. einem Griff (Vorschau ohne Neuberechnung) */
+  /** Punkt einer Fahrbeziehung entfernen (Kartenfenster, Entf, Rechtsklick) */
+  removeFahrwegPoint(nodes: string[], move: string, index: number) {
+    this.fwSelPoint = null;
+    this.editFahrwegMove(nodes, move, (m) => {
+      m.bends = (m.bends ?? []).filter((_, i) => i !== index);
+    });
+  }
+
+  /** Entf: gewählten Punkt entfernen */
+  removeSelectedFahrwegPoint(): boolean {
+    const sel = this.fwSelPoint;
+    const info = sel && this.selectedNode ? this.getInfo(this.selectedNode)?.fahrweg : undefined;
+    if (!sel || !info) return false;
+    this.removeFahrwegPoint(info.nodes, sel.move, sel.index);
+    return true;
+  }
+
+  /** Ziehen: Linie bzw. Punkt folgt sofort (Vorschau); Fläche nach kurzer Pause bzw. beim Loslassen */
   private moveFahrweg(e: MapMouseEvent) {
     const d = this.fwDrag!;
     if (!d.moved) {
       if (Math.hypot(e.point.x - d.start.x, e.point.y - d.start.y) < 3) return;
       d.moved = true;
       this.map.getCanvas().style.cursor = 'grabbing';
+      this.fwHover = null;
+      const net = this.store.project.net;
+      const inK = new Set(d.nodes);
+      this.onDragStart(new Set(Object.values(net.corridors).filter((c) => inK.has(c.a) || inK.has(c.b)).map((c) => c.id)));
     }
-    const lane = d.lanes[0];
     if (d.kind === 'stop') {
-      const proj = localProjection(lane.pts[0]);
-      const loc = lane.pts.map(proj.fwd);
-      const L = loc.reduce((a, q, i) => (i ? a + Math.hypot(q[0] - loc[i - 1][0], q[1] - loc[i - 1][1]) : 0), 0);
-      d.preview = { dx: 0, dy: 0, at: Math.max(0, Math.min(1, nearestOn(loc, proj.fwd(e.lngLat.toArray() as LngLat)).s / Math.max(1, L))) };
+      const st = d.stop!;
+      const proj = localProjection(st.ref[0]);
+      const s = nearestOn(st.ref.map(proj.fwd), proj.fwd(e.lngLat.toArray() as LngLat)).s;
+      // eigene Haltlinie: Anteil der gezeichneten Spur; gemeinsame: Abstand vor dem Ende der Zufahrt
+      const value = st.move ? Math.round((s / Math.max(1, st.drawn)) * 1000) / 1000 : Math.round((st.sIn - s) * 10) / 10;
+      d.stopS = s;
+      if (value !== d.stopValue) {
+        d.stopValue = value;
+        d.dirty = true;
+      }
     } else {
-      const proj = localProjection(d.origin);
-      const m = proj.fwd(e.lngLat.toArray() as LngLat);
-      const base = d.index !== undefined ? this.fahrwegSettings(d.nodes)?.moves?.[d.move]?.bends?.[d.index] : undefined;
-      d.preview = { dx: (base?.dx ?? 0) + m[0], dy: (base?.dy ?? 0) + m[1], at: d.at };
+      let m = d.proj.fwd(e.lngLat.toArray() as LngLat);
+      if (this.fwDir === 'across' && d.normal) {
+        const k = m[0] * d.normal[0] + m[1] * d.normal[1];
+        m = [d.normal[0] * k, d.normal[1] * k];
+      }
+      const bend: FahrwegBend = { ...d.bend!, dx: Math.round((d.base.dx + m[0]) * 20) / 20, dy: Math.round((d.base.dy + m[1]) * 20) / 20 };
+      const key = `${bend.dx},${bend.dy}`;
+      if (key === d.last) return;
+      d.last = key;
+      const list = [...d.bends0];
+      if (d.index !== undefined && d.index < d.bends0.length) list[d.index] = bend;
+      else {
+        d.index = d.bends0.length;
+        list.push(bend);
+      }
+      d.bends = list;
+      d.dirty = true;
     }
-    this.refreshOverlays();
+    this.refreshFahrwegOverlay(this.selectedNode ? this.getInfo(this.selectedNode)?.fahrweg : undefined);
+    clearTimeout(d.timer);
+    d.timer = setTimeout(() => this.fwDrag === d && this.commitFahrweg(d), 400);
   }
 
-  /** Loslassen: Verschiebung bzw. Haltlinie übernehmen (ein Rückgängig-Schritt) */
+  /** gezogenen Stand übernehmen (alle Schritte eines Zugs = ein Rückgängig-Schritt) */
+  private commitFahrweg(d: NonNullable<Editor['fwDrag']>) {
+    clearTimeout(d.timer);
+    d.timer = undefined;
+    if (!d.dirty) return;
+    d.dirty = false;
+    if (d.kind === 'bend') {
+      const bends = structuredClone(d.bends);
+      this.editFahrwegMove(d.nodes, d.move, (mv) => (mv.bends = bends), d.merge);
+      return;
+    }
+    const st = d.stop!, v = d.stopValue!;
+    if (st.move) this.editFahrwegMove(d.nodes, st.move, (m) => (m.stop = v), d.merge);
+    else this.editFahrweg(d.nodes, (fs) => ((fs.stops ??= {})[st.group] = v), d.merge);
+  }
+
+  /** Loslassen: Zug beenden; nur geklickt = Fahrbeziehung bzw. Punkt wählen */
   private endFahrwegDrag() {
     const d = this.fwDrag!;
+    this.commitFahrweg(d);
     this.fwDrag = null;
     this.map.getCanvas().style.cursor = '';
-    if (!d.moved || !d.preview) return this.refreshOverlays();
+    if (!d.moved) {
+      if (d.kind === 'bend') {
+        this.fwSel = d.move;
+        this.fwSelPoint = d.fromHandle && d.index !== undefined ? { move: d.move, index: d.index } : null;
+        this.suppressClickUntil = performance.now() + 300;
+        this.onPick({ fahrweg: d.move, node: this.selectedNode }, d.origin);
+      }
+      return this.refreshOverlays();
+    }
+    this.onDragEnd();
     this.suppressClickUntil = performance.now() + 150;
-    const p = d.preview;
-    if (d.kind === 'stop') this.editFahrwegMove(d.nodes, d.move, (m) => (m.stop = Math.round(p.at * 1000) / 1000));
-    else
-      this.editFahrwegMove(d.nodes, d.move, (m) => {
-        const bend = { at: Math.round(p.at * 1000) / 1000, dx: Math.round(p.dx * 100) / 100, dy: Math.round(p.dy * 100) / 100, reach: d.reach };
-        const list = (m.bends ??= []);
-        if (d.index !== undefined && list[d.index]) list[d.index] = bend;
-        else list.push(bend);
-      });
+    if (d.kind === 'bend' && d.index !== undefined) this.fwSelPoint = { move: d.move, index: d.index };
+    this.onPick({ fahrweg: d.kind === 'bend' ? d.move : this.fwSel ?? d.move, node: this.selectedNode }, d.origin);
     this.onChange();
   }
 
@@ -868,7 +1017,7 @@ export class Editor {
   private startRoadDrag(e: MapMouseEvent) {
     if (this.mode !== 'select' || !this.selectedId || e.originalEvent.button !== 0 || this.laneEdit || this.dragging()) return;
     const p = e.point;
-    const handles = this.map.queryRenderedFeatures([p.x, p.y], { layers: ['edit-vertices', 'edit-midpoints', 'width-handles', 'stop-handles', 'fahrweg-handles', 'fahrweg-lines'] });
+    const handles = this.map.queryRenderedFeatures([p.x, p.y], { layers: ['edit-vertices', 'edit-midpoints', 'width-handles', 'stop-handles', 'fahrweg-handles-hit', 'fahrweg-hit'] });
     if (handles.length) return;
     const box: [PointLike, PointLike] = [
       [p.x - 2, p.y - 2],
@@ -930,6 +1079,7 @@ export class Editor {
   private onMove(e: MapMouseEvent) {
     if (EXTERNAL.includes(this.mode)) return;
     if (this.fwDrag) return this.moveFahrweg(e);
+    if (this.mode === 'select' && !this.dragging() && this.hoverFahrweg(e)) return;
     if (this.roadDrag) {
       const rd = this.roadDrag;
       const net = this.store.project.net;
@@ -1513,6 +1663,16 @@ export class Editor {
     }
     return null;
   }
+}
+
+/** Länge eines Linienzugs (lokal, m) */
+const lengthOf = (pts: Vec[]) => pts.reduce((a, q, i) => (i ? a + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0), 0);
+
+/** Richtung bei Lage s (Sehne über ±2 m) */
+function tangentOn(pts: Vec[], s: number): Vec {
+  const a = pointOn(pts, Math.max(0, s - 2)), b = pointOn(pts, s + 2);
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
 }
 
 /** Punkt bei Lage s auf einem Linienzug (lokal, m) */

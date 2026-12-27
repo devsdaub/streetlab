@@ -347,14 +347,26 @@ Im Inspektor einer Kreuzung: Gruppe **„Fahrwege (Prototyp)“**.
   Kreuzungen bleiben wie bisher. Beim Einschalten wird die Zugehörigkeit der Knoten festgehalten
   (`NetNode.kreuzung`/`flaeche`); Zufahrten werden bis an die Fahrwege zurückgeschnitten, Züge
   innen nicht gezeichnet.
-- **Teilstück ziehen**: blaue Linie greifen und ziehen; nur dieses Stück verbiegt sich (weich,
-  ±15 m, mit Alt ±30 m), alle Spuren der Fahrbeziehung gehen mit, alles andere bleibt. Weißer
-  Punkt: weiter ziehen; Doppelklick setzt das Stück zurück. Rückgängig wie gewohnt.
-- **Regelung je Fahrbeziehung** (Auswahl im Inspektor): Ampel, Vorfahrt, Vorfahrt gewähren,
-  Stopp, keine; ohne Angabe aus OSM bzw. den Einstellungen der Knoten. **Haltlinie**: schwarzer
-  Punkt, entlang des Fahrwegs ziehen. **Kreuzung ohne Ampel**: Ampeln gelten nicht.
+- **Fahrweg wählen**: Klick auf eine Linie wählt die Fahrbeziehung; oben links öffnet sich das
+  Fahrweg-Fenster. Darin: **Ziehen** als *Teilstück* (weicher Buckel, **Reichweite** in % der
+  Länge) oder *Ganzes Stück* (das Stück in der Kreuzung verschiebt sich parallel, Enden bleiben),
+  **Richtung** frei oder nur quer, Regelung, *Eigene Haltlinie*, Liste der Punkte mit Entfernen.
+- **Ziehen**: Linie greifen (breite Greiffläche, Hand und oranger Punkt beim Überfahren; liegen
+  Linien übereinander, gewinnt die gewählte). Die Linie folgt sofort; die Fläche wird nach kurzer
+  Pause bzw. beim Loslassen neu gerechnet (beim Ziehen grob, danach fein), ein Rückgängig-Schritt
+  je Zug. Ziehen nahe an einem Punkt ändert diesen (höchstens drei Punkte je Fahrbeziehung).
+  **Punkt entfernen**: Rechtsklick, Doppelklick oder Punkt anklicken und Entf.
+- **Regelung je Fahrbeziehung** (Inspektor oder Fenster): Ampel, Vorfahrt, Vorfahrt gewähren,
+  Stopp, keine; ohne Angabe aus OSM bzw. den Einstellungen der Knoten. **Kreuzung ohne Ampel**:
+  Ampeln gelten nicht.
+- **Haltlinie je Zufahrt**: Fahrbeziehungen derselben Zufahrt mit derselben Regel teilen eine
+  Haltlinie (gerade quer über ihre Spuren) und ein Schild bzw. eine Ampel am rechten Rand der
+  Zufahrt (auch auf einer Insel). Schwarzer Punkt: entlang der rechten Spur ziehen. *Eigene
+  Haltlinie* trennt eine Fahrbeziehung ab.
 - Gespeichert in `JunctionSettings.fahrweg` (gleich an allen Knoten der Kreuzung): `on`,
-  `noSignals`, `moves["Zufahrtsarm>Ausfahrtsarm"] = { bends: [{ at, dx, dy, reach }], rule, stop }`.
+  `noSignals`, `moves["Zufahrtsarm>Ausfahrtsarm"] = { bends: [{ at, dx, dy, reach, flat? }], rule,
+  ownStop, stop }`, `stops["Zufahrtsarm#Regel"]` = Abstand der gemeinsamen Haltlinie vor dem Ende
+  der Zufahrt (m).
 - Nicht enthalten: Simulation (fährt noch auf dem alten Spurnetz), Fahrwege neu verbinden oder
   löschen, einzelne Spur einer Fahrbeziehung getrennt verschieben, automatische Umstellung aller
   Kreuzungen. Mittelstreifen, die nicht ringsum geschlossen sind, zeigen den Untergrund.

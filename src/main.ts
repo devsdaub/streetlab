@@ -55,7 +55,8 @@ map.on('load', () => {
   // Bearbeiten direkt in der Karte
   const mapEditor = new MapEditor(document.getElementById('dock')!, store, editor, () => built);
   editor.onPick = (props, at) => {
-    if (props?.transition) mapEditor.open({ kind: 'transition', key: props.transition as string, at });
+    if (props?.fahrweg) mapEditor.open({ kind: 'fahrweg', key: (props.node ?? editor.selectedNode) as string, move: props.fahrweg as string, at });
+    else if (props?.transition) mapEditor.open({ kind: 'transition', key: props.transition as string, at });
     else if (props?.node) mapEditor.open({ kind: 'node', key: props.node as string, at });
     else if (props?.stripId) mapEditor.open({ kind: 'strip', roadId: props.roadId as string, stripId: props.stripId as string, at });
     else mapEditor.close();
@@ -399,6 +400,8 @@ map.on('load', () => {
       editor.finishDraft();
     } else if (e.key === 'Escape') {
       editor.cancel();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.fwSelPoint) {
+      editor.removeSelectedFahrwegPoint();
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedId) {
       const road = store.road(editor.selectedId);
       if (road) panel.deleteRoad(road);

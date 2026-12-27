@@ -233,6 +233,7 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
       'stop-handles': geo(),
       'fahrweg-lines': geo(),
       'fahrweg-handles': geo(),
+      'fahrweg-hover': geo(),
       sim: geo(),
       'import-box': geo(),
       'import-tiles': geo(),
@@ -393,6 +394,14 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
         },
       },
       {
+        // breite, unsichtbare Greiffläche der Fahrwege
+        id: 'fahrweg-hit',
+        type: 'line',
+        source: 'fahrweg-lines',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#000000', 'line-width': 18, 'line-opacity': 0.01 },
+      },
+      {
         // Fahrwege der gewählten Fahrweg-Kreuzung: greifen und ziehen verschiebt ein Teilstück
         id: 'fahrweg-lines',
         type: 'line',
@@ -410,11 +419,25 @@ export function createMap(container: HTMLElement, view: Project['view'], basemap
         type: 'circle',
         source: 'fahrweg-handles',
         paint: {
-          'circle-radius': ['case', ['==', ['get', 'kind'], 'stop'], 6, 5],
-          'circle-color': ['case', ['==', ['get', 'kind'], 'stop'], '#111111', '#ffffff'],
-          'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'stop'], '#ffffff', '#c084fc'],
+          'circle-radius': ['case', ['==', ['get', 'kind'], 'stop'], 6, ['==', ['get', 'selected'], true], 7, 5],
+          'circle-color': ['case', ['==', ['get', 'kind'], 'stop'], '#111111', ['==', ['get', 'selected'], true], '#c084fc', '#ffffff'],
+          'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'stop'], '#ffffff', ['==', ['get', 'selected'], true], '#ffffff', '#c084fc'],
           'circle-stroke-width': 2,
         },
+      },
+      {
+        // größere, unsichtbare Greiffläche der Punkte
+        id: 'fahrweg-handles-hit',
+        type: 'circle',
+        source: 'fahrweg-handles',
+        paint: { 'circle-radius': 13, 'circle-color': '#000000', 'circle-opacity': 0.01 },
+      },
+      {
+        // Greif-Symbol: Stelle auf dem Fahrweg unter der Maus
+        id: 'fahrweg-hover',
+        type: 'circle',
+        source: 'fahrweg-hover',
+        paint: { 'circle-radius': 8, 'circle-color': 'rgba(245,158,11,0.35)', 'circle-stroke-color': '#f59e0b', 'circle-stroke-width': 2 },
       },
       {
         // Haltlinien der Zufahrten am gewählten Knoten: ziehen verschiebt die Haltlinie

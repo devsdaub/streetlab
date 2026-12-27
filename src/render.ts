@@ -22,7 +22,7 @@ import { speedSign } from './glyphs';
 import { capFeatures, capLength, capPlan, type CapPlan } from './endcap';
 import { armKey, buildJunction, type ArmInput, type JunctionInfo, type JunctionResult } from './junction';
 import { clusterLead, clusterSettings } from './core/cluster';
-import { buildFahrwegKreuzung, nearestOn, type FahrwegBuild } from './fahrweg';
+import { buildFahrwegKreuzung, fahrwegeKreuzung, nearestOn, type FahrwegBuild } from './fahrweg';
 import { buildNetwork } from './network';
 import {
   STRIP_TYPES,
@@ -1336,6 +1336,10 @@ export class RoadRenderer {
   /** Fahrweg-Kreuzungen: Ergebnis je Kreuzung; innere Züge (Zug → Kreuzung) zeichnen nichts */
   private fahrwegRes = new Map<string, { sig: string; build: FahrwegBuild; trims: Map<string, [number | undefined, number | undefined]>; inner: Set<string> }>();
   private fahrwegHidden = new Map<string, string>();
+  /** Netz und Fahrwege je Fahrweg-Kreuzung (ohne Einstellungen) */
+  private fahrwegBase = new Map<string, { sig: string; sn: ReturnType<typeof buildNetwork>; inside: Set<string>; strips: Map<string, Strip>; roads: Map<string, Road>; durch: ReturnType<typeof fahrwegeKreuzung> }>();
+  /** beim Ziehen grob gerechnete Fahrweg-Kreuzungen (danach fein neu) */
+  private fahrwegCoarse = new Map<string, string[]>();
   /** feste Zugehörigkeit: je Knoten, Knoten je Fläche bzw. Kreuzung */
   private groupOf = new Map<string, NodeGroup>();
   private byF = new Map<string, Set<string>>();
@@ -1916,6 +1920,11 @@ export class RoadRenderer {
     if (roads !== this.lastRoads) {
       this.topology(roads, junctions, this.lastRoads ? hint : undefined);
       this.lastRoads = roads;
+    }
+    // nach dem Ziehen: grob gerechnete Fahrweg-Kreuzungen fein neu
+    if (!this.hold && this.fahrwegCoarse.size) {
+      for (const nodes of this.fahrwegCoarse.values()) for (const n of nodes) if (this.members.has(this.clusterOf.get(n) ?? n)) this.markJ(this.clusterOf.get(n) ?? n);
+      this.fahrwegCoarse.clear();
     }
     // nach dem Ziehen: berührte Knoten einmal neu ordnen
     if (!this.hold && this.held.size) {
@@ -2520,7 +2529,7 @@ export class RoadRenderer {
       if (shown) this.setItem(jkey, { feats: res, chunk: chunkAt(center), roads: [], nodes: members, box: [center[0], center[1], center[0], center[1]] });
       else this.placeJ(key, res, members, center);
     }
-    if (fw) res.info.fahrweg = { key: kKey, nodes: kNodes, paths: fw.build.paths, moves: fw.build.moves, islands: fw.build.islands };
+    if (fw) res.info.fahrweg = { key: kKey, nodes: kNodes, paths: fw.build.paths, moves: fw.build.moves, stops: fw.build.stops, islands: fw.build.islands };
     else delete res.info.fahrweg;
     if (rec) res.info.anlage = { key: rec.key, parts: rec.parts, nodes: rec.nodes };
     else delete res.info.anlage;
@@ -2548,23 +2557,39 @@ export class RoadRenderer {
     const junctions = this.lastJunctions;
     const chains = new Set<Chain>();
     for (const m of kNodes) for (const a of this.armsAt(m)) chains.add(a.c);
-    const sig = kNodes.map((m) => `${m}=${idOf(junctions[m])}`).join(',') + '|' + [...chains].map((c) => c.geomKey).sort().join('#');
+    // beim Ziehen gröber (schnell), danach fein
+    const cell = this.hold ? 0.5 : 0.2;
+    if (this.hold) this.fahrwegCoarse.set(kKey, kNodes);
+    const sig = `${cell}|` + kNodes.map((m) => `${m}=${idOf(junctions[m])}`).join(',') + '|' + [...chains].map((c) => c.geomKey).sort().join('#');
     const hit = this.fahrwegRes.get(kKey);
     if (hit && hit.sig === sig) return hit;
+    const inK = new Set(kNodes);
     const roads = new Map<string, Road>();
     for (const c of chains) for (const p of c.parts) roads.set(p.seg.road.id, p.seg.road);
-    const sn = buildNetwork({ roads: [...roads.values()], junctions } as Project, new Map());
-    const inK = new Set(kNodes);
-    const inside = new Set([...sn.nodes.values()].filter((x) => inK.has(x.key)).map((x) => x.id));
-    // Durchgangsknoten zwischen Knoten der Kreuzung gehören dazu
-    for (const x of sn.nodes.values()) {
-      if (x.kind !== 'pass' || inside.has(x.id)) continue;
-      const adj = sn.edges.filter((e) => e.from === x.id || e.to === x.id).map((e) => (e.from === x.id ? e.to : e.from));
-      if (adj.length && adj.every((id) => inside.has(id))) inside.add(x.id);
+    // Netz und Fahrwege hängen nicht an den Fahrweg-Einstellungen: nach Inhalt zwischenspeichern
+    const baseSig =
+      kNodes.map((m) => `${m}=${JSON.stringify({ ...junctions[m], fahrweg: undefined })}`).join(',') +
+      '|' +
+      [...roads.values()].map((r) => JSON.stringify(r)).sort().join('#') +
+      '|' +
+      [...chains].map((c) => `${c.start}>${c.end}`).sort().join(',');
+    let base = this.fahrwegBase.get(kKey);
+    if (!base || base.sig !== baseSig) {
+      const sn = buildNetwork({ roads: [...roads.values()], junctions } as Project, new Map());
+      const inside = new Set([...sn.nodes.values()].filter((x) => inK.has(x.key)).map((x) => x.id));
+      // Durchgangsknoten zwischen Knoten der Kreuzung gehören dazu
+      for (const x of sn.nodes.values()) {
+        if (x.kind !== 'pass' || inside.has(x.id)) continue;
+        const adj = sn.edges.filter((e) => e.from === x.id || e.to === x.id).map((e) => (e.from === x.id ? e.to : e.from));
+        if (adj.length && adj.every((id) => inside.has(id))) inside.add(x.id);
+      }
+      const strips = new Map<string, Strip>();
+      for (const r of roads.values()) for (const p of [r.profile, ...(r.sections ?? []).map((x) => x.profile)]) for (const st of p) strips.set(st.id, st);
+      base = { sig: baseSig, sn, inside, strips, roads, durch: fahrwegeKreuzung(sn, inside, (id) => strips.get(id)) };
+      this.fahrwegBase.set(kKey, base);
     }
-    const strips = new Map<string, Strip>();
-    for (const r of roads.values()) for (const p of [r.profile, ...(r.sections ?? []).map((x) => x.profile)]) for (const st of p) strips.set(st.id, st);
-    const build = buildFahrwegKreuzung(sn, inside, (id) => strips.get(id), fs, junctions, kKey, (id) => roads.get(id)?.name ?? '');
+    const { sn, inside, strips } = base;
+    const build = buildFahrwegKreuzung(sn, inside, (id) => strips.get(id), fs, junctions, kKey, (id) => roads.get(id)?.name ?? '', cell, base.durch);
     const inner = new Set<string>();
     const trims = new Map<string, [number | undefined, number | undefined]>();
     const ends = build.paths.flatMap((p) => [p.pts[0], p.pts[p.pts.length - 1]]);
@@ -2904,9 +2929,12 @@ export class RoadRenderer {
       const it = this.items.get(key), sg = this.signsOf.get(key);
       if (!it || !sg) continue;
       const drop = new Set<Feature<Polygon>>();
+      const islands = it.feats.surfaces.filter((f) => f.properties?.kind === 'island');
       for (const g of sg.groups) {
         const lv = g.feats[0]?.properties?.lv ?? 0;
-        const onRoad = [...(this.drivenCells.get(g.cell) ?? [])].some((k) => this.drivenOf.get(k)!.feats.some((f) => (f.properties?.lv ?? 0) === lv && inside(g.center, (f.geometry as Polygon).coordinates[0])));
+        // auf einer eigenen Insel steht das Schild nicht auf der Fahrbahn
+        const onIsland = islands.some((f) => (f.properties?.lv ?? 0) === lv && inside(g.center, (f.geometry as Polygon).coordinates[0]));
+        const onRoad = [...(this.drivenCells.get(g.cell) ?? [])].some((k) => (k !== key || !onIsland) && this.drivenOf.get(k)!.feats.some((f) => (f.properties?.lv ?? 0) === lv && inside(g.center, (f.geometry as Polygon).coordinates[0])));
         if (onRoad) for (const f of g.feats) drop.add(f);
       }
       const decor = drop.size ? sg.decor.filter((f) => !drop.has(f)) : sg.decor;

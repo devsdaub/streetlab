@@ -273,19 +273,25 @@ export const FAHRWEG_RULE_LABELS: Record<FahrwegRule, string> = {
   none: 'Keine Regelung',
 };
 
-/** Verschobenes Teilstück: Lage als Anteil 0…1 des Fahrwegs, Versatz (m, Ost/Nord), Reichweite (m) */
+/**
+ * Verschobenes Stück: Lage als Anteil 0…1 des Fahrwegs, Versatz (m, Ost/Nord), Übergang (m) und
+ * Plateau (m, halbe Länge, auf der der volle Versatz gilt; fehlt = weicher Buckel)
+ */
 export interface FahrwegBend {
   at: number;
   dx: number;
   dy: number;
   reach: number;
+  flat?: number;
 }
 
 /** Einstellungen einer Fahrbeziehung (alle ihre Spuren) */
 export interface FahrwegMove {
   bends?: FahrwegBend[];
   rule?: FahrwegRule;
-  /** Haltlinie: Lage als Anteil 0…1 des Fahrwegs */
+  /** eigene Haltlinie (sonst gemeinsam mit den Fahrbeziehungen derselben Zufahrt und Regel) */
+  ownStop?: boolean;
+  /** eigene Haltlinie: Lage als Anteil 0…1 des Fahrwegs */
   stop?: number;
 }
 
@@ -296,6 +302,8 @@ export interface FahrwegSettings {
   noSignals?: boolean;
   /** je Fahrbeziehung, Schlüssel „Zufahrtsarm>Ausfahrtsarm“ */
   moves?: Record<string, FahrwegMove>;
+  /** gemeinsame Haltlinie je Zufahrt und Regel (Schlüssel „Zufahrtsarm#Regel“): Abstand vor dem Ende der Zufahrt (m) */
+  stops?: Record<string, number>;
 }
 
 export const defaultJunction = (): JunctionSettings => ({

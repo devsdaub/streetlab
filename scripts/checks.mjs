@@ -89,7 +89,11 @@ export function checkRender(p) {
   }
   for (const d of built.decor.features) {
     if (d.properties.kind !== 'sign') continue;
-    const bad = under(centroid(d), lvOf(d)).find((s) => DRIVE.has(s.t));
+    const u = under(centroid(d), lvOf(d));
+    // auf einer Insel derselben Kreuzung (darüber gezeichnet) steht es nicht auf der Fahrbahn
+    const own = (s) => s.f.properties.node && s.f.properties.node === d.properties.node;
+    const island = u.some((s) => s.t === 'island' && own(s));
+    const bad = u.find((s) => DRIVE.has(s.t) && !(island && own(s)));
     if (bad) errs.push(`Schild/Ampel auf ${bad.t}`);
   }
   return { errs, built };
