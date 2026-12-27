@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Fahrstreifen-Klicksystem · Skizze</title>
+<style>
+  :root {
+    --bg: #15171a; --panel: #1c1f23; --line: #2c3036; --text: #e6e6e6; --muted: #9aa0a6;
+    --accent: #f5a524; --snap: #38d6ff; --merge: #ff8a3d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, "Segoe UI", sans-serif; }
+  #app { display: flex; height: 100%; }
+  #stage { position: relative; flex: 1; overflow: hidden; min-width: 0; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .chip { position: absolute; background: rgba(20, 22, 25, .88); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  #title { left: 10px; top: 10px; font-weight: 600; }
+  #title small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  #status { left: 10px; bottom: 10px; max-width: calc(100% - 20px); pointer-events: none; font-size: 12.5px; }
+  #panel { width: 320px; flex: none; background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px 22px; }
+  h1 { font-size: 15px; margin: 2px 0 4px; }
+  h2 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 16px 0 6px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); }
+  .box { background: #22262b; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 6px 0; }
+  .row .lbl { color: var(--muted); min-width: 56px; }
+  button { background: #2a2e34; color: var(--text); border: 1px solid #3a3f46; border-radius: 6px; padding: 4px 8px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); color: #1d150c; border-color: var(--accent); }
+  button.prime { background: var(--merge); color: #1d150c; border-color: var(--merge); font-weight: 600; }
+  input[type=number] { width: 64px; background: #15171a; color: var(--text); border: 1px solid #3a3f46; border-radius: 6px; padding: 3px 6px; font: inherit; }
+  ul, ol { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd { background: #2a2e34; border: 1px solid #3a3f46; border-radius: 4px; padding: 0 4px; font: 11px/1.5 inherit; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -2px; margin-right: 6px; border: 2px solid #1b1d20; }
+  .tag { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11.5px; background: #2a2e34; }
+  .foot { margin-top: 14px; font-size: 11.5px; color: var(--muted); }
+  label.chk { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="title" class="chip">Fahrstreifen-Klicksystem<small>Skizze · Laustraße / Peregrinastraße / Breuningstraße</small></div>
+    <div id="status" class="chip"></div>
+  </div>
+  <aside id="panel">
+    <h1>So würde ich es umsetzen</h1>
+    <p class="muted">Jeder Fahrstreifen ist ein eigenes Objekt. Verbunden wird nur über Knoten. Nichts wird nachgerechnet. Ausschnitt deiner Kreuzung, einmal aus OSM erzeugt, ohne Karte.</p>
+
+    <h2>Auswahl</h2>
+    <div id="sel" class="box"></div>
+
+    <h2>Bedienung</h2>
+    <ul>
+      <li><b>Klick</b>: Streifen wählen, <b>2. Klick</b>: ganze Fahrbahn, <kbd>Umschalt</kbd>+Klick: mehrere</li>
+      <li><b>Ziehen</b>: als Ganzes verschieben, <kbd>Umschalt</kbd>: nur seitlich. Angedockte Streifen gehen mit.</li>
+      <li><b>Weißer Punkt</b>: Form ändern, <b>Rechtsklick</b>: Punkt entfernen, kleiner Punkt: neuer Punkt</li>
+      <li><b>Randgriff</b> (gelbe Raute): verbreitern, der andere Rand bleibt, <kbd>Alt</kbd>: beidseitig</li>
+      <li><b>„+“ am Ende</b>: verlängern</li>
+      <li><b>Ende auf einen Streifen ziehen</b>: andocken. Das Ziel leuchtet vor dem Loslassen. <kbd>Alt</kbd>: ohne Fang, <kbd>Esc</kbd>: abbrechen, <kbd>Strg</kbd>+Ziehen am Ende: nur dieses Ende lösen.</li>
+      <li><b>Weißer Knoten</b> ziehen: alles, was dort hängt, geht mit (Kreuzung ziehen)</li>
+      <li><kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd>, Mausrad: Zoom, Hintergrund ziehen: schieben</li>
+    </ul>
+    <div class="row"><label class="chk"><input type="checkbox" id="snapOn" checked /> Einrasten</label></div>
+
+    <h2>Dein Fall: Laustraße verlängern</h2>
+    <ol>
+      <li>Die Laustraße anklicken (kommt von links, endet an der Kreuzung).</li>
+      <li>Am orangen <b>„+“</b> hinter ihrem Ende ziehen, über die Einmündung der Breuningstraße hinweg bis auf die Peregrinastraße.</li>
+      <li>Die Peregrinastraße leuchtet blau, daneben steht z. B. „einfädeln in Peregrinastraße · Streifen 2“. Dann loslassen.</li>
+    </ol>
+    <p class="muted">Nur die Laustraße ändert sich. Die Abbieger, die an ihrem alten Ende hingen, zweigen jetzt seitlich von ihr ab. Wenn du sie nicht brauchst, anklicken und <kbd>Entf</kbd>.</p>
+
+    <h2>Zeichen</h2>
+    <p><span class="sw" style="background:#fff"></span>Knoten: hier hängen Streifenenden zusammen</p>
+    <p><span class="sw" style="background:var(--merge)"></span>Zusammenführung bzw. Einfädeln</p>
+    <p><span class="tag">gestrichelter Rand</span> Verbindung in der Kreuzung (volle Breite)</p>
+
+    <h2>Modell</h2>
+    <ul>
+      <li><b>Streifen</b>: Mittellinie aus Punkten, Breite, Art, Fahrtrichtung, Etikett „Fahrbahn, Streifen 2 von 3“</li>
+      <li><b>Knoten</b>: Punkt, an dem Streifenenden hängen. Entweder frei oder <i>auf</i> einem Streifen bei Meter s (Einfädeln/Ausfädeln).</li>
+      <li><b>Kreuzung</b> = nur die Verbindungsstreifen zwischen den Knoten. Keine Fläche, keine Schwellen. Überlappen ist erlaubt.</li>
+      <li><b>Fang</b>: 14 px, das Nächste gewinnt, ein Ende nur knapp vor einer Linie. Was beim Loslassen passiert, steht vorher am Mauszeiger.</li>
+      <li>Rundung an Knoten nur in der Darstellung, gespeichert sind die Punkte.</li>
+    </ul>
+    <div class="row" style="margin-top:12px">
+      <button data-g="undo">Rückgängig</button><button data-g="redo">Wiederholen</button><button data-g="reset">Zurücksetzen</button>
+    </div>
+    <p class="foot">Daten: © OpenStreetMap-Mitwirkende (ODbL), vereinfacht. Skizze, nicht die App.</p>
+  </aside>
+</div>
+<script type="module">
+const SCENE = {"lanes":[{"id":"s1","name":"Breuningstraße","road":"bsp6nwsr","idx":1,"n":2,"w":2.75,"kind":"kfz","a":"k12","pts":[[0.56,-18.08],[-36.32,-68.52]]},{"id":"s2","name":"Breuningstraße","road":"bsp6nwsr","idx":2,"n":2,"w":2.75,"kind":"kfz","b":"k9","pts":[[-33.8,-69.71],[2.58,-19.95]]},{"id":"s3","name":"Peregrinastraße","road":"iewmzmk8","idx":1,"n":1,"w":3.5,"kind":"kfz","b":"k20","pts":[[48.11,-61.4],[16.24,-20.47],[0.72,2.62]]},{"id":"s4","name":"Güntherstraße","road":"8kpkb2bl","idx":1,"n":1,"w":2.75,"kind":"kfz","a":"k16","b":"k22","pts":[[26,13.22],[19.08,11.37],[10.16,10.02],[2.32,10.49]]},{"id":"s5","name":"Kießstraße","road":"rucjomse","idx":1,"n":2,"w":2.75,"kind":"kfz","a":"k19","pts":[[32,19.39],[35.83,76.23],[36.03,78.66]]},{"id":"s6","name":"Kießstraße","road":"rucjomse","idx":2,"n":2,"w":2.75,"kind":"kfz","b":"k15","pts":[[33.37,79.9],[33.08,76.44],[29.26,19.58]]},{"id":"s7","name":"Güntherstraße","road":"f3f594z8-3","idx":1,"n":2,"w":2.75,"kind":"kfz","a":"k17","pts":[[35.24,12.47],[41.01,11.86],[45.91,9.9],[82,5.21]]},{"id":"s8","name":"Güntherstraße","road":"f3f594z8-3","idx":2,"n":2,"w":2.75,"kind":"kfz","b":"k18","pts":[[81.95,7.99],[46.61,12.58],[41.67,14.55],[35.53,15.2]]},{"id":"s9","name":"Laustraße","road":"1ia81iph","idx":1,"n":1,"w":3,"kind":"kfz","b":"k25","pts":[[-81.64,8.31],[-67.25,12.89],[-57.45,13.77],[-40.72,12.07],[-11.51,0.52]]},{"id":"s10","name":"Peregrinastraße","road":"yjvhp2kl","idx":1,"n":2,"w":3.5,"kind":"kfz","a":"k14","pts":[[10.62,-18.34],[16.87,-27.76],[44,-64.2]]},{"id":"s11","name":"Peregrinastraße","road":"yjvhp2kl","idx":2,"n":2,"w":3.5,"kind":"kfz","a":"k10","b":"k8","pts":[[7.86,-20.5],[14.8,-29.37],[25.26,-39.04]]},{"id":"s12","name":"Peregrinastraße","road":"id614y17","idx":1,"n":2,"w":3.25,"kind":"kfz","a":"k23","b":"k13","pts":[[2.16,-3.87],[4.37,-8.47]]},{"id":"s13","name":"Peregrinastraße","road":"id614y17","idx":2,"n":2,"w":3.25,"kind":"kfz","a":"k26","b":"k11","pts":[[-0.77,-5.27],[1.44,-9.87]]},{"id":"s14","name":"Laustraße","road":"ifoxljta","idx":3,"n":4,"w":3.25,"kind":"kfz","b":"k30","pts":[[-28.08,82.04],[-28,80.94],[-26.85,64.11]]},{"id":"s15","name":"Laustraße","road":"fk04i7wo","idx":2,"n":3,"w":3,"kind":"kfz","b":"k32","pts":[[-81.53,9.03],[-78.99,11.72],[-45.3,40.58],[-42.1,42.82],[-37.87,44.66],[-33.9,45.59]]},{"id":"s16","name":"Laustraße","road":"fk04i7wo","idx":3,"n":3,"w":2,"kind":"rad","pts":[[-79.71,7.31],[-77.26,9.91],[-43.77,38.61],[-40.87,40.63],[-37.08,42.28],[-33.34,43.15]]},{"id":"s17","name":"Laustraße","road":"fk04i7wo","idx":1,"n":3,"w":3,"kind":"kfz","a":"k29","pts":[[-36.24,55.61],[-41.12,54.48],[-47.17,51.85],[-51.62,48.7],[-79.58,24.76]]},{"id":"s18","name":"Laustraße","road":"ifoxljta","idx":4,"n":4,"w":3.25,"kind":"kfz","b":"k28","pts":[[-31.25,80.81],[-30.09,63.71]]},{"id":"s19","name":"Laustraße","road":"ifoxljta","idx":1,"n":4,"w":1.85,"kind":"rad","pts":[[-18.68,65.12],[-19.8,81.26],[-19.98,84.53]]},{"id":"s20","name":"Laustraße","road":"ifoxljta","idx":2,"n":4,"w":3.25,"kind":"kfz","a":"k33","pts":[[-21.22,64.81],[-22.35,81.16],[-22.51,83.85]]},{"id":"s21","name":"Peregrinastraße","road":"hgkjh2ez","idx":1,"n":3,"w":3.25,"kind":"kfz","a":"k24","b":"k35","pts":[[-3.27,13.24],[-5.06,15.79],[-8.47,22.84],[-12.6,33.51],[-14.9,41.98]]},{"id":"s22","name":"Peregrinastraße","road":"hgkjh2ez","idx":2,"n":3,"w":3.25,"kind":"kfz","a":"k21","b":"k34","pts":[[-5.93,11.37],[-7.87,14.14],[-11.45,21.55],[-15.69,32.5],[-18.04,41.12]]},{"id":"s23","name":"Peregrinastraße","road":"hgkjh2ez","idx":3,"n":3,"w":3.25,"kind":"kfz","a":"k31","b":"k27","pts":[[-25.45,39.1],[-22.99,30.1],[-18.5,18.49],[-14.51,10.24],[-12.22,6.96]]},{"id":"v1","name":"Breuningstraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k9","b":"k10","pts":[[2.58,-19.95],[7.86,-20.5]]},{"id":"v2","name":"Peregrinastraße → Breuningstraße","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k11","b":"k12","pts":[[1.44,-9.87],[0.56,-18.08]]},{"id":"v3","name":"Peregrinastraße (Verbindung)","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k13","b":"k14","pts":[[4.37,-8.47],[10.62,-18.34]]},{"id":"v4","name":"Kießstraße → Güntherstraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k15","b":"k16","pts":[[29.26,19.58],[26,13.22]]},{"id":"v5","name":"Kießstraße → Güntherstraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k15","b":"k17","pts":[[29.26,19.58],[35.24,12.47]]},{"id":"v6","name":"Güntherstraße (Verbindung)","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k18","b":"k16","pts":[[35.53,15.2],[26,13.22]]},{"id":"v7","name":"Güntherstraße → Kießstraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k18","b":"k19","pts":[[35.53,15.2],[32,19.39]]},{"id":"v8","name":"Peregrinastraße (Verbindung)","road":"conn","idx":1,"n":1,"w":3.5,"kind":"kfz","conn":true,"a":"k20","b":"k21","pts":[[0.72,2.62],[-5.93,11.37]]},{"id":"v9","name":"Güntherstraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k22","b":"k23","pts":[[2.32,10.49],[2.16,-3.87]]},{"id":"v10","name":"Güntherstraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":2.75,"kind":"kfz","conn":true,"a":"k22","b":"k24","pts":[[2.32,10.49],[-3.27,13.24]]},{"id":"v11","name":"Laustraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":3,"kind":"kfz","conn":true,"a":"k25","b":"k26","pts":[[-11.51,0.52],[-0.77,-5.27]]},{"id":"v12","name":"Laustraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":3,"kind":"kfz","conn":true,"a":"k25","b":"k21","pts":[[-11.51,0.52],[-5.93,11.37]]},{"id":"v13","name":"Peregrinastraße (Verbindung)","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k27","b":"k23","pts":[[-12.22,6.96],[2.16,-3.87]]},{"id":"v14","name":"Laustraße (Verbindung)","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k28","b":"k29","pts":[[-30.09,63.71],[-36.24,55.61]]},{"id":"v15","name":"Laustraße → Peregrinastraße","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k30","b":"k31","pts":[[-26.85,64.11],[-25.45,39.1]]},{"id":"v16","name":"Laustraße (Verbindung)","road":"conn","idx":1,"n":1,"w":3,"kind":"kfz","conn":true,"a":"k32","b":"k33","pts":[[-33.9,45.59],[-21.22,64.81]]},{"id":"v17","name":"Peregrinastraße → Laustraße","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k34","b":"k29","pts":[[-18.04,41.12],[-36.24,55.61]]},{"id":"v18","name":"Peregrinastraße → Laustraße","road":"conn","idx":1,"n":1,"w":3.25,"kind":"kfz","conn":true,"a":"k35","b":"k33","pts":[[-14.9,41.98],[-21.22,64.81]]}],"knots":[{"id":"k8","p":[25.26,-39.04],"on":{"lane":"s10","s":25.36}},{"id":"k9","p":[2.58,-19.95]},{"id":"k10","p":[7.86,-20.5]},{"id":"k11","p":[1.44,-9.87]},{"id":"k12","p":[0.56,-18.08]},{"id":"k13","p":[4.37,-8.47]},{"id":"k14","p":[10.62,-18.34]},{"id":"k15","p":[29.26,19.58]},{"id":"k16","p":[26,13.22]},{"id":"k17","p":[35.24,12.47]},{"id":"k18","p":[35.53,15.2]},{"id":"k19","p":[32,19.39]},{"id":"k20","p":[0.72,2.62]},{"id":"k21","p":[-5.93,11.37]},{"id":"k22","p":[2.32,10.49]},{"id":"k23","p":[2.16,-3.87]},{"id":"k24","p":[-3.27,13.24]},{"id":"k25","p":[-11.51,0.52]},{"id":"k26","p":[-0.77,-5.27]},{"id":"k27","p":[-12.22,6.96]},{"id":"k28","p":[-30.09,63.71]},{"id":"k29","p":[-36.24,55.61]},{"id":"k30","p":[-26.85,64.11]},{"id":"k31","p":[-25.45,39.1]},{"id":"k32","p":[-33.9,45.59]},{"id":"k33","p":[-21.22,64.81]},{"id":"k34","p":[-18.04,41.12]},{"id":"k35","p":[-14.9,41.98]}]};
+
+// ---------- Vektoren
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
+const mul = (a, s) => [a[0] * s, a[1] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const len = (a) => Math.hypot(a[0], a[1]);
+const dist = (a, b) => len(sub(a, b));
+const nrm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l]; };
+const leftOf = (d) => [-d[1], d[0]];
+const fmt = (x, n = 2) => x.toFixed(n).replace('.', ',');
+const KIND = { kfz: 'Kfz', bus: 'Bus', rad: 'Rad' };
+const FILL = { kfz: '#4d5056', bus: '#8e3d38', rad: '#2f7a52' };
+
+// ---------- Zustand
+let lanes = {}, knots = {}, seq = 1;
+let sel = [], selGroup = false;
+let hover = null, drag = null, snapHit = null, msg = '', msgUntil = 0;
+const undoStack = [], redoStack = [];
+const newKnot = (p, on) => { const id = 'x' + seq++; knots[id] = { id, p: [p[0], p[1]], ...(on ? { on } : {}) }; return id; };
+
+function load() {
+  lanes = {}; knots = {};
+  for (const l of SCENE.lanes) lanes[l.id] = structuredClone(l);
+  for (const k of SCENE.knots) knots[k.id] = structuredClone(k);
+  for (const l of Object.values(lanes)) { if (!l.a) delete l.a; if (!l.b) delete l.b; }
+  for (const k of Object.values(knots)) if (!k.on) delete k.on;
+  seq = 1; sel = []; selGroup = false;
+  settle();
+}
+const snapshot = () => JSON.stringify({ lanes, knots });
+function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; }
+function restore(s) { const o = JSON.parse(s); lanes = o.lanes; knots = o.knots; sel = sel.filter((id) => lanes[id]); if (!sel.length) selGroup = false; settle(); }
+function doUndo() { if (!undoStack.length) return say('Nichts mehr rückgängig zu machen'); redoStack.push(snapshot()); restore(undoStack.pop()); refresh(); }
+function doRedo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); refresh(); }
+
+// ---------- Geometrie der Darstellung
+let G = new Map(), att = new Map();
+function index() {
+  att = new Map();
+  for (const l of Object.values(lanes)) for (const e of ['a', 'b']) if (l[e]) { if (!att.has(l[e])) att.set(l[e], []); att.get(l[e]).push([l, e]); }
+}
+function locate(g, s) {
+  const c = g.c, cum = g.cum;
+  if (c.length < 2) return { p: c[0], t: [1, 0], i: 0 };
+  s = Math.max(0, Math.min(g.L, s));
+  let lo = 0, hi = c.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+  const t = (s - cum[lo]) / ((cum[hi] - cum[lo]) || 1e-9);
+  return { p: [c[lo][0] + (c[hi][0] - c[lo][0]) * t, c[lo][1] + (c[hi][1] - c[lo][1]) * t], t: nrm(sub(c[hi], c[lo])), i: lo };
+}
+function project(g, q) {
+  const c = g.c;
+  let best = { d: Infinity, s: 0, p: c[0] };
+  for (let i = 1; i < c.length; i++) {
+    const a = c[i - 1], ab = sub(c[i], a), l2 = dot(ab, ab);
+    const t = l2 ? Math.max(0, Math.min(1, dot(sub(q, a), ab) / l2)) : 0;
+    const p = [a[0] + ab[0] * t, a[1] + ab[1] * t], d = dist(p, q);
+    if (d < best.d) best = { d, s: g.cum[i - 1] + t * Math.sqrt(l2), p };
+  }
+  return best;
+}
+/** Richtung am Knoten, Hauptstreifen zuerst */
+function knotTangent(k) {
+  if (k.on) { const g = G.get(k.on.lane); if (g) return locate(g, k.on.s).t; }
+  const list = att.get(k.id) || [];
+  const main = list.filter(([l]) => !l.conn);
+  let s = [0, 0];
+  for (const [l, e] of main.length ? main : list) {
+    const p = l.pts; if (p.length < 2) continue;
+    s = add(s, e === 'b' ? nrm(sub(p[p.length - 1], p[p.length - 2])) : nrm(sub(p[1], p[0])));
+  }
+  const L = len(s);
+  return L > 0.3 ? mul(s, 1 / L) : null;
+}
+function laneGeom(l) {
+  const P = l.pts, n = P.length;
+  const c = [P[0]], raw = [0];
+  if (n >= 2 && l.sharp) for (let i = 1; i < n; i++) { c.push(P[i]); raw.push(i); }
+  else if (n >= 2) {
+    const tA = l.a && knots[l.a] ? knotTangent(knots[l.a]) : null;
+    const tB = l.b && knots[l.b] ? knotTangent(knots[l.b]) : null;
+    const m = [];
+    for (let i = 0; i < n; i++) {
+      if (i === 0) { const L0 = dist(P[0], P[1]); m.push(tA ? mul(tA, Math.min(L0 * 1.2, 30)) : sub(P[1], P[0])); }
+      else if (i === n - 1) { const L1 = dist(P[n - 2], P[n - 1]); m.push(tB ? mul(tB, Math.min(L1 * 1.2, 30)) : sub(P[n - 1], P[n - 2])); }
+      else m.push(mul(nrm(sub(P[i + 1], P[i - 1])), Math.min(dist(P[i], P[i - 1]), dist(P[i + 1], P[i]))));
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const b0 = P[i], b3 = P[i + 1], b1 = add(b0, mul(m[i], 1 / 3)), b2 = sub(b3, mul(m[i + 1], 1 / 3));
+      const N = Math.max(1, Math.min(60, Math.ceil(dist(b0, b3) / 0.7)));
+      for (let j = 1; j <= N; j++) {
+        const t = j / N, u = 1 - t, A = u * u * u, B = 3 * u * u * t, C = 3 * u * t * t, D = t * t * t;
+        c.push([A * b0[0] + B * b1[0] + C * b2[0] + D * b3[0], A * b0[1] + B * b1[1] + C * b2[1] + D * b3[1]]);
+      }
+      raw.push(c.length - 1);
+    }
+  }
+  const cum = [0];
+  for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + dist(c[i], c[i - 1]));
+  return { c, raw, cum, L: cum[cum.length - 1] };
+}
+/** Knoten nachführen, Enden anlegen */
+function settle() {
+  index();
+  for (let pass = 0; pass < 4; pass++) {
+    const G2 = new Map();
+    for (const l of Object.values(lanes)) G2.set(l.id, laneGeom(l));
+    G = G2;
+    let changed = false;
+    for (const k of Object.values(knots)) {
+      if (!k.on) continue;
+      const g = G.get(k.on.lane);
+      if (!g) { delete k.on; continue; }
+      const p = locate(g, k.on.s).p;
+      if (dist(p, k.p) > 1e-6) { k.p = p; changed = true; }
+    }
+    for (const l of Object.values(lanes)) {
+      const n = l.pts.length - 1;
+      if (l.a && knots[l.a] && dist(knots[l.a].p, l.pts[0]) > 1e-6) { l.pts[0] = [...knots[l.a].p]; changed = true; }
+      if (l.b && knots[l.b] && dist(knots[l.b].p, l.pts[n]) > 1e-6) { l.pts[n] = [...knots[l.b].p]; changed = true; }
+    }
+    if (!changed && pass > 0) break;
+  }
+}
+/** überflüssige Knoten entfernen */
+function tidy() {
+  index();
+  for (const l of Object.values(lanes)) for (const e of ['a', 'b']) if (l[e] && !knots[l[e]]) delete l[e];
+  index();
+  for (const k of Object.values(knots)) {
+    const list = att.get(k.id) || [];
+    if (list.length === 0 || (list.length === 1 && !k.on)) { for (const [l, e] of list) delete l[e]; delete knots[k.id]; }
+  }
+  index();
+}
+function offsetPts(P, d) {
+  const n = P.length;
+  return P.map((p, i) => {
+    if (n < 2 || !d) return [p[0], p[1]];
+    if (i === 0) return add(p, mul(leftOf(nrm(sub(P[1], P[0]))), d));
+    if (i === n - 1) return add(p, mul(leftOf(nrm(sub(P[n - 1], P[n - 2]))), d));
+    const t1 = nrm(sub(P[i], P[i - 1])), t2 = nrm(sub(P[i + 1], P[i])), t = nrm(add(t1, t2));
+    return add(p, mul(leftOf(t), d * Math.min(3, 1 / Math.max(dot(t, t1), 0.33))));
+  });
+}
+
+// ---------- Namen
+const laneName = (l) => (l.conn ? `${l.name}` : `${l.name} · Streifen ${l.idx ?? '?'}`);
+const groupOf = (id) => { const l = lanes[id]; if (!l || l.conn || !l.road) return [id]; return Object.values(lanes).filter((x) => x.road === l.road && !x.conn).map((x) => x.id); };
+function endInfo(l, e) {
+  const kid = l[e]; if (!kid || !knots[kid]) return 'frei';
+  const k = knots[kid], n = (att.get(kid) || []).length - 1;
+  if (k.on && lanes[k.on.lane]) return `${e === 'b' ? 'fädelt ein in' : 'fädelt aus'} ${laneName(lanes[k.on.lane])} (bei ${fmt(k.on.s, 0)} m)`;
+  return n > 0 ? `angedockt, ${n} weitere${n === 1 ? 'r' : ''} Streifen` : 'frei';
+}
+
+// ---------- Ansicht
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+const view = { cx: -6, cy: 6, k: 5 };
+const toS = (p) => [W / 2 + (p[0] - view.cx) * view.k, H / 2 - (p[1] - view.cy) * view.k];
+const toW = (m) => [view.cx + (m[0] - W / 2) / view.k, view.cy - (m[1] - H / 2) / view.k];
+const worldTx = () => ctx.setTransform(dpr * view.k, 0, 0, -dpr * view.k, dpr * (W / 2 - view.cx * view.k), dpr * (H / 2 + view.cy * view.k));
+const screenTx = () => ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+let fitted = false;
+function resize() {
+  const r = cv.getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; W = r.width; H = r.height;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  if (!fitted && W > 0) { view.k = Math.max(2, Math.min(W / 130, H / 130)); fitted = true; }
+  render();
+}
+new ResizeObserver(resize).observe(cv);
+let raf = 0;
+const render = () => { if (!raf) raf = requestAnimationFrame(draw); };
+
+function pathOf(c) { ctx.beginPath(); ctx.moveTo(c[0][0], c[0][1]); for (let i = 1; i < c.length; i++) ctx.lineTo(c[i][0], c[i][1]); }
+function edgePts(c, d) {
+  return c.map((p, i) => { const t = nrm(sub(c[Math.min(c.length - 1, i + 1)], c[Math.max(0, i - 1)])); return [p[0] - t[1] * d, p[1] + t[0] * d]; });
+}
+function draw() {
+  raf = 0;
+  screenTx();
+  ctx.fillStyle = '#25282d'; ctx.fillRect(0, 0, W, H);
+  drawGrid();
+  worldTx();
+  const all = Object.values(lanes);
+  const ordered = [...all.filter((l) => l.conn), ...all.filter((l) => !l.conn)];
+  ctx.lineJoin = 'round';
+  for (const l of ordered) {
+    const g = G.get(l.id); if (!g || g.c.length < 2) continue;
+    pathOf(g.c);
+    ctx.lineCap = 'butt';
+    ctx.setLineDash(l.conn ? [1.5, 1.5] : []);
+    ctx.strokeStyle = l.conn ? 'rgba(255,255,255,.6)' : 'rgba(255,255,255,.92)';
+    ctx.lineWidth = l.w; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = FILL[l.kind] || FILL.kfz; ctx.lineWidth = Math.max(0.05, l.w - 0.26); ctx.stroke();
+  }
+  if (view.k > 2.5) for (const l of ordered) arrows(l);
+  // Fangziel und Hover
+  if (snapHit && snapHit.lane) outline(lanes[snapHit.lane], 'rgba(56,214,255,.95)', 'rgba(56,214,255,.18)', 2.5);
+  if (hover && hover.lane && !sel.includes(hover.lane) && !drag) outline(lanes[hover.lane], 'rgba(255,255,255,.7)', null, 1.5);
+  for (const id of sel) if (lanes[id]) outline(lanes[id], '#f5a524', 'rgba(245,165,36,.16)', 2.5);
+  screenTx();
+  drawKnots();
+  if (sel.length === 1 && !selGroup && lanes[sel[0]]) drawHandles(lanes[sel[0]]);
+  if (snapHit) drawSnap();
+  drawScale();
+  const st = document.getElementById('status');
+  const text = performance.now() < msgUntil || drag ? msg : hoverText();
+  st.textContent = text; st.style.display = text ? '' : 'none';
+}
+function outline(l, stroke, fill, px) {
+  if (!l) return;
+  const g = G.get(l.id); if (!g || g.c.length < 2) return;
+  worldTx();
+  const L = edgePts(g.c, l.w / 2 + 0.6 / view.k), R = edgePts(g.c, -(l.w / 2 + 0.6 / view.k)).reverse();
+  ctx.beginPath(); ctx.moveTo(L[0][0], L[0][1]);
+  for (const p of L.slice(1)) ctx.lineTo(p[0], p[1]);
+  for (const p of R) ctx.lineTo(p[0], p[1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.setLineDash([]); ctx.lineWidth = px / view.k; ctx.strokeStyle = stroke; ctx.stroke();
+}
+function arrows(l) {
+  const g = G.get(l.id); if (!g || g.L < 4) return;
+  const a = Math.min(l.w * 0.28, 0.95);
+  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 0.17; ctx.lineCap = 'round';
+  const step = l.conn ? g.L : 16;
+  for (let s = l.conn ? g.L / 2 : Math.min(8, g.L / 2); s < g.L - 1.5; s += step) {
+    const { p, t } = locate(g, s), n = leftOf(t);
+    ctx.beginPath();
+    ctx.moveTo(p[0] - t[0] * a + n[0] * a, p[1] - t[1] * a + n[1] * a);
+    ctx.lineTo(p[0] + t[0] * a * 0.5, p[1] + t[1] * a * 0.5);
+    ctx.lineTo(p[0] - t[0] * a - n[0] * a, p[1] - t[1] * a - n[1] * a);
+    ctx.stroke();
+  }
+}
+function drawGrid() {
+  const step = view.k > 4 ? 10 : 50;
+  const w0 = toW([0, H]), w1 = toW([W, 0]);
+  ctx.strokeStyle = '#2d3136'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = Math.floor(w0[0] / step) * step; x <= w1[0]; x += step) { const s = toS([x, 0])[0]; ctx.moveTo(s, 0); ctx.lineTo(s, H); }
+  for (let y = Math.floor(w0[1] / step) * step; y <= w1[1]; y += step) { const s = toS([0, y])[1]; ctx.moveTo(0, s); ctx.lineTo(W, s); }
+  ctx.stroke();
+}
+function drawScale() {
+  const m = [5, 10, 20, 50, 100].find((x) => x * view.k > 70) ?? 100;
+  const x = W - 20 - m * view.k, y = H - 18;
+  ctx.strokeStyle = '#e6e6e6'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + m * view.k, y); ctx.lineTo(x + m * view.k, y - 5); ctx.stroke();
+  ctx.fillStyle = '#e6e6e6'; ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.fillText(`${m} m`, x + (m * view.k) / 2, y - 6);
+}
+function knotKind(k) {
+  const list = att.get(k.id) || [];
+  const ins = list.filter(([, e]) => e === 'b');
+  if (k.on && ins.length) return 'ein';
+  if (k.on) return 'aus';
+  // Abbieger allein sind keine Zusammenführung
+  return ins.length >= 2 && ins.some(([l]) => !l.conn) ? 'merge' : 'plain';
+}
+function drawKnots() {
+  for (const k of Object.values(knots)) {
+    const [x, y] = toS(k.p), kind = knotKind(k);
+    const hot = hover && hover.knot === k.id;
+    if (kind === 'merge' || kind === 'ein') {
+      const t = knotTangent(k) || [0, 1], a = Math.atan2(-t[1], t[0]);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.beginPath(); ctx.arc(0, 0, hot ? 11 : 9, 0, 7); ctx.fillStyle = '#ff8a3d'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#1b1d20'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-5, -4); ctx.lineTo(-0.5, 0); ctx.lineTo(-5, 4); ctx.moveTo(-0.5, 0); ctx.lineTo(5, 0);
+      ctx.lineWidth = 1.8; ctx.strokeStyle = '#1b1d20'; ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.beginPath(); ctx.arc(x, y, hot ? 6 : 3.5, 0, 7); ctx.fillStyle = kind === 'aus' ? '#7fd1ff' : '#fff'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#1b1d20'; ctx.stroke();
+    }
+  }
+}
+
+// ---------- Griffe des gewählten Streifens
+function widthAnchor(l, g) {
+  const c = toW([W / 2, H / 2]);
+  const s = Math.max(Math.min(g.L * 0.5, 6), Math.min(project(g, c).s, g.L - Math.min(g.L * 0.5, 6)));
+  return locate(g, s);
+}
+function handlesOf(l) {
+  const g = G.get(l.id), P = l.pts, n = P.length, out = [];
+  if (!g || n < 2) return out;
+  const t0 = locate(g, 0).t, t1 = locate(g, g.L).t;
+  out.push({ type: 'ext', end: 'a', p: add(P[0], mul(t0, -24 / view.k)), r: 10 });
+  out.push({ type: 'ext', end: 'b', p: add(P[n - 1], mul(t1, 24 / view.k)), r: 10 });
+  P.forEach((p, i) => out.push({ type: 'vtx', i, p, r: i === 0 || i === n - 1 ? 8 : 7 }));
+  for (let i = 0; i < n - 1; i++) {
+    const s = (g.cum[g.raw[i]] + g.cum[g.raw[i + 1]]) / 2;
+    if (g.cum[g.raw[i + 1]] - g.cum[g.raw[i]] > 26 / view.k) out.push({ type: 'mid', i, p: locate(g, s).p, r: 6 });
+  }
+  const m = widthAnchor(l, g), nl = leftOf(m.t);
+  out.push({ type: 'wid', side: 1, p: add(m.p, mul(nl, l.w / 2)), r: 8, s: 0 });
+  out.push({ type: 'wid', side: -1, p: add(m.p, mul(nl, -l.w / 2)), r: 8, s: 0 });
+  return out;
+}
+function handleAt(m) {
+  if (sel.length !== 1 || selGroup || !lanes[sel[0]]) return null;
+  let best = null, bd = Infinity;
+  for (const h of handlesOf(lanes[sel[0]])) { const d = dist(toS(h.p), m); if (d <= h.r && d < bd) { bd = d; best = h; } }
+  return best;
+}
+function drawHandles(l) {
+  for (const h of handlesOf(l)) {
+    const [x, y] = toS(h.p);
+    const hot = hover && hover.handle && hover.handle.type === h.type && hover.handle.i === h.i && hover.handle.end === h.end && hover.handle.side === h.side;
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#1b1d20';
+    if (h.type === 'ext') {
+      ctx.beginPath(); ctx.arc(x, y, hot ? 9 : 7.5, 0, 7); ctx.fillStyle = '#f5a524'; ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y); ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4); ctx.lineWidth = 2; ctx.stroke();
+    } else if (h.type === 'vtx') {
+      const isEnd = h.i === 0 || h.i === l.pts.length - 1;
+      const docked = isEnd && l[h.i === 0 ? 'a' : 'b'];
+      ctx.beginPath(); ctx.arc(x, y, (hot ? 1.3 : 1) * (isEnd ? 6 : 5), 0, 7); ctx.fillStyle = docked ? '#4aa3ff' : '#fff'; ctx.fill(); ctx.stroke();
+    } else if (h.type === 'mid') {
+      ctx.beginPath(); ctx.arc(x, y, hot ? 5 : 3.5, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fill(); ctx.stroke();
+    } else if (h.type === 'wid') {
+      const r = hot ? 7 : 5.5;
+      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+      ctx.fillStyle = '#ffd24a'; ctx.fill(); ctx.stroke();
+    }
+  }
+}
+function drawSnap() {
+  const [x, y] = toS(snapHit.p);
+  ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.lineWidth = 2.5; ctx.strokeStyle = '#38d6ff'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fillStyle = '#38d6ff'; ctx.fill();
+  label(snapHit.text, x + 16, y - 16, '#38d6ff');
+}
+function label(text, x, y, color) {
+  ctx.font = '600 12.5px system-ui'; ctx.textAlign = 'left';
+  const w = ctx.measureText(text).width + 14;
+  if (x + w > W - 6) x = W - 6 - w;
+  if (y < 22) y = 22;
+  ctx.fillStyle = 'rgba(16,18,20,.92)'; ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x, y - 16, w, 23, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = color; ctx.fillText(text, x + 7, y);
+}
+
+// ---------- Treffer
+function laneAt(m) {
+  const w = toW(m);
+  let best = null, bs = Infinity;
+  for (const l of Object.values(lanes)) {
+    const g = G.get(l.id); if (!g || g.c.length < 2) continue;
+    const pr = project(g, w), half = l.w / 2 + 3 / view.k;
+    if (pr.d > half) continue;
+    const score = pr.d / half + (l.conn ? 0.35 : 0);
+    if (score < bs) { bs = score; best = l; }
+  }
+  return best;
+}
+function knotAt(m) {
+  let best = null, bd = 8;
+  for (const k of Object.values(knots)) { const d = dist(toS(k.p), m); if (d < bd) { bd = d; best = k; } }
+  return best;
+}
+/** Fang: Nächstes im Umkreis gewinnt */
+function findSnap(m, exLanes, exKnot, end) {
+  const R = 14, w = toW(m);
+  let best = null;
+  const consider = (score, d, hit) => { if (d <= R && (!best || score < best.score)) best = { ...hit, score }; };
+  for (const k of Object.values(knots)) {
+    if (k.id === exKnot) continue;
+    const list = att.get(k.id) || [];
+    if (list.some(([l]) => exLanes.has(l.id))) continue;
+    const d = dist(toS(k.p), m);
+    consider(d - 4, d, { type: 'knot', kid: k.id, p: k.p });
+  }
+  for (const l of Object.values(lanes)) {
+    if (exLanes.has(l.id)) continue;
+    for (const e of ['a', 'b']) {
+      if (l[e]) continue;
+      const p = e === 'a' ? l.pts[0] : l.pts[l.pts.length - 1], d = dist(toS(p), m);
+      consider(d - 4, d, { type: 'end', lane: l.id, end: e, p });
+    }
+    const g = G.get(l.id); if (!g || g.L < 1) continue;
+    const pr = project(g, w);
+    if (pr.s < 0.8 || pr.s > g.L - 0.8) continue;
+    const d = Math.max(0, pr.d * view.k - (l.w / 2) * view.k * 0.6);
+    consider(d, d, { type: 'body', lane: l.id, s: pr.s, p: pr.p });
+  }
+  if (!best) return null;
+  const X = best.lane ? lanes[best.lane] : null;
+  if (best.type === 'knot') best.text = `an Knoten andocken (${(att.get(best.kid) || []).length} Streifen)`;
+  else if (best.type === 'end') best.text = (end === best.end ? (end === 'b' ? 'zusammenführen mit ' : 'aufteilen mit ') : 'anschließen an ') + laneName(X);
+  else best.text = (end === 'a' ? 'ausfädeln aus ' : 'einfädeln in ') + laneName(X);
+  return best;
+}
+const snapAllowed = (e) => document.getElementById('snapOn').checked !== e.altKey;
+
+// ---------- Bedienung
+const mouse = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+cv.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) return;
+  const m = mouse(e);
+  try { cv.setPointerCapture(e.pointerId); } catch { /* synthetische Ereignisse */ }
+  if (e.button === 1) { drag = { type: 'pan', start: m, c0: [view.cx, view.cy], moved: false }; return; }
+  const h = handleAt(m);
+  if (h) { drag = { type: 'handle', h, lane: sel[0], start: m, moved: false, ctrl: e.ctrlKey }; return; }
+  const k = knotAt(m);
+  if (k) { drag = { type: 'knot', kid: k.id, start: m, moved: false }; return; }
+  const l = laneAt(m);
+  if (l) { drag = { type: 'press', id: l.id, start: m, w0: toW(m), moved: false, shift: e.shiftKey }; return; }
+  drag = { type: 'pan', start: m, c0: [view.cx, view.cy], moved: false, shift: e.shiftKey };
+});
+window.addEventListener('pointermove', (e) => {
+  const m = mouse(e);
+  if (!drag) { updateHover(m); return; }
+  if (!drag.moved) { if (dist(m, drag.start) < 3) return; drag.moved = true; if (!beginDrag(e)) return; }
+  if (drag.type === 'pan') { view.cx = drag.c0[0] - (m[0] - drag.start[0]) / view.k; view.cy = drag.c0[1] + (m[1] - drag.start[1]) / view.k; render(); return; }
+  if (drag.type === 'move') return doMove(m, e);
+  if (drag.type === 'end' || drag.type === 'vtx') return doVertex(m, e);
+  if (drag.type === 'knot') return doKnot(m, e);
+  if (drag.type === 'wid') return doWidth(m, e);
+});
+window.addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) {
+    if (d.type === 'press') clickLane(d.id, d.shift);
+    else if (d.type === 'pan' && !d.shift) { sel = []; selGroup = false; }
+    else if (d.type === 'knot') say('Knoten ziehen: alles, was dort hängt, geht mit');
+  } else finishDrag(d);
+  snapHit = null; tidy(); settle(); refresh();
+});
+cv.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const h = handleAt(mouse(e));
+  if (!h || h.type !== 'vtx') return say('Rechtsklick auf einen weißen Punkt des gewählten Streifens entfernt ihn');
+  const L = lanes[sel[0]];
+  if (L.pts.length <= 2) return say('Ein Streifen braucht mindestens zwei Punkte');
+  pushUndo();
+  const i = h.i, end = i === 0 ? 'a' : i === L.pts.length - 1 ? 'b' : null;
+  if (end && L[end]) { delete L[end]; say('Endpunkt entfernt, das Ende ist jetzt frei'); } else say('Punkt entfernt');
+  L.pts.splice(i, 1);
+  tidy(); settle(); refresh();
+});
+cv.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const m = mouse(e), w = toW(m);
+  view.k = Math.max(1, Math.min(80, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.cx = w[0] - (m[0] - W / 2) / view.k; view.cy = w[1] + (m[1] - H / 2) / view.k;
+  render();
+}, { passive: false });
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'number') return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
+  else if ((e.ctrlKey || e.metaKey) && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); doRedo(); }
+  else if (e.key === 'Escape') {
+    if (drag && drag.moved && drag.type !== 'pan') { restore(undoStack.pop()); drag = null; snapHit = null; say('Abgebrochen'); refresh(); }
+    else { sel = []; selGroup = false; refresh(); }
+  } else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); deleteSel(); }
+  else if (e.key === 'Alt') e.preventDefault();
+});
+
+function updateHover(m) {
+  let next = null;
+  const h = handleAt(m);
+  if (h) next = { handle: h };
+  else { const k = knotAt(m); if (k) next = { knot: k.id }; else { const l = laneAt(m); if (l) next = { lane: l.id }; } }
+  const key = (x) => JSON.stringify(x && (x.handle ? [x.handle.type, x.handle.i, x.handle.end, x.handle.side] : x));
+  if (key(next) !== key(hover)) { hover = next; render(); }
+  cv.style.cursor = h ? (h.type === 'wid' ? 'ew-resize' : 'grab') : hover && hover.knot ? 'grab' : hover && hover.lane ? 'pointer' : 'default';
+}
+function hoverText() {
+  if (hover && hover.knot && knots[hover.knot]) {
+    const k = knots[hover.knot], list = att.get(k.id) || [];
+    const kind = knotKind(k);
+    const what = kind === 'merge' ? 'Zusammenführung' : kind === 'ein' ? 'Einfädeln' : kind === 'aus' ? 'Ausfädeln' : 'Knoten';
+    return `${what}: ${list.map(([l]) => laneName(l)).join(', ')}`;
+  }
+  const id = hover && hover.lane ? hover.lane : hover && hover.handle ? sel[0] : null;
+  if (hover && hover.handle) {
+    const t = { ext: 'verlängern: ziehen', vtx: 'Punkt ziehen, Rechtsklick entfernt ihn', mid: 'ziehen: neuer Punkt', wid: 'Breite ziehen (Alt: beidseitig)' }[hover.handle.type];
+    return t;
+  }
+  if (!id || !lanes[id]) return sel.length ? '' : 'Klick auf einen Streifen';
+  const l = lanes[id];
+  return `${laneName(l)}${l.n && !l.conn ? ` von ${l.n}` : ''} · ${fmt(l.w)} m · ${KIND[l.kind] || l.kind}`;
+}
+function say(t) { msg = t; msgUntil = performance.now() + 2500; render(); setTimeout(render, 2600); }
+
+function clickLane(id, shift) {
+  if (shift) {
+    if (selGroup) { sel = []; selGroup = false; }
+    sel = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
+    return;
+  }
+  if (sel.length === 1 && sel[0] === id && !selGroup) {
+    const g = groupOf(id);
+    if (g.length > 1) { sel = [id, ...g.filter((x) => x !== id)]; selGroup = true; say(`Ganze Fahrbahn: ${g.length} Streifen`); }
+    return;
+  }
+  if (selGroup && sel.includes(id)) { sel = [id]; selGroup = false; return; }
+  sel = [id]; selGroup = false;
+}
+/** Ziehen beginnt: Stand merken */
+function beginDrag(e) {
+  if (drag.type === 'pan') return true;
+  pushUndo();
+  if (drag.type === 'press') {
+    if (!sel.includes(drag.id)) { sel = [drag.id]; selGroup = false; }
+    const ids = new Set(sel);
+    const L0 = lanes[sel[0]];
+    drag.type = 'move';
+    drag.ids = ids;
+    drag.orig = new Map([...ids].map((id) => [id, lanes[id].pts.map((p) => [...p])]));
+    drag.origK = new Map();
+    for (const id of ids) for (const end of ['a', 'b']) { const kid = lanes[id][end]; if (kid && knots[kid]) drag.origK.set(kid, [...knots[kid].p]); }
+    drag.perp = leftOf(nrm(sub(L0.pts[L0.pts.length - 1], L0.pts[0])));
+    panel();
+    return true;
+  }
+  if (drag.type === 'knot') { const k = knots[drag.kid]; drag.wasOn = k.on ? { ...k.on } : null; delete k.on; return true; }
+  const { h } = drag, L = lanes[drag.lane];
+  if (h.type === 'wid') {
+    drag.type = 'wid'; drag.side = h.side; drag.w0 = L.w; drag.orig = L.pts.map((p) => [...p]); drag.g0 = G.get(L.id);
+    return true;
+  }
+  if (h.type === 'mid') { L.pts.splice(h.i + 1, 0, [...h.p]); drag.type = 'vtx'; drag.i = h.i + 1; return true; }
+  if (h.type === 'ext') {
+    const end = h.end, old = L[end];
+    drag.hostFix = null;
+    if (old && knots[old]) {
+      const others = (att.get(old) || []).filter(([l]) => l !== L);
+      if (others.length) { const g = G.get(L.id); knots[old].on = { lane: L.id, s: end === 'b' ? g.L : 0 }; drag.hostFix = { kid: old, p: [...knots[old].p] }; }
+      delete L[end];
+    }
+    if (end === 'b') L.pts.push([...h.p]); else L.pts.unshift([...h.p]);
+    drag.type = 'end'; drag.end = end;
+    settle();
+    return true;
+  }
+  if (h.type === 'vtx') {
+    const n = L.pts.length, end = h.i === 0 ? 'a' : h.i === n - 1 ? 'b' : null;
+    if (end && L[end] && drag.ctrl) { delete L[end]; tidy(); settle(); say('Ende gelöst'); }
+    if (end && L[end]) { drag.type = 'knot'; drag.kid = L[end]; const k = knots[drag.kid]; drag.wasOn = k.on ? { ...k.on } : null; delete k.on; return true; }
+    drag.type = end ? 'end' : 'vtx'; drag.end = end; drag.i = h.i;
+    return true;
+  }
+  return true;
+}
+function doMove(m, e) {
+  let d = sub(toW(m), drag.w0);
+  if (e.shiftKey) d = mul(drag.perp, dot(d, drag.perp));
+  for (const [id, pts] of drag.orig) lanes[id].pts = pts.map((p) => add(p, d));
+  for (const [kid, p] of drag.origK) {
+    const k = knots[kid]; if (!k) continue;
+    if (k.on) { if (!drag.ids.has(k.on.lane)) { const pr = project(G.get(k.on.lane), add(p, d)); k.on.s = pr.s; } }
+    else k.p = add(p, d);
+  }
+  settle();
+  msg = `${e.shiftKey ? 'seitlich ' : ''}verschoben um ${fmt(len(d))} m`;
+  render();
+}
+function doVertex(m, e) {
+  const L = lanes[drag.lane];
+  let p = toW(m);
+  snapHit = null;
+  if (drag.type === 'end') {
+    const i = drag.end === 'a' ? 0 : L.pts.length - 1;
+    if (snapAllowed(e)) { snapHit = findSnap(m, new Set([L.id]), null, drag.end); if (snapHit) p = snapHit.p; }
+    L.pts[i] = [...p];
+    msg = snapHit ? snapHit.text : 'freies Ende';
+  } else { L.pts[drag.i] = [...p]; msg = 'Punkt ziehen'; }
+  settle();
+  if (drag.hostFix && knots[drag.hostFix.kid] && knots[drag.hostFix.kid].on) { knots[drag.hostFix.kid].on.s = project(G.get(L.id), drag.hostFix.p).s; settle(); }
+  render();
+}
+function doKnot(m, e) {
+  const k = knots[drag.kid]; if (!k) return;
+  let p = toW(m);
+  const list = att.get(k.id) || [];
+  snapHit = null;
+  if (snapAllowed(e)) {
+    const ends = new Set(list.map(([, e2]) => e2));
+    snapHit = findSnap(m, new Set(list.map(([l]) => l.id)), k.id, ends.size === 1 ? [...ends][0] : 'b');
+    if (snapHit) p = snapHit.p;
+  }
+  k.p = [...p];
+  settle();
+  msg = snapHit ? snapHit.text : `Knoten mit ${list.length} Streifen`;
+  render();
+}
+function doWidth(m, e) {
+  const L = lanes[drag.lane], g0 = drag.g0, w = toW(m);
+  const pr = project(g0, w), t = locate(g0, pr.s).t;
+  const lat = dot(sub(w, pr.p), leftOf(t));
+  let wn, shift = 0;
+  if (e.altKey) wn = Math.max(0.5, 2 * Math.abs(lat));
+  else wn = Math.max(0.5, drag.side * lat + drag.w0 / 2);
+  wn = Math.round(wn * 20) / 20;
+  if (!e.altKey) shift = (drag.side * (wn - drag.w0)) / 2;
+  L.w = wn;
+  L.pts = offsetPts(drag.orig, shift);
+  for (const end of ['a', 'b']) {
+    const k = L[end] && knots[L[end]]; if (!k) continue;
+    const p = end === 'a' ? L.pts[0] : L.pts[L.pts.length - 1];
+    if (k.on) k.on.s = project(G.get(k.on.lane), p).s; else k.p = [...p];
+  }
+  settle();
+  msg = `Breite ${fmt(wn)} m${e.altKey ? ' (beidseitig)' : ''}`;
+  render();
+}
+function finishDrag(d) {
+  if (d.type === 'end' && snapHit) {
+    const L = lanes[d.lane], hit = snapHit;
+    let kid;
+    if (hit.type === 'knot') kid = hit.kid;
+    else if (hit.type === 'end') { const X = lanes[hit.lane]; kid = X[hit.end] || (X[hit.end] = newKnot(hit.p)); }
+    else kid = newKnot(hit.p, { lane: hit.lane, s: hit.s });
+    L[d.end] = kid;
+    say(hit.text.replace(/^./, (c) => c.toUpperCase()));
+  } else if (d.type === 'knot') {
+    const k = knots[d.kid]; if (!k) return;
+    const hit = snapHit;
+    if (!hit) { if (d.wasOn) say('Knoten ist jetzt frei'); return; }
+    if (hit.type === 'knot') {
+      for (const l of Object.values(lanes)) { if (l.a === k.id) l.a = hit.kid; if (l.b === k.id) l.b = hit.kid; }
+      delete knots[k.id];
+    } else if (hit.type === 'end') {
+      const X = lanes[hit.lane];
+      if (X[hit.end] && knots[X[hit.end]]) { const to = X[hit.end]; for (const l of Object.values(lanes)) { if (l.a === k.id) l.a = to; if (l.b === k.id) l.b = to; } delete knots[k.id]; }
+      else { X[hit.end] = k.id; k.p = [...hit.p]; }
+    } else { k.on = { lane: hit.lane, s: hit.s }; k.p = [...hit.p]; }
+    say(hit.text.replace(/^./, (c) => c.toUpperCase()));
+  } else if (d.type === 'move') say(msg);
+}
+
+// ---------- Befehle
+function deleteSel() {
+  pushUndo();
+  for (const id of sel) {
+    delete lanes[id];
+    for (const k of Object.values(knots)) if (k.on && k.on.lane === id) delete k.on;
+  }
+  say(sel.length > 1 ? `${sel.length} Streifen gelöscht` : 'Streifen gelöscht');
+  sel = []; selGroup = false;
+  tidy(); settle(); refresh();
+}
+function setWidth(id, w) { const L = lanes[id]; if (!L || !(w > 0.2)) return; pushUndo(); L.w = Math.round(w * 100) / 100; settle(); refresh(); }
+function reverseLane(L) {
+  pushUndo();
+  const g = G.get(L.id);
+  for (const k of Object.values(knots)) if (k.on && k.on.lane === L.id) k.on.s = g.L - k.on.s;
+  L.pts.reverse(); const a = L.a, b = L.b; delete L.a; delete L.b; if (b) L.a = b; if (a) L.b = a;
+  tidy(); settle(); refresh();
+}
+function addBeside(L, side) {
+  pushUndo();
+  const w = L.w, id = 'n' + seq++;
+  lanes[id] = { id, name: L.name, road: L.road, idx: '+', n: L.n, w, kind: L.kind, pts: offsetPts(L.pts, side * w), conn: L.conn };
+  sel = [id]; selGroup = false;
+  settle(); refresh(); say(`Neuer Streifen ${side > 0 ? 'links' : 'rechts'} daneben`);
+}
+/** A fädelt am Ende in B ein */
+function mergeInto(A, B) {
+  const gA = G.get(A.id), gB = G.get(B.id), end = A.pts[A.pts.length - 1];
+  const pr = project(gB, end);
+  if (B.a && pr.s < 0.5) return say('A endet vor dem Anfang von B: Ende auf B ziehen oder „Verbinden“');
+  pushUndo();
+  const s = Math.min(gB.L - 0.5, pr.s + Math.max(10, Math.min(30, pr.d * 3)));
+  const old = A.b;
+  if (old && knots[old]) {
+    const others = (att.get(old) || []).filter(([l]) => l !== A);
+    if (others.length) knots[old].on = { lane: A.id, s: gA.L };
+    delete A.b;
+  }
+  const p = locate(gB, s).p;
+  A.pts.push([...p]);
+  A.b = newKnot(p, { lane: B.id, s });
+  tidy(); settle(); refresh();
+  say(`Zusammengeführt: ${laneName(A)} fädelt in ${laneName(B)} ein`);
+}
+function connect(A, B) {
+  pushUndo();
+  const a = A.b || (A.b = newKnot(A.pts[A.pts.length - 1])), b = B.a || (B.a = newKnot(B.pts[0]));
+  const id = 'n' + seq++;
+  lanes[id] = { id, name: `${A.name} → ${B.name}`, road: 'conn', idx: 1, n: 1, w: A.w, kind: A.kind, pts: [[...knots[a].p], [...knots[b].p]], a, b, conn: true };
+  sel = [id]; selGroup = false;
+  tidy(); settle(); refresh();
+  say('Verbindung angelegt: Mitte ziehen formt die Kurve');
+}
+
+// ---------- Seitenleiste
+function panel() {
+  const el = document.getElementById('sel');
+  const ls = sel.map((id) => lanes[id]).filter(Boolean);
+  if (!ls.length) { el.innerHTML = '<p class="muted">Nichts gewählt. Klick auf einen Streifen.</p>'; return; }
+  if (selGroup) {
+    const L = ls[0];
+    el.innerHTML = `<p><b>${L.name}</b>: ganze Fahrbahn, ${ls.length} Streifen</p>
+      <p class="muted">Ziehen verschiebt alle Streifen, <kbd>Umschalt</kbd>: nur seitlich. Klick auf einen Streifen wählt ihn allein.</p>
+      <div class="row"><button data-a="del">Löschen</button></div>`;
+    return;
+  }
+  if (ls.length === 1) {
+    const L = ls[0], ws = [3.5, 3.25, 3.0, 2.0, 1.0];
+    el.innerHTML = `<p><b>${laneName(L)}</b>${L.n && !L.conn ? ` <span class="muted">von ${L.n}</span>` : ''}</p>
+      <div class="row"><span class="lbl">Breite</span><input type="number" step="0.05" min="0.3" value="${L.w.toFixed(2)}" data-a="w"> m</div>
+      <div class="row"><span class="lbl"></span>${ws.map((w) => `<button data-a="ws" data-v="${w}" class="${Math.abs(L.w - w) < 0.01 ? 'on' : ''}">${fmt(w, w % 1 ? 2 : 1)}</button>`).join('')}</div>
+      <div class="row"><span class="lbl">Art</span>${Object.entries(KIND).map(([k, t]) => `<button data-a="kind" data-v="${k}" class="${L.kind === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="row"><span class="lbl">Anfang</span><span>${endInfo(L, 'a')}</span>${L.a ? '<button data-a="free" data-v="a">lösen</button>' : ''}</div>
+      <div class="row"><span class="lbl">Ende</span><span>${endInfo(L, 'b')}</span>${L.b ? '<button data-a="free" data-v="b">lösen</button>' : ''}</div>
+      <div class="row"><button data-a="beside" data-v="1">+ Streifen links</button><button data-a="beside" data-v="-1">+ rechts</button></div>
+      <div class="row"><button data-a="rev">Richtung umdrehen</button><button data-a="sharp" class="${L.sharp ? 'on' : ''}">Ecken</button><button data-a="del">Löschen</button></div>`;
+    return;
+  }
+  if (ls.length === 2) {
+    const [A, B] = ls;
+    el.innerHTML = `<p><span class="tag">A</span> ${laneName(A)}<br><span class="tag">B</span> ${laneName(B)}</p>
+      <div class="row"><button class="prime" data-a="merge">Zusammenführen: A fädelt in B ein</button></div>
+      <div class="row"><button data-a="connect">Verbinden A → B</button><button data-a="swap">A ⇄ B</button><button data-a="del">Beide löschen</button></div>
+      <p class="muted">Zwei Streifen enden an einem Punkt: ein Ende auf das andere ziehen. Die Stelle bekommt das orange Zeichen.</p>`;
+    return;
+  }
+  el.innerHTML = `<p>${ls.length} Streifen gewählt</p><div class="row"><button data-a="del">Löschen</button></div>`;
+}
+document.getElementById('sel').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const a = b.dataset.a, v = b.dataset.v, L = lanes[sel[0]];
+  if (a === 'del') return deleteSel();
+  if (!L) return;
+  if (a === 'ws') return setWidth(L.id, +v);
+  if (a === 'kind') { pushUndo(); L.kind = v; return refresh(); }
+  if (a === 'free') { pushUndo(); delete L[v]; tidy(); settle(); say('Ende gelöst'); return refresh(); }
+  if (a === 'beside') return addBeside(L, +v);
+  if (a === 'rev') return reverseLane(L);
+  if (a === 'sharp') { pushUndo(); L.sharp = !L.sharp; settle(); return refresh(); }
+  if (a === 'merge') return mergeInto(lanes[sel[0]], lanes[sel[1]]);
+  if (a === 'connect') return connect(lanes[sel[0]], lanes[sel[1]]);
+  if (a === 'swap') { sel = [sel[1], sel[0]]; return refresh(); }
+});
+document.getElementById('sel').addEventListener('change', (e) => { if (e.target.dataset.a === 'w') setWidth(sel[0], parseFloat(String(e.target.value).replace(',', '.'))); });
+document.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
+  const g = b.dataset.g;
+  if (g === 'undo') doUndo();
+  else if (g === 'redo') doRedo();
+  else if (g === 'reset') { pushUndo(); load(); refresh(); say('Ausgangsstand aus OSM'); }
+}));
+document.getElementById('snapOn').addEventListener('change', render);
+function refresh() { panel(); render(); }
+
+load();
+refresh();
+window.__skizze = { get lanes() { return lanes; }, get knots() { return knots; }, view, toS, toW };
+</script>
+</body>
+</html>

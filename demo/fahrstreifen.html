@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fahrstreifen-Klicksystem · Demo</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <div id="map"></div>
+        <canvas id="lanes"></canvas>
+        <canvas id="ui"></canvas>
+        <div id="title" class="chip">Fahrstreifen-Klicksystem<small>Demo · Laustraße / Peregrinastraße / Breuningstraße</small></div>
+        <div id="status" class="chip"></div>
+      </div>
+      <aside id="panel">
+        <h1>Fahrstreifen als Objekte</h1>
+        <p class="muted">Jeder Streifen ist ein eigenes Objekt. Verbunden wird über Knoten, nebeneinander über Kleben. Nichts wird nachgerechnet. Startbeispiel einmal aus OSM.</p>
+
+        <h2>Auswahl</h2>
+        <div id="sel" class="box"></div>
+
+        <h2>Bedienung</h2>
+        <ul>
+          <li><b>Klick</b>: Streifen, <b>2. Klick</b>: ganze Fahrbahn, <kbd>Umschalt</kbd>+Klick: mehrere</li>
+          <li><b>Ziehen</b>: als Ganzes verschieben, <kbd>Umschalt</kbd>: nur seitlich. Angedockte und geklebte Streifen gehen mit.</li>
+          <li><b>Weißer Punkt</b>: Form, <b>Rechtsklick</b>: Punkt weg, kleiner Punkt: neuer Punkt</li>
+          <li><b>Gelbe Raute</b>: Breite, der andere Rand bleibt, <kbd>Alt</kbd>: beidseitig</li>
+          <li><b>„+“ am Ende</b>: verlängern, auf einem Streifen loslassen: andocken</li>
+          <li><b>Ende auf Streifen ziehen</b>: andocken. Ziel leuchtet blau, Text sagt, was passiert. <kbd>Esc</kbd>: abbrechen</li>
+          <li><b>Weißer Knoten</b> ziehen: alles, was dort hängt, geht mit</li>
+          <li><kbd>Strg</kbd>+Ziehen: Ende bzw. Streifen lösen, <kbd>Alt</kbd>: ohne Fang</li>
+          <li><kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd>, Mausrad: Zoom</li>
+        </ul>
+
+        <h2>Nebeneinander kleben</h2>
+        <ul>
+          <li>Streifen <b>neben</b> einen anderen ziehen: er rastet seitlich ein und läuft dann parallel mit (Nachbarspur oder Gegenrichtung).</li>
+          <li>Oder zwei Streifen wählen: <b>Nebeneinander andocken</b>.</li>
+          <li>Geklebte Streifen folgen ihrem Nachbarn. Wird er breiter, rücken sie nach außen. Ziehen ändert den <b>Abstand</b> (z. B. Mittelstreifen) und schiebt längs.</li>
+          <li>Grüne Nähte zeigen, was klebt. <b>Lösen</b> macht frei.</li>
+        </ul>
+
+        <h2>Dein Fall: Laustraße verlängern</h2>
+        <ol>
+          <li>Laustraße anklicken (Einbahn von links, endet an der Kreuzung).</li>
+          <li>Am orangen <b>„+“</b> ziehen, über die Einmündung der Breuningstraße bis auf die Peregrinastraße.</li>
+          <li>Wenn „einfädeln in Peregrinastraße …“ erscheint: loslassen.</li>
+        </ol>
+
+        <h2>Ansicht</h2>
+        <div class="row"><label class="chk"><input type="checkbox" id="snapOn" checked /> Einrasten</label></div>
+        <div class="row">
+          <span class="lbl">Hintergrund</span>
+          <select id="basemap">
+            <option value="dop">Orthofoto BW</option>
+            <option value="osm">Stadtplan (OSM)</option>
+            <option value="none">keiner</option>
+          </select>
+        </div>
+        <div class="row"><span class="lbl">Deckkraft</span><input type="range" id="opacity" min="20" max="100" value="85" /></div>
+
+        <h2>Zeichen</h2>
+        <p><span class="sw" style="background: #fff"></span>Knoten: hier hängen Streifenenden zusammen</p>
+        <p><span class="sw" style="background: var(--merge)"></span>Zusammenführung bzw. Einfädeln</p>
+        <p><span class="sw" style="background: var(--glue)"></span>Naht: Streifen kleben nebeneinander</p>
+        <p><span class="tag">gestrichelter Rand</span> Verbindung in der Kreuzung (volle Breite)</p>
+
+        <div class="row" style="margin-top: 14px">
+          <button data-g="undo">Rückgängig</button><button data-g="redo">Wiederholen</button><button data-g="home">Zur Kreuzung</button>
+        </div>
+        <div class="row"><button data-g="reset">Neu aus OSM</button></div>
+        <p class="foot">Stand wird im Browser gespeichert. Daten: © OpenStreetMap-Mitwirkende (ODbL), Orthofoto © LGL BW. Demo, nicht die App.</p>
+      </aside>
+    </div>
+    <script type="module" src="/src/demo/fahrstreifen/main.ts"></script>
+  </body>
+</html>
