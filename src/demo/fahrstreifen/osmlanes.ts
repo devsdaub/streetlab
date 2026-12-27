@@ -4,7 +4,7 @@ import { mergeTile, newSession, tidyTiles } from '../../osmtiles';
 import { emptyNet, toRoads } from '../../core/net';
 import { leftEdge } from '../../model';
 import { offsetPolyline } from '../../geometry';
-import { dist, dot, nrm, project, sub, toM, type P } from './geo';
+import { cleanPts, dist, dot, nrm, project, sub, toM, type P } from './geo';
 import { S, settle, setDoc, type Doc, type Kind, type Lane } from './model';
 
 interface Piece {
@@ -296,7 +296,7 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
     if (!pts) continue;
     const id = l.conn ? l.id : 's' + ++ln;
     idMap[l.id] = id;
-    const out: Lane = { id, name: l.name, road: l.road, idx: l.idx, n: l.n, w: l.w, kind: l.kind, pts: pts.map((p): P => [p[0], p[1]]) };
+    const out: Lane = { id, name: l.name, road: l.road, idx: l.idx, n: l.n, w: l.w, kind: l.kind, pts: l.conn ? pts.map((p): P => [p[0], p[1]]) : cleanPts(pts) };
     if (l.conn) out.conn = true;
     if (l.a && pts[0] === l.pts[0]) out.a = l.a;
     if (l.b && pts[pts.length - 1] === l.pts[l.pts.length - 1]) out.b = l.b;

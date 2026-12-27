@@ -157,9 +157,23 @@ export function knotTangent(k: Knot): P | null {
 const cache = new Map<string, { key: string; g: Geom }>();
 export const clearCache = () => cache.clear();
 
+/** Knotenrichtung nur, wenn sie zur Linie passt */
+function endTangent(l: Lane, e: End): P | null {
+  const kid = l[e];
+  if (!kid || !S.knots[kid] || l.pts.length < 2) return null;
+  const t = knotTangent(S.knots[kid]);
+  if (!t) return null;
+  const n = l.pts.length;
+  const c = e === 'a' ? nrm(sub(l.pts[1], l.pts[0])) : nrm(sub(l.pts[n - 1], l.pts[n - 2]));
+  const d = dot(t, c);
+  // gegenläufig: umdrehen, quer: weglassen
+  if (Math.abs(d) < 0.3) return null;
+  return d < 0 ? mul(t, -1) : t;
+}
+
 function freeGeom(l: Lane): Geom {
-  const tA = l.a && S.knots[l.a] ? knotTangent(S.knots[l.a]) : null;
-  const tB = l.b && S.knots[l.b] ? knotTangent(S.knots[l.b]) : null;
+  const tA = endTangent(l, 'a');
+  const tB = endTangent(l, 'b');
   const key = `${l.pts.join(';')}|${tA ?? ''}|${tB ?? ''}|${l.sharp ? 1 : 0}`;
   const hit = cache.get(l.id);
   if (hit && hit.key === key) return hit.g;
@@ -221,6 +235,7 @@ export function settle() {
       const drv = attOf(k.id).find(([l]) => l.glue);
       let p: P | null = null;
       if (drv) {
+        if (k.on) delete k.on;
         const c = S.G.get(drv[0].id)!.c;
         p = drv[1] === 'a' ? c[0] : c[c.length - 1];
       } else if (k.on) {
@@ -451,7 +466,8 @@ export function slideGlueEnd(l: Lane, end: End, q: P) {
 
 const undoStack: string[] = [];
 const redoStack: string[] = [];
-const KEY = 'streetlab.fahrstreifen.v1';
+const STORE = new URLSearchParams(location.search).get('store');
+const KEY = 'streetlab.fahrstreifen.v1' + (STORE ? '.' + STORE : '');
 
 export const snapshot = () => JSON.stringify({ lanes: S.lanes, knots: S.knots });
 export function pushUndo() {

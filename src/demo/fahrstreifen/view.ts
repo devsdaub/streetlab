@@ -401,7 +401,7 @@ export function knotAt(m: P): Knot | null {
   }
   return best;
 }
-export function laneAt(m: P): Lane | null {
+export function laneAt(m: P, prefer: string[] = []): Lane | null {
   const w = toW(m);
   let best: Lane | null = null, bs = Infinity;
   for (const l of lanesList()) {
@@ -411,7 +411,8 @@ export function laneAt(m: P): Lane | null {
     if (!nearBox(g, w, half)) continue;
     const pr = project(g, w);
     if (pr.d > half) continue;
-    const score = pr.d / half + (l.conn ? 0.35 : 0);
+    // Gewähltes zuerst, Abbieger zuletzt
+    const score = pr.d / half + (l.conn ? 0.35 : 0) - (prefer.includes(l.id) ? 0.6 : 0);
     if (score < bs) {
       bs = score;
       best = l;
@@ -421,7 +422,7 @@ export function laneAt(m: P): Lane | null {
 }
 
 /** Fang: Nächstes im Umkreis gewinnt */
-export function findSnap(m: P, exLanes: Set<string>, exKnot: string | null, end: End): (Hit & { text: string }) | null {
+export function findSnap(m: P, exLanes: Set<string>, exKnot: string | null, end: End, exBody: Set<string> = new Set()): (Hit & { text: string }) | null {
   const R = 14, w = toW(m);
   const st = { best: null as (Hit & { score: number }) | null };
   const consider = (score: number, d: number, hit: Hit) => {
@@ -442,6 +443,8 @@ export function findSnap(m: P, exLanes: Set<string>, exKnot: string | null, end:
       const p = e === 'a' ? g.c[0] : g.c[g.c.length - 1], d = dist(toS(p), m);
       consider(d - 4, d, { type: 'end', lane: l.id, end: e, p });
     }
+    // Abbieger und Gegenhalter nicht als Ziel
+    if (l.conn || exBody.has(l.id)) continue;
     const pr = project(g, w);
     if (pr.s < 0.8 || pr.s > g.L - 0.8) continue;
     const d = Math.max(0, pr.d * cam.k - (l.w / 2) * cam.k * 0.6);

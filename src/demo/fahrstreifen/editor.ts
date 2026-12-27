@@ -81,17 +81,15 @@ function onDown(e: PointerEvent) {
   const m = mouse(e);
   const base = { start: m, moved: false, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
   const h = handleAt(m);
-  const k = h ? null : knotAt(m);
-  const l = h || k ? null : laneAt(m);
-  if (!h && !k && !l) {
-    drag = { type: 'bg', ...base };
+  const l = h ? null : laneAt(m, U.sel);
+  // nur Gewähltes ziehen, sonst Karte schieben
+  if (!h && !(l && U.sel.includes(l.id))) {
+    drag = { type: 'bg', id: l?.id, ...base };
     return;
   }
-  // nicht die Karte verschieben
   e.preventDefault();
   e.stopPropagation();
   if (h) drag = { type: 'handle', h, lane: U.sel[0], ...base };
-  else if (k) drag = { type: 'knot', kid: k.id, ...base };
   else drag = { type: 'press', id: l!.id, wm: toW(m), ...base };
 }
 
@@ -107,7 +105,7 @@ function onMove(e: PointerEvent) {
     return;
   }
   if (!drag.moved) {
-    if (dist(m, drag.start) < 3) return;
+    if (dist(m, drag.start) < (drag.type === 'press' ? 5 : 3)) return;
     drag.moved = true;
     U.dragging = true;
     beginDrag();
@@ -135,9 +133,12 @@ function onUp() {
   drag = null;
   U.dragging = false;
   if (d.type === 'bg') {
-    if (!d.moved && !d.shift) {
-      U.sel = [];
-      U.selGroup = false;
+    if (!d.moved) {
+      if (d.id) clickLane(d.id, d.shift);
+      else if (!d.shift) {
+        U.sel = [];
+        U.selGroup = false;
+      }
       refresh();
     }
     return;
@@ -240,7 +241,7 @@ function updateHover(m: P) {
     const k = knotAt(m);
     if (k) next = { knot: k.id };
     else {
-      const l = laneAt(m);
+      const l = laneAt(m, U.sel);
       if (l) next = { lane: l.id };
     }
   }
@@ -249,7 +250,8 @@ function updateHover(m: P) {
     U.hover = next;
     render();
   }
-  stage.style.cursor = h ? (h.type === 'wid' ? 'ew-resize' : 'grab') : next && 'knot' in next ? 'grab' : next && 'lane' in next ? 'pointer' : '';
+  const lane = next && 'lane' in next ? next.lane : null;
+  stage.style.cursor = h ? (h.type === 'wid' ? 'ew-resize' : 'grab') : lane ? (U.sel.includes(lane) ? 'grab' : 'pointer') : '';
 }
 
 export function statusText(): string {
@@ -326,7 +328,21 @@ function beginDrag() {
       d.glue0 = { ...L.glue };
       return;
     }
-    const ids = new Set(U.sel.filter((id) => S.lanes[id] && !S.lanes[id].glue));
+    if (L.conn) {
+      // Abbieger biegen statt verschieben
+      const g = S.G.get(L.id)!;
+      const pr = project(g, d.wm!);
+      let i = 0;
+      while (i < g.raw.length - 2 && g.cum[g.raw[i + 1]] < pr.s) i++;
+      L.pts.splice(i + 1, 0, [pr.p[0], pr.p[1]]);
+      U.sel = [L.id];
+      U.selGroup = false;
+      d.type = 'vtx';
+      d.lane = L.id;
+      d.i = i + 1;
+      return;
+    }
+    const ids = new Set(U.sel.filter((id) => S.lanes[id] && !S.lanes[id].glue && !S.lanes[id].conn));
     d.type = 'move';
     d.ids = ids;
     d.orig = new Map([...ids].map((id) => [id, S.lanes[id].pts.map((p): P => [p[0], p[1]])]));
@@ -405,15 +421,23 @@ function beginDrag() {
   d.i = h.i;
 }
 
+/** Streifen, deren Enden auf `id` hängen */
+function hostedOn(id: string): Set<string> {
+  const out = new Set<string>();
+  for (const k of Object.values(S.knots)) if (k.on?.lane === id) for (const [l] of attOf(k.id)) out.add(l.id);
+  return out;
+}
+
 /** Seitliches Andocken beim Verschieben */
 function sideSnap(B: Lane): { host: string; side: 1 | -1; rev: boolean; s0: number; s1: number } | null {
   const gB = S.G.get(B.id);
   if (!gB || gB.L < 3) return null;
-  const tol = Math.max(0.9, 10 / pxPerM());
+  if (B.conn) return null;
+  const tol = Math.min(1.5, Math.max(0.5, 10 / pxPerM()));
   const samples = Array.from({ length: 7 }, (_, i) => locate(gB, (gB.L * (i + 0.5)) / 7));
   let best: { host: string; side: 1 | -1; rev: boolean; s0: number; s1: number; score: number } | null = null;
   for (const X of lanesList()) {
-    if (X.id === B.id || dependsOn(X.id, B.id)) continue;
+    if (X.id === B.id || X.conn || dependsOn(X.id, B.id)) continue;
     const gX = S.G.get(X.id);
     if (!gX || gX.L < 3 || !boxesNear(gB, gX, (X.w + B.w) / 2 + 3)) continue;
     const lats: number[] = [], al: number[] = [];
@@ -505,7 +529,7 @@ function doVertex(m: P, e: PointerEvent) {
   if (d.type === 'end') {
     const i = d.end === 'a' ? 0 : L.pts.length - 1;
     if (snapAllowed(e)) {
-      U.snap = findSnap(m, new Set([L.id, ...lanesList().filter((x) => dependsOn(x.id, L.id)).map((x) => x.id)]), null, d.end!);
+      U.snap = findSnap(m, new Set([L.id, ...lanesList().filter((x) => dependsOn(x.id, L.id)).map((x) => x.id)]), null, d.end!, hostedOn(L.id));
       if (U.snap) p = U.snap.p;
     }
     L.pts[i] = [p[0], p[1]];
@@ -533,7 +557,9 @@ function doKnot(m: P, e: PointerEvent) {
     const ends = new Set(list.map(([, x]) => x));
     const ex = new Set(list.map(([l]) => l.id));
     for (const x of lanesList()) if (list.some(([l]) => dependsOn(x.id, l.id))) ex.add(x.id);
-    U.snap = findSnap(m, ex, k.id, ends.size === 1 ? [...ends][0] : 'b');
+    const exBody = new Set<string>();
+    for (const [l] of list) for (const id of hostedOn(l.id)) exBody.add(id);
+    U.snap = findSnap(m, ex, k.id, ends.size === 1 ? [...ends][0] : 'b', exBody);
     if (U.snap) p = U.snap.p;
   }
   k.p = [p[0], p[1]];

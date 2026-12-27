@@ -91,19 +91,49 @@ export function smoothGeom(P: P[], tA: P | null, tB: P | null, sharp: boolean): 
 
 /** Parallele zu g zwischen s0, s1 */
 export function offsetGeom(g: Geom, s0: number, s1: number, off: number, rev: boolean): Geom {
-  const at = (s: number): P => {
+  const pts: P[] = [], tan: P[] = [];
+  const at = (s: number) => {
     const { p, t } = locate(g, s);
-    return add(p, mul(leftOf(t), off));
+    pts.push(add(p, mul(leftOf(t), off)));
+    tan.push(t);
   };
-  const c: P[] = [at(s0)];
+  at(s0);
   for (let i = 1; i < g.c.length - 1; i++) {
     if (g.cum[i] <= s0 + 1e-6 || g.cum[i] >= s1 - 1e-6) continue;
     const t = nrm(sub(g.c[i + 1], g.c[i - 1]));
-    c.push(add(g.c[i], mul(leftOf(t), off)));
+    pts.push(add(g.c[i], mul(leftOf(t), off)));
+    tan.push(t);
   }
-  c.push(at(s1));
+  at(s1);
+  // Falten auf der Kurveninnenseite weglassen
+  const c: P[] = [pts[0]];
+  const last = pts.length - 1;
+  for (let i = 1; i < last; i++) if (dot(sub(pts[i], c[c.length - 1]), tan[i]) > 1e-6) c.push(pts[i]);
+  while (c.length > 1 && dot(sub(pts[last], c[c.length - 1]), tan[last]) <= 1e-6) c.pop();
+  c.push(pts[last]);
   if (rev) c.reverse();
   return finish(c, [0, c.length - 1]);
+}
+
+/** Rückläufer und Stummel entfernen, Enden bleiben */
+export function cleanPts(pts: P[]): P[] {
+  const out = pts.map((p): P => [p[0], p[1]]);
+  let changed = true;
+  while (changed && out.length > 2) {
+    changed = false;
+    for (let i = 1; i < out.length - 1; i++) {
+      const a = sub(out[i], out[i - 1]), b = sub(out[i + 1], out[i]);
+      const la = len(a), lb = len(b);
+      const back = la > 1e-6 && lb > 1e-6 && dot(a, b) / (la * lb) < -0.17;
+      const stub = la < 0.05 || ((i === 1 && la < 1.5) || (i === out.length - 2 && lb < 1.5));
+      if (back || stub) {
+        out.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /** Punkt und Richtung bei Länge s */
