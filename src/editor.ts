@@ -1059,7 +1059,9 @@ export class Editor {
       const skip = this.dragMembers();
       // freies Straßenende (nur eine Straße): großzügig einrasten
       const free = d.kind === 'node' && corridorsAt(net, d.id).length === 1;
-      const p = noSnap ? (e.lngLat.toArray() as LngLat) : this.snap(e.point, e.lngLat.toArray() as LngLat, skip, free).p;
+      const s = noSnap ? null : this.snap(e.point, e.lngLat.toArray() as LngLat, skip, free);
+      const p = s ? s.p : (e.lngLat.toArray() as LngLat);
+      if (d.kind === 'node') this.dragLabel(e.point, s?.snapped ? p : null, d.id);
       // nur die betroffenen Straßenzüge werden neu abgeleitet — große Netze bleiben flüssig
       this.store.edit((n) => (d.kind === 'node' ? moveNode(n, d.id, p) : moveShapePoint(n, d.cid, d.i, p)), { reason: 'geometry', merge: d.merge, onTop: d.kind === 'node' ? d.id : undefined });
       return;
@@ -1126,6 +1128,7 @@ export class Editor {
     if (!this.drag) return;
     const d = this.drag;
     this.drag = null;
+    this.showLabel(null);
     if (!d.moved) return;
     this.onDragEnd();
     this.suppressClickUntil = performance.now() + 100;
@@ -1240,57 +1243,64 @@ export class Editor {
    * auf Mittellinien — so entstehen gemeinsame Knoten, aus denen Kreuzungen und
    * nahtlose Übergänge berechnet werden.
    */
-  /**
-   * generous: großer Fangradius (ganze Fahrbahnbreite) — beim Zeichnen und für ein freies
-   * Straßenende. Bestehende Knoten und Zwischenpunkte rasten nur knapp ein, sonst entstehen
-   * beim Verschieben ungewollt neue Verbindungen.
-   */
-  private snap(px: { x: number; y: number }, fallback: LngLat, skip: Member[] = [], generous = true): { p: LngLat; snapped: boolean; kind?: 'point' | 'line' } {
+  /** Fang: Punkte und Linien nach Abstand */
+  private snap(px: { x: number; y: number }, fallback: LngLat, skip: Member[] = [], generous = true): { p: LngLat; snapped: boolean; kind?: 'point' | 'line'; road?: Road } {
     const skipped = (r: Road, i: number) => skip.some((s) => s.road === r && s.index === i);
     const roads = this.roadsNear(px, SNAP_PX + 6);
-    let best: LngLat | null = null;
-    let bestD = Infinity;
-    const consider = (p: LngLat, radius: number) => {
+    let best: { p: LngLat; score: number; kind: 'point' | 'line'; road?: Road } | null = null;
+    const offer = (p: LngLat, d: number, radius: number, kind: 'point' | 'line', favor: number, road?: Road) => {
+      if (d < radius && (!best || d - favor < best.score)) best = { p, score: d - favor, kind, road };
+    };
+    const dist = (p: LngLat) => {
       const q = this.map.project(p);
-      const d = Math.hypot(q.x - px.x, q.y - px.y);
-      if (d < radius && d < bestD) {
-        bestD = d;
-        best = p;
-      }
+      return Math.hypot(q.x - px.x, q.y - px.y);
     };
     // Brücken und Tunnel liegen nicht auf dem Gelände: nur ihre Enden fangen
     const inside = (r: Road, i: number) => !!r.structures?.some((x) => x.layer !== 0 && x.from < i && i < x.to);
-    // 1. Straßenenden mit großem Fangradius, dann übrige Stützpunkte
+    // Enden großzügig, Stützpunkte knapp; Abstand entscheidet
     for (const road of roads) {
       const last = road.points.length - 1;
       road.points.forEach((p, i) => {
         if (skipped(road, i) || inside(road, i)) return;
         const isEnd = i === 0 || i === last;
-        consider(p, isEnd && generous ? Math.max(SNAP_PX + 6, this.halfWidthPx(road, p) + 6) : SNAP_PX);
+        offer(p, dist(p), isEnd && generous ? Math.max(SNAP_PX + 6, this.halfWidthPx(road, p) + 6) : SNAP_PX, 'point', isEnd ? 4 : 2, road);
       });
     }
-    this.draft.forEach((p) => consider(p, SNAP_PX));
-    if (best) return { p: [best[0], best[1]], snapped: true, kind: 'point' };
-
-    // 2. Mittellinien: nächster Punkt auf einer Strecke, interpoliert in Grad → liegt exakt darauf
+    for (const p of this.draft) offer(p, dist(p), SNAP_PX, 'point', 2);
+    // Mittellinien, Endbereich fängt das Ende
     for (const road of roads) {
-      const radius = generous ? Math.max(SNAP_PX, this.halfWidthPx(road, road.points[0]) * 0.8) : SNAP_PX;
-      for (let i = 0; i < road.points.length - 1; i++) {
-        if (skipped(road, i) || skipped(road, i + 1) || levelOf(road, i) !== 0) continue;
-        const [a, b] = [road.points[i], road.points[i + 1]];
-        const pa = this.map.project(a), pb = this.map.project(b);
+      const half = this.halfWidthPx(road, road.points[0]);
+      const radius = generous ? Math.max(SNAP_PX, half * 0.8) : SNAP_PX;
+      const last = road.points.length - 1;
+      const pp = road.points.map((q) => this.map.project(q));
+      let total = 0;
+      for (let i = 1; i <= last; i++) total += Math.hypot(pp[i].x - pp[i - 1].x, pp[i].y - pp[i - 1].y);
+      let acc = 0;
+      for (let i = 0; i < last; i++) {
+        const [pa, pb] = [pp[i], pp[i + 1]];
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
         const l2 = dx * dx + dy * dy;
-        if (l2 < 1) continue;
+        const segLen = Math.sqrt(l2);
+        if (l2 < 1 || skipped(road, i) || skipped(road, i + 1) || levelOf(road, i) !== 0) {
+          acc += segLen;
+          continue;
+        }
         const t = Math.max(0, Math.min(1, ((px.x - pa.x) * dx + (px.y - pa.y) * dy) / l2));
         const d = Math.hypot(pa.x + t * dx - px.x, pa.y + t * dy - px.y);
-        if (d < radius && d < bestD) {
-          bestD = d;
-          best = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        }
+        const along = acc + t * segLen;
+        acc += segLen;
+        if (d >= radius) continue;
+        const [a, b] = [road.points[i], road.points[i + 1]];
+        let p: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let kind: 'point' | 'line' = 'line';
+        const zone = generous ? Math.max(SNAP_PX, half) : 0;
+        if (along < zone && !skipped(road, 0) && !inside(road, 0)) [p, kind] = [road.points[0], 'point'];
+        else if (total - along < zone && !skipped(road, last) && !inside(road, last)) [p, kind] = [road.points[last], 'point'];
+        offer(p, d, radius, kind, 0, road);
       }
     }
-    return best ? { p: best, snapped: true, kind: 'line' } : { p: fallback, snapped: false };
+    const b = best as { p: LngLat; kind: 'point' | 'line'; road?: Road } | null;
+    return b ? { p: [b.p[0], b.p[1]], snapped: true, kind: b.kind, road: b.road } : { p: fallback, snapped: false };
   }
 
   /**
@@ -1464,6 +1474,29 @@ export class Editor {
   /** Fang für dieses Mausereignis aus? (Schalter aus, oder Alt gedrückt — Alt kehrt den Schalter um) */
   private noSnap(e: MapMouseEvent) {
     return e.originalEvent.altKey === this.snapping;
+  }
+
+  /** Knoten ziehen: Ziel vor dem Loslassen */
+  private dragLabel(at: { x: number; y: number }, p: LngLat | null, nodeId: string) {
+    let text = '';
+    if (p) {
+      const net = this.store.project.net;
+      const own = new Set(corridorsAt(net, nodeId).map((c) => c.id));
+      const there = anchorAt(net, p, 0.05, nodeId, own);
+      const name = (cid: string) => net.corridors[cid]?.name || 'Straße';
+      if ('node' in there) {
+        const names = [...new Set(corridorsAt(net, there.node).map((c) => name(c.id)))];
+        text = `verbindet mit Knoten: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' …' : ''}`;
+      } else if ('corridor' in there) text = `verbindet mit ${name(there.corridor)}`;
+    }
+    if (!text) {
+      this.label.style.display = 'none';
+      return;
+    }
+    this.label.textContent = text;
+    this.label.dataset.guide = 'on';
+    this.label.style.display = 'block';
+    this.label.style.transform = `translate(${Math.round(at.x + 16)}px, ${Math.round(at.y + 14)}px)`;
   }
 
   /** Länge des Stücks vom letzten Punkt bis zum Cursor und die Fangart neben dem Cursor */
