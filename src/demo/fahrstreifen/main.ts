@@ -63,7 +63,7 @@ async function start() {
   if (loadSaved()) say('Letzten Stand geladen');
   else {
     const r = await fresh();
-    say(`Startbeispiel aus OSM: ${r.lanes} Streifen, ${r.glued} davon geklebt`);
+    say(`Startbeispiel aus OSM: ${r.lanes} Streifen, nichts geklebt`);
   }
   refresh();
 

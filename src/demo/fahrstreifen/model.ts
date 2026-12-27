@@ -279,8 +279,31 @@ export function tidy() {
       delete S.knots[k.id];
     }
   }
-  for (const k of Object.values(S.knots)) if (k.on && (!S.lanes[k.on.lane] || attOf(k.id).some(([l]) => l.id === k.on!.lane))) delete k.on;
+  for (const k of Object.values(S.knots)) if (k.on && (!S.lanes[k.on.lane] || onCycle(k.id))) delete k.on;
   index();
+}
+
+/** Gast hängt über Knoten wieder an k? */
+export function onCycle(kid: string): boolean {
+  const own = new Set(attOf(kid).map(([l]) => l.id));
+  const seen = new Set<string>();
+  let front = [S.knots[kid]?.on?.lane].filter(Boolean) as string[];
+  for (let depth = 0; depth < 8 && front.length; depth++) {
+    const next: string[] = [];
+    for (const id of front) {
+      if (own.has(id)) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const l = S.lanes[id];
+      for (const e of ['a', 'b'] as End[]) {
+        const k = l?.[e] ? S.knots[l[e]!] : undefined;
+        if (k?.on) next.push(k.on.lane);
+      }
+      if (l?.glue) next.push(l.glue.to);
+    }
+    front = next;
+  }
+  return false;
 }
 
 /** Knoten treibt ein geklebter Streifen? */
@@ -369,6 +392,51 @@ export function glueBeside(B: Lane, A: Lane): string {
   unglue(B);
   B.glue = { to: A.id, side, gap: 0, rev, s0, s1 };
   return `${laneName(B)} klebt ${sideName(side)} an ${laneName(A)}`;
+}
+
+/** Fahrbahn kleben: Kette vom Leitstreifen nach außen */
+export function glueGroup(ids: string[], leadId: string): string {
+  const lead = S.lanes[leadId];
+  if (!lead) return '';
+  if (lead.glue) unglue(lead);
+  settle();
+  const gL = S.G.get(leadId)!;
+  const info = ids
+    .filter((id) => id !== leadId && S.lanes[id] && !S.lanes[id].conn && !dependsOn(leadId, id))
+    .map((id) => {
+      const g = S.G.get(id)!, m = locate(g, g.L / 2), pr = project(gL, m.p);
+      return { id, lat: dot(sub(m.p, pr.p), leftOf(locate(gL, pr.s).t)) };
+    });
+  let n = 0;
+  for (const sign of [1, -1]) {
+    let host = lead, hostLat = 0;
+    for (const x of info.filter((y) => Math.sign(y.lat) === sign).sort((a, b) => Math.abs(a.lat) - Math.abs(b.lat))) {
+      const l = S.lanes[x.id];
+      unglue(l);
+      settle();
+      const gH = S.G.get(host.id)!, g = S.G.get(l.id)!;
+      const m = locate(g, g.L / 2), pr = project(gH, m.p), th = locate(gH, pr.s).t;
+      let s0 = project(gH, g.c[0]).s, s1 = project(gH, g.c[g.c.length - 1]).s;
+      if (s0 > s1) [s0, s1] = [s1, s0];
+      if (s1 - s0 < 2) [s0, s1] = [0, gH.L];
+      const gap = Math.max(0, Math.abs(x.lat - hostLat) - (l.w + host.w) / 2);
+      l.glue = { to: host.id, side: dot(sub(m.p, pr.p), leftOf(th)) >= 0 ? 1 : -1, gap: gap < 0.15 ? 0 : Math.round(gap * 100) / 100, rev: dot(m.t, th) < 0, s0, s1 };
+      settle();
+      host = l;
+      hostLat = x.lat;
+      n++;
+    }
+  }
+  return n ? `${n} Streifen kleben jetzt an ${laneName(lead)}` : 'Nichts zum Kleben gefunden';
+}
+
+/** Knoten auflösen: alle Enden frei */
+export function releaseKnot(kid: string) {
+  for (const l of lanesList()) {
+    if (l.a === kid) delete l.a;
+    if (l.b === kid) delete l.b;
+  }
+  delete S.knots[kid];
 }
 
 /** Neuer Streifen daneben, äußere rücken nach außen */
@@ -467,7 +535,7 @@ export function slideGlueEnd(l: Lane, end: End, q: P) {
 const undoStack: string[] = [];
 const redoStack: string[] = [];
 const STORE = new URLSearchParams(location.search).get('store');
-const KEY = 'streetlab.fahrstreifen.v1' + (STORE ? '.' + STORE : '');
+const KEY = 'streetlab.fahrstreifen.v2' + (STORE ? '.' + STORE : '');
 
 export const snapshot = () => JSON.stringify({ lanes: S.lanes, knots: S.knots });
 export function pushUndo() {
@@ -508,7 +576,7 @@ export function save() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ v: 1, seq: S.seq, doc: { lanes: S.lanes, knots: S.knots } }));
+      localStorage.setItem(KEY, JSON.stringify({ v: 2, seq: S.seq, doc: { lanes: S.lanes, knots: S.knots } }));
     } catch {
       /* Speicher voll */
     }
@@ -519,7 +587,7 @@ export function loadSaved(): boolean {
     const raw = localStorage.getItem(KEY);
     if (!raw) return false;
     const o = JSON.parse(raw) as { v: number; seq: number; doc: Doc };
-    if (o.v !== 1 || !o.doc?.lanes) return false;
+    if (o.v !== 2 || !o.doc?.lanes) return false;
     S.seq = Math.max(S.seq, o.seq || 1);
     setDoc(o.doc);
     return true;

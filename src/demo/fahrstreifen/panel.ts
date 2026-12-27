@@ -1,5 +1,5 @@
 /** Seitenleiste: gewählte Streifen und Befehle. */
-import { S, attOf, connect, glueBeside, gluedTo, insertBeside, laneName, mergeInto, pushUndo, reverseLane, save, settle, sideName, tidy, unglue, type End, type Kind, type Lane } from './model';
+import { S, attOf, connect, glueBeside, glueGroup, gluedTo, insertBeside, laneName, mergeInto, pushUndo, releaseKnot, reverseLane, save, settle, sideName, tidy, unglue, type End, type Kind, type Lane } from './model';
 import { U, render, say } from './view';
 import { fmt, removeSelection } from './editor';
 
@@ -26,13 +26,24 @@ function endInfo(l: Lane, e: End): string {
 
 export function panel() {
   const ls = U.sel.map((id) => S.lanes[id]).filter(Boolean);
+  const kn = U.knot ? S.knots[U.knot] : undefined;
+  if (kn) {
+    const list = attOf(kn.id);
+    el.innerHTML = `<p><b>Knoten</b> mit ${list.length} Streifen</p>
+      <ul>${list.map(([l, e]) => `<li>${esc(laneName(l))} <span class="muted">(${e === 'a' ? 'Anfang' : 'Ende'})</span></li>`).join('')}</ul>
+      <p class="muted">Ziehen verschiebt den Knoten, alle Enden daran gehen mit.</p>
+      <div class="row"><button data-a="release">Knoten auflösen</button></div>`;
+    return;
+  }
   if (!ls.length) {
     el.innerHTML = '<p class="muted">Nichts gewählt. Klick auf einen Streifen.</p>';
     return;
   }
   if (U.selGroup) {
-    el.innerHTML = `<p><b>${esc(ls[0].name)}</b>: ganze Fahrbahn, ${ls.length} Streifen</p>
-      <p class="muted">Ziehen verschiebt alle, geklebte Streifen folgen ihrem Nachbarn. Klick auf einen Streifen wählt ihn allein.</p>
+    const glued = ls.filter((l) => l.glue).length;
+    el.innerHTML = `<p><b>${esc(ls[0].name)}</b>: ganze Fahrbahn, ${ls.length} Streifen${glued ? `, ${glued} geklebt` : ''}</p>
+      <p class="muted">Ziehen verschiebt nur diese Streifen. Klick auf einen Streifen wählt ihn allein.</p>
+      <div class="row"><button class="prime" data-a="gluegroup">Fahrbahn kleben (parallel)</button>${glued ? '<button data-a="unglueall">Kleben lösen</button>' : ''}</div>
       <div class="row"><button data-a="del">Löschen</button></div>`;
     return;
   }
@@ -84,6 +95,18 @@ function onClick(ev: MouseEvent) {
   if (!b) return;
   const a = b.dataset.a, v = b.dataset.v ?? '';
   if (a === 'del') return removeSelection();
+  if (a === 'release' && U.knot)
+    return act(() => {
+      releaseKnot(U.knot!);
+      U.knot = null;
+      return 'Knoten aufgelöst, die Enden sind frei';
+    });
+  if (a === 'gluegroup') return act(() => glueGroup(U.sel, U.sel[0]));
+  if (a === 'unglueall')
+    return act(() => {
+      for (const id of U.sel) if (S.lanes[id]) unglue(S.lanes[id]);
+      return 'Kleben gelöst, alle Streifen frei';
+    });
   const L = S.lanes[U.sel[0]], M = S.lanes[U.sel[1]];
   if (!L) return;
   switch (a) {

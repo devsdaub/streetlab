@@ -16,7 +16,7 @@
       </div>
       <aside id="panel">
         <h1>Fahrstreifen als Objekte</h1>
-        <p class="muted">Jeder Streifen ist ein eigenes Objekt. Verbunden wird über Knoten, nebeneinander über Kleben. Nichts wird nachgerechnet. Startbeispiel einmal aus OSM.</p>
+        <p class="muted">Jeder Streifen ist ein eigenes Objekt. <b>Ziehen ändert nur den gewählten Streifen</b>, andere Fahrstreifen bleiben liegen. Nur die gestrichelten Abbieger passen sich an seine Enden an. Startbeispiel einmal aus OSM, nichts geklebt.</p>
 
         <h2>Auswahl</h2>
         <div id="sel" class="box"></div>
@@ -24,13 +24,14 @@
         <h2>Bedienung</h2>
         <ul>
           <li><b>Klick</b>: Streifen, <b>2. Klick</b>: ganze Fahrbahn, <kbd>Umschalt</kbd>+Klick: mehrere</li>
-          <li><b>Ziehen am gewählten Streifen</b>: als Ganzes verschieben, <kbd>Umschalt</kbd>: nur seitlich. Ziehen an allem anderen schiebt die Karte.</li>
+          <li><b>Ziehen am gewählten Streifen</b>: als Ganzes verschieben, <kbd>Umschalt</kbd>: nur seitlich. Hängt ein Ende an einem anderen Fahrstreifen, bleibt es dort. Ziehen an allem anderen schiebt die Karte.</li>
           <li><b>Abbieger</b> (gestrichelt): Ziehen biegt ihn, seine Enden bleiben angedockt.</li>
           <li><b>Weißer Punkt</b>: Form, <b>Rechtsklick</b>: Punkt weg, kleiner Punkt: neuer Punkt</li>
           <li><b>Gelbe Raute</b>: Breite, der andere Rand bleibt, <kbd>Alt</kbd>: beidseitig</li>
           <li><b>„+“ am Ende</b>: verlängern, auf einem Streifen loslassen: andocken</li>
           <li><b>Ende auf Streifen ziehen</b>: andocken. Ziel leuchtet blau, Text sagt, was passiert. <kbd>Esc</kbd>: abbrechen</li>
-          <li><b>Blauer Endpunkt</b> des gewählten Streifens: Knoten ziehen, alles, was dort hängt, geht mit</li>
+          <li><b>Blauer Endpunkt</b>: Ende ziehen. Abbieger daran gehen mit, andere Fahrstreifen nicht (dann löst sich nur dieses Ende).</li>
+          <li><b>Weißer Knoten</b>: anklicken, dann ziehen, alles daran geht mit. <kbd>Entf</kbd> löst ihn auf.</li>
           <li><kbd>Strg</kbd>+Ziehen: Ende bzw. Streifen lösen, <kbd>Alt</kbd>: ohne Fang</li>
           <li><kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd>, Mausrad: Zoom</li>
         </ul>
@@ -38,7 +39,7 @@
         <h2>Nebeneinander kleben</h2>
         <ul>
           <li>Gewählten Streifen <b>neben</b> einen anderen ziehen: Er rastet seitlich ein (bis 1,5 m vor der Lage) und läuft dann parallel mit, als Nachbarspur oder Gegenrichtung.</li>
-          <li>Oder zwei Streifen wählen: <b>Nebeneinander andocken</b>.</li>
+          <li>Oder zwei Streifen wählen: <b>Nebeneinander andocken</b>. Ganze Fahrbahn (2. Klick): <b>Fahrbahn kleben</b>.</li>
           <li>Geklebte Streifen folgen ihrem Nachbarn. Wird er breiter, rücken sie nach außen. Ziehen ändert den <b>Abstand</b> (z. B. Mittelstreifen) und schiebt längs.</li>
           <li>Grüne Nähte zeigen, was klebt. <b>Lösen</b> macht frei.</li>
         </ul>

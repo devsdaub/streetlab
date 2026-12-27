@@ -22,6 +22,7 @@ import {
   undo,
   unglue,
   deleteLanes,
+  releaseKnot,
   type End,
   type Glue,
   type Lane,
@@ -81,10 +82,17 @@ function onDown(e: PointerEvent) {
   const m = mouse(e);
   const base = { start: m, moved: false, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
   const h = handleAt(m);
+  const k = h ? null : knotAt(m);
+  if (k && U.knot === k.id) {
+    e.preventDefault();
+    e.stopPropagation();
+    drag = { type: 'knot', kid: k.id, ...base };
+    return;
+  }
   const l = h ? null : laneAt(m, U.sel);
   // nur Gewähltes ziehen, sonst Karte schieben
-  if (!h && !(l && U.sel.includes(l.id))) {
-    drag = { type: 'bg', id: l?.id, ...base };
+  if (!h && !(l && U.sel.includes(l.id) && !k)) {
+    drag = { type: 'bg', id: l?.id, kid: k?.id, ...base };
     return;
   }
   e.preventDefault();
@@ -134,10 +142,15 @@ function onUp() {
   U.dragging = false;
   if (d.type === 'bg') {
     if (!d.moved) {
-      if (d.id) clickLane(d.id, d.shift);
+      if (d.kid) {
+        U.knot = d.kid;
+        U.sel = [];
+        U.selGroup = false;
+      } else if (d.id) clickLane(d.id, d.shift);
       else if (!d.shift) {
         U.sel = [];
         U.selGroup = false;
+        U.knot = null;
       }
       refresh();
     }
@@ -197,11 +210,22 @@ function onKey(e: KeyboardEvent) {
     } else {
       U.sel = [];
       U.selGroup = false;
+      U.knot = null;
     }
     refresh();
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && U.sel.length) {
     e.preventDefault();
     removeSelection();
+  } else if ((e.key === 'Delete' || e.key === 'Backspace') && U.knot && S.knots[U.knot]) {
+    e.preventDefault();
+    pushUndo();
+    releaseKnot(U.knot);
+    U.knot = null;
+    tidy();
+    settle();
+    save();
+    say('Knoten aufgelöst, die Enden sind frei');
+    refresh();
   }
 }
 
@@ -259,8 +283,9 @@ export function statusText(): string {
   if (hv && 'knot' in hv && S.knots[hv.knot]) {
     const k = S.knots[hv.knot];
     const kind = knotKind(k);
-    const what = driverOf(k.id) ? 'Ende eines geklebten Streifens (längs schieben)' : kind === 'merge' ? 'Zusammenführung' : kind === 'ein' ? 'Einfädeln' : kind === 'aus' ? 'Ausfädeln' : 'Knoten';
-    return `${what}: ${attOf(k.id).map(([l]) => laneName(l)).join(', ')}`;
+    const what = driverOf(k.id) ? 'Ende eines geklebten Streifens' : kind === 'merge' ? 'Zusammenführung' : kind === 'ein' ? 'Einfädeln' : kind === 'aus' ? 'Ausfädeln' : 'Knoten';
+    const how = U.knot === k.id ? 'ziehen: alles daran geht mit' : 'anklicken zum Wählen';
+    return `${what} (${how}): ${attOf(k.id).map(([l]) => laneName(l)).join(', ')}`;
   }
   if (hv && 'handle' in hv) {
     const L = S.lanes[U.sel[0]];
@@ -280,6 +305,7 @@ export function statusText(): string {
 }
 
 function clickLane(id: string, shift: boolean) {
+  U.knot = null;
   if (shift) {
     if (U.selGroup) {
       U.sel = [];
@@ -350,7 +376,11 @@ function beginDrag() {
     for (const id of ids)
       for (const e of ['a', 'b'] as End[]) {
         const kid = S.lanes[id][e];
-        if (kid && S.knots[kid] && !driverOf(kid)) d.origK.set(kid, [...S.knots[kid].p]);
+        const k = kid ? S.knots[kid] : undefined;
+        if (!k || k.on || driverOf(k.id)) continue;
+        // andere Fahrstreifen bleiben, Abbieger folgen
+        if (attOf(k.id).some(([o]) => !ids.has(o.id) && !o.conn)) continue;
+        d.origK.set(k.id, [...k.p]);
       }
     d.perp = leftOf(nrm(sub(L.pts[L.pts.length - 1], L.pts[0])));
     d.single = U.sel.length === 1 ? L.id : undefined;
@@ -402,11 +432,13 @@ function beginDrag() {
   }
   // Stützpunkt
   const n = L.pts.length, end: End | null = h.i === 0 ? 'a' : h.i === n - 1 ? 'b' : null;
-  if (end && L[end] && d.ctrl) {
+  const others = end && L[end] ? attOf(L[end]!).filter(([o]) => o.id !== L.id) : [];
+  if (end && L[end] && (d.ctrl || others.some(([o]) => !o.conn))) {
+    // andere Fahrstreifen bleiben liegen
     delete L[end];
     tidy();
     settle();
-    say('Ende gelöst');
+    say('Nur dieses Ende wird gezogen, die anderen Streifen bleiben');
   }
   if (end && L[end]) {
     d.type = 'knot';
@@ -473,13 +505,7 @@ function doMove(m: P, e: PointerEvent) {
   for (const [id, pts] of d.orig!) if (S.lanes[id]) S.lanes[id].pts = pts.map((p) => add(p, v));
   for (const [kid, p] of d.origK!) {
     const k = S.knots[kid];
-    if (!k) continue;
-    if (k.on) {
-      if (!d.ids!.has(k.on.lane)) {
-        const g = S.G.get(k.on.lane);
-        if (g) k.on.s = project(g, add(p, v)).s;
-      }
-    } else k.p = add(p, v);
+    if (k) k.p = add(p, v);
   }
   settle();
   U.side = null;

@@ -17,6 +17,8 @@ export type Hover = { handle: Handle } | { knot: string } | { lane: string };
 export const U = {
   sel: [] as string[],
   selGroup: false,
+  /** gewählter Knoten */
+  knot: null as string | null,
   hover: null as Hover | null,
   snap: null as (Hit & { text: string }) | null,
   side: null as { host: string; text: string } | null,
@@ -242,7 +244,14 @@ export function knotKind(k: Knot): 'merge' | 'ein' | 'aus' | 'plain' {
 function drawKnot(k: Knot) {
   const [x, y] = toS(k.p), kind = knotKind(k);
   if (x < -20 || y < -20 || x > W + 20 || y > H + 20) return;
-  const hot = U.hover && 'knot' in U.hover && U.hover.knot === k.id;
+  const hot = (U.hover && 'knot' in U.hover && U.hover.knot === k.id) || U.knot === k.id;
+  if (U.knot === k.id) {
+    uctx.beginPath();
+    uctx.arc(x, y, 14, 0, 7);
+    uctx.lineWidth = 3;
+    uctx.strokeStyle = SEL;
+    uctx.stroke();
+  }
   if (kind === 'merge' || kind === 'ein') {
     const t = knotTangent(k) ?? [0, 1];
     const s0 = toS(k.p), s1 = toS(add(k.p, t));

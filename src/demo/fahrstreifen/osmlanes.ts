@@ -4,13 +4,9 @@ import { mergeTile, newSession, tidyTiles } from '../../osmtiles';
 import { emptyNet, toRoads } from '../../core/net';
 import { leftEdge } from '../../model';
 import { offsetPolyline } from '../../geometry';
-import { cleanPts, dist, dot, nrm, project, sub, toM, type P } from './geo';
-import { S, settle, setDoc, type Doc, type Kind, type Lane } from './model';
+import { cleanPts, dist, dot, nrm, sub, toM, type P } from './geo';
+import { S, setDoc, type Doc, type Kind, type Lane } from './model';
 
-interface Piece {
-  off: number;
-  dir: 1 | -1;
-}
 interface Raw {
   id: string;
   name: string;
@@ -26,8 +22,6 @@ interface Raw {
   a?: string;
   b?: string;
   conn?: boolean;
-  pieces: Map<string, Piece>;
-  drop?: boolean;
 }
 
 const plen = (pts: P[]) => {
@@ -129,7 +123,6 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
         from: a,
         to: b,
         turn: st.turn,
-        pieces: new Map([[r.id, { off, dir: st.dir }]]),
       });
     });
   }
@@ -166,9 +159,12 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
     const ending = lanes.filter((l) => l.to === node), starting = lanes.filter((l) => l.from === node);
     const used = new Set<Raw>();
     for (const E of ending) {
-      let best: Raw | null = null, bd = 2.01;
+      let best: Raw | null = null, bd = 4;
+      const dE = nrm(sub(E.pts[E.pts.length - 1], E.pts[E.pts.length - 2]));
       for (const X of starting) {
-        if (used.has(X) || X === E) continue;
+        if (used.has(X) || X === E || X.kind !== E.kind) continue;
+        // nicht umkehren (Gegenrichtung an der Ecke)
+        if (dot(dE, nrm(sub(X.pts[1], X.pts[0]))) < -0.2) continue;
         const d = dist(E.pts[E.pts.length - 1], X.pts[0]);
         if (d < bd) {
           bd = d;
@@ -185,16 +181,19 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
       E.turn = best.turn;
       E.pts = [...E.pts.slice(0, -1), m, ...best.pts.slice(1)];
       E.to = best.to;
-      for (const [k, v] of best.pieces) E.pieces.set(k, v);
       lanes = lanes.filter((x) => x !== best);
     }
   }
+  const hostOf = new Map<Raw, Raw>();
   for (const l of drops) {
     const q = l.pts[l.pts.length - 1];
+    const dl = nrm(sub(q, l.pts[l.pts.length - 2]));
     let host: Raw | null = null, hd = 4.5, hs = 0;
     for (const h of lanes) {
-      if (h === l || h.kind !== l.kind) continue;
+      if (h === l || h.kind !== l.kind || hostOf.get(h) === l) continue;
       const pr = rawProject(h.pts, q);
+      const ah = rawAt(h.pts, Math.min(pr.s + 1, plen(h.pts))), bh = rawAt(h.pts, Math.max(pr.s - 1, 0));
+      if (dot(dl, nrm(sub(ah, bh))) < 0.5) continue;
       if (pr.d < hd) {
         hd = pr.d;
         hs = pr.s;
@@ -202,11 +201,11 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
       }
     }
     if (!host) continue;
+    hostOf.set(l, host);
     const s2 = Math.min(hs + 14, plen(host.pts) - 1);
     const p = rawAt(host.pts, s2);
     l.pts = [...l.pts, p];
     l.b = newK(p, { lane: host.id, s: s2 });
-    l.drop = true;
   }
 
   // Verbindungen in Kreuzungen (einmalig)
@@ -249,7 +248,6 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
             a,
             b,
             conn: true,
-            pieces: new Map(),
           });
         }
       }
@@ -288,7 +286,6 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
   }
 
   const doc: Doc = { lanes: {}, knots: {} };
-  const kept: Raw[] = [];
   const idMap: Record<string, string> = {};
   let ln = 0;
   for (const l of [...lanes, ...conns]) {
@@ -301,7 +298,6 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
     if (l.a && pts[0] === l.pts[0]) out.a = l.a;
     if (l.b && pts[pts.length - 1] === l.pts[l.pts.length - 1]) out.b = l.b;
     doc.lanes[id] = out;
-    kept.push({ ...l, id });
   }
   for (const k of Object.values(knots)) {
     if (k.on) {
@@ -315,48 +311,5 @@ export function importOsm(data: OsmData, bbox: [number, number, number, number],
   S.seq = 1000;
   setDoc(doc);
 
-  // Streifen einer Straße kleben aneinander
-  const groups = new Map<string, Raw[]>();
-  for (const l of kept) {
-    if (l.conn || l.drop || !doc.lanes[l.id]) continue;
-    const sig = [...l.pieces.keys()].sort().join('+');
-    if (!groups.has(sig)) groups.set(sig, []);
-    groups.get(sig)!.push(l);
-  }
-  const plan: { lane: string; host: string; side: 1 | -1; gap: number; rev: boolean; depth: number }[] = [];
-  for (const [sig, list] of groups) {
-    if (list.length < 2) continue;
-    const ref = sig.split('+')[0];
-    const off = (l: Raw) => l.pieces.get(ref)!.off;
-    const dir = (l: Raw) => l.pieces.get(ref)!.dir;
-    const sorted = list.slice().sort((x, y) => off(x) - off(y));
-    const lead = sorted.reduce((m, l) => (Math.abs(off(l)) < Math.abs(off(m)) ? l : m), sorted[0]);
-    const li = sorted.indexOf(lead);
-    const chain = (from: number, step: number) => {
-      let host = lead, depth = 1;
-      for (let i = from; i >= 0 && i < sorted.length; i += step) {
-        const l = sorted[i];
-        const dOff = off(l) - off(host);
-        const side = (Math.sign(dOff) * dir(host)) as 1 | -1;
-        const gap = Math.max(0, Math.abs(dOff) - (l.w + host.w) / 2);
-        plan.push({ lane: l.id, host: host.id, side: side || 1, gap: gap < 0.05 ? 0 : Math.round(gap * 100) / 100, rev: dir(l) !== dir(host), depth: depth++ });
-        host = l;
-      }
-    };
-    chain(li + 1, 1);
-    chain(li - 1, -1);
-  }
-  // Ebenenweise, damit der Gast steht
-  for (let depth = 1; plan.some((x) => x.depth >= depth); depth++) {
-    for (const x of plan.filter((y) => y.depth === depth)) {
-      const l = S.lanes[x.lane], gh = S.G.get(x.host);
-      if (!l || !gh) continue;
-      let s0 = project(gh, l.pts[0]).s, s1 = project(gh, l.pts[l.pts.length - 1]).s;
-      if (s0 > s1) [s0, s1] = [s1, s0];
-      if (s1 - s0 < 1) continue;
-      l.glue = { to: x.host, side: x.side, gap: x.gap, rev: x.rev, s0, s1 };
-    }
-    settle();
-  }
-  return { lanes: Object.keys(S.lanes).length, glued: Object.values(S.lanes).filter((l) => l.glue).length };
+  return { lanes: Object.keys(S.lanes).length };
 }
